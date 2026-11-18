@@ -131,10 +131,6 @@ kde_clang_format(${ALL_CLANG_FORMAT_SOURCE_FILES})
 
 kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
 
-if(NOT KRDP_BUILD_SYSTEM_PACKAGE)
-    ki18n_install(po)
-endif()
-
 if(KRDP_BUILD_CONSOLE_TEST_PACKAGE)
     if(NOT BUILD_PLASMA_SESSION OR NOT CMAKE_INSTALL_PREFIX STREQUAL "/opt/krdp-console")
         message(FATAL_ERROR "Console test package requires Plasma support and /opt/krdp-console prefix")
