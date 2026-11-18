@@ -22,10 +22,9 @@
 namespace KRdp
 {
 /**
- * The `KRDPCTL` static virtual channel protocol: records, wire framing and the
- * pure planner that turns "current host layout + a client's apply request"
- * into layout actions (slice 2c, OPT-044). No networking, no KWin: the
- * connection/controller layer feeds this from and to the real world.
+ * The `KRDPCTL` static virtual channel protocol: records and wire framing
+ * (slice 2c, OPT-044). No networking, no KWin: the connection/controller
+ * layer feeds this from and to the real world.
  */
 namespace LayoutControl
 {
@@ -43,9 +42,8 @@ enum class Kind {
  *
  * A real monitor's `size` is native pixels and `position` is KWin logical.
  * MonitorMode never changes a real output's mode; `standIn`/`lit`/
- * `standInSize`/`standInScale` are the only fields planning ever changes on
- * it. A virtual monitor's `size`, `position` and `scale` are exactly what was
- * requested/placed for it (and can be changed later by a resizing `apply`).
+ * `standInSize`/`standInScale` describe a Fit stand-in on it. A virtual
+ * monitor's `size`, `position` and `scale` are exactly what was requested/placed for it.
  */
 struct HostMonitor {
     /** Real: the connector name ("DP-1"). Virtual: server-assigned ("virtual-<n>"). */
@@ -74,10 +72,8 @@ struct HostMonitor {
 };
 
 /**
- * The most monitors a layout may have (real and virtual together), and so the
- * most an `apply` may name. Equal to the number of surfaces VideoStream will
- * stream; an apply that would exceed it is refused with an `invalid` error
- * rather than truncated.
+ * The most monitors a layout may have (real and virtual together). Equal to the
+ * number of surfaces VideoStream will stream.
  */
 constexpr int MaxMonitorCount = 16;
 
@@ -90,7 +86,7 @@ struct Caps {
     bool operator==(const Caps &) const = default;
 };
 
-/** The `layout` record body (also used, with `type: takeover`, for `takeover`). */
+/** The `layout` record body. */
 struct Layout {
     QList<HostMonitor> monitors;
     /** The owning connection id; empty when the layout has no owner. */
@@ -100,27 +96,6 @@ struct Layout {
     Caps caps;
 
     bool operator==(const Layout &) const = default;
-};
-
-/** One monitor entry inside an `apply` request. */
-struct ApplyMonitor {
-    /** Empty when isNew is true (the server assigns the id). */
-    QString id;
-    bool isNew = false;
-    std::optional<bool> lit;
-    std::optional<QSize> size;
-    std::optional<qreal> scale;
-
-    bool operator==(const ApplyMonitor &) const = default;
-};
-
-/** The `apply` record body. */
-struct ApplyRequest {
-    bool privateMode = false;
-    bool takeoverLayout = false;
-    QList<ApplyMonitor> monitors;
-
-    bool operator==(const ApplyRequest &) const = default;
 };
 
 /**
@@ -154,8 +129,6 @@ struct ChromaRequest {
 
 KRDP_EXPORT QJsonObject toJson(const Layout &layout);
 KRDP_EXPORT std::optional<Layout> layoutFromJson(const QJsonObject &object);
-KRDP_EXPORT QJsonObject toJson(const ApplyRequest &request);
-KRDP_EXPORT std::optional<ApplyRequest> applyFromJson(const QJsonObject &object);
 /**
  * Parses a `chroma` record body. std::nullopt when a present motionGapMs/restMs/maxGapMs key is not a
  * JSON number - a malformed request the caller should answer with `error invalid` and apply nothing,
@@ -168,7 +141,6 @@ KRDP_EXPORT std::optional<ChromaRequest> chromaFromJson(const QJsonObject &objec
 /** Wraps \a error / \a layout as a full `{"type": ...}` record body, ready for frame(). */
 KRDP_EXPORT QJsonObject errorRecord(const Error &error);
 KRDP_EXPORT QJsonObject layoutRecord(const Layout &layout);
-KRDP_EXPORT QJsonObject takeoverRecord(const Layout &layout);
 
 /**
  * KRDPCTL channel protocol v2 (~/dev/rdp/KRDPCTL-V2-CONTRACT.md): every request may carry a
@@ -236,7 +208,7 @@ struct VideoEncoderOffer {
     bool operator==(const VideoEncoderOffer &) const = default;
 };
 
-/** The optional `video` group of `capabilities`: `krdpserver` and both brokers send it. */
+/** The optional `video` group of `capabilities`: both brokers send it. */
 struct VideoCapabilities {
     QList<VideoCodecOffer> codecs;
     QString softwareEncoding; ///< the host's SoftwareEncoding: "auto" | "never" | "prefer"
@@ -326,7 +298,7 @@ struct DeskActivityCapabilities {
 /** What a KRDPCTL endpoint offers, as the `capabilities` record says it. */
 struct ChannelCapabilities {
     bool pointerCaptureSync = false;
-    QString host; ///< "physical" | "console" | "virtual"
+    QString host; ///< "console" | "virtual"
     bool layoutQuery = false;
     bool layoutApply = false;
     bool virtualList = false;
@@ -516,46 +488,6 @@ private:
     bool m_overflowed = false;
     int m_invalid = 0;
 };
-
-enum class ActionKind {
-    LightReal,
-    DarkenReal,
-    CreateStandIn,
-    RemoveStandIn,
-    CreateVirtual,
-    RemoveVirtual,
-};
-
-/** One instruction for the executor. Fields not meaningful for `kind` are left default. */
-struct Action {
-    ActionKind kind;
-    QString id;
-    QSize size;
-    QPoint position;
-    qreal scale = 1.0;
-
-    bool operator==(const Action &) const = default;
-};
-
-struct Plan {
-    QList<Action> actions;
-    Layout resulting;
-
-    bool operator==(const Plan &) const = default;
-};
-
-/**
- * Turns \a current + \a request from \a requester into the actions needed to
- * reach the new layout, sanitising the result against \a caps.
- *
- * Layout ownership ("not-owner": is \a requester even allowed to apply at
- * all) is decided above this call, not here: plan() only ever fails with
- * Error{"invalid", ...} when the requested layout would violate a sanitising
- * rule (an output or the union too large, overlapping monitors, not exactly
- * one primary), names a monitor id that does not exist, or names an existing
- * virtual monitor owned by a different connection.
- */
-KRDP_EXPORT std::variant<Plan, Error> plan(const Layout &current, const ApplyRequest &request, const QString &requester, const Caps &caps);
 
 }
 }
