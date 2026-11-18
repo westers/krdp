@@ -177,6 +177,8 @@ private:
     // broker knows): it picks its desktop itself and is never bound by the stock-client rule.
     bool m_krdpctlClient = false;
     void noteKrdpctlClient();
+    QTimer m_encoderEndClose; // closes the connection after `session-end` reason `encoder-failed` has been flushed
+    bool m_encoderEnded = false; // the worker's encoder gave up; the worker's exit closes the connection
     QTimer m_displacedClose; // F4: closes a displaced KRDPCTL client after its `session-end`
     void closed();
     quint64 m_client;

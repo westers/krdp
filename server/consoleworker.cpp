@@ -542,7 +542,7 @@ public:
         });
         connect(&m_session, &AbstractSession::error, this, [this]() {
             if (m_multiMode) return; // The per-output producers now own capture.
-            m_socket.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, QByteArrayLiteral("screencast failed")));
+            m_socket.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, captureErrorPayload(QByteArrayLiteral("screencast failed"))));
             m_socket.disconnectFromServer();
         });
         m_resumeProbe.setSingleShot(true);
@@ -581,12 +581,12 @@ public:
         });
     }
 
-    /** SIGTERM/SIGINT/SIGHUP: restore what this worker changed, then exit (AUD-C-3). */
     // OPT-060 S2c: the journal replay at start could not verify the restore of a predecessor's
     // output changes. The worker still captures whatever outputs are lit and keeps the journal for
     // the next attempt, but it never creates or replaces outputs on top of a layout it cannot trust.
     void setOutputRecoveryUnverified() { m_outputRecoveryUnverified = true; }
 
+    /** SIGTERM/SIGINT/SIGHUP: restore what this worker changed, then exit (AUD-C-3). */
     void terminate()
     {
         qInfo() << "Console worker terminating on signal; restoring outputs first";
@@ -1733,7 +1733,7 @@ private:
             });
             connect(session.get(), &AbstractSession::error, this, [this, epoch] {
                 if (epoch != m_multiEpoch || m_stopping) return;
-                m_socket.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, QByteArrayLiteral("per-output capture failed")));
+                m_socket.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, captureErrorPayload(QByteArrayLiteral("per-output capture failed"))));
                 m_socket.disconnectFromServer();
             });
             // FIX-CURSOR: every output's capture votes on the cursor (KWin reports it on the one it is over).
@@ -3310,8 +3310,20 @@ private:
         session.setVideoCodec(m_encoderConfig.codec);
     }
 
+    /**
+     * The Error record's payload for a capture session that ended: \a fallback, or, when the session's encoder gave up for good
+     * (AbstractSession::encoderGaveUp, emitted just before error()), the EncoderFailedError tag plus the encoder's own reason, which
+     * the broker turns into a KRDPCTL `session-end` record, reason `encoder-failed`.
+     */
+    QByteArray captureErrorPayload(const QByteArray &fallback) const
+    {
+        if (!m_encoderGaveUp) return fallback;
+        return (QString(ConsoleWorkerWire::EncoderFailedError) + QStringLiteral(": ") + m_encoderGaveUp->left(200).simplified()).toUtf8();
+    }
+
     void reportEncoderEvents(AbstractSession *session)
     {
+        connect(session, &AbstractSession::encoderGaveUp, this, [this](const QString &reason) { m_encoderGaveUp = reason; });
         // AUD-FIX8: the encoder opens before capture is confirmed; the outbox holds a report
         // made before Ready and sends it right after (the broker accepts nothing else first).
         connect(session, &AbstractSession::encoderUnavailable, this, [this](VideoCodec codec) {
@@ -3835,6 +3847,7 @@ private:
     bool m_consoleVirtualFallback = false;
     bool m_consoleVirtualForceSingle = false;
     bool m_outputRecoveryUnverified = false;
+    std::optional<QString> m_encoderGaveUp; // set by AbstractSession::encoderGaveUp, read by the following error()
     QVector<VirtualSessionJournal::Record::InitialOutput> m_initialOutputs;
     QTimer m_bootstrapPoll;
     QElapsedTimer m_bootstrapAge;
@@ -3937,10 +3950,10 @@ int main(int argc, char **argv)
     QGuiApplication application(argc, argv);
     Farside::warnLegacyEnvironment();
     application.setDesktopFileName(QStringLiteral("io.github.westers.farside.consoleworker"));
-    KRdp::EncoderSupport::applyProcessOverrides(); // KRDP_FORCE_SOFTWARE_ENCODING, before any encoder
-    // AUD-FIX8 B3: the broker's VaapiDriverMode arrives as KRDP_FORCE_VAAPI_DRIVER /
-    // KRDP_AUTO_VAAPI_DRIVER (console launcher, virtual-desktop launcher); resolve LIBVA_DRIVER_NAME
-    // the way krdpserver does, before the encoder probe and before any encoder opens.
+    KRdp::EncoderSupport::applyProcessOverrides(); // FARSIDE_FORCE_SOFTWARE_ENCODING, before any encoder
+    // AUD-FIX8 B3: the broker's VaapiDriverMode arrives as FARSIDE_FORCE_VAAPI_DRIVER /
+    // FARSIDE_AUTO_VAAPI_DRIVER (console launcher, virtual-desktop launcher); resolve LIBVA_DRIVER_NAME
+    // before the encoder probe and before any encoder opens.
     KRdp::selectVaapiDriver();
     if (!qEnvironmentVariableIsEmpty("FARSIDE_RENDER_NODE") || qEnvironmentVariableIsSet("LIBVA_DRIVER_NAME"))
         qInfo().noquote() << "Worker VAAPI: render node" << qEnvironmentVariable("FARSIDE_RENDER_NODE", QStringLiteral("(first usable)"))
@@ -3952,11 +3965,10 @@ int main(int argc, char **argv)
     const QCommandLineOption sessionOption(QStringLiteral("logind-session"), QStringLiteral("logind session id."), QStringLiteral("id"));
     const QCommandLineOption virtualOption(QStringLiteral("virtual-session"), QStringLiteral("Authenticated virtual registry session UUID; exclusive with --logind-session."), QStringLiteral("id"));
     const QCommandLineOption uidOption(QStringLiteral("uid"), QStringLiteral("Authenticated desktop owner's uid."), QStringLiteral("uid"));
-    const QCommandLineOption tokenOption(QStringLiteral("token-hex"), QStringLiteral("Per-launch broker token."), QStringLiteral("token"));
     const QCommandLineOption tokenFdOption(QStringLiteral("token-fd"), QStringLiteral("Read the per-launch broker token once from this inherited fd."), QStringLiteral("fd"));
     const QCommandLineOption desktopOption(QStringLiteral("desktop-media"), QStringLiteral("Broker verified an authenticated user desktop (never a greeter)."));
     const QCommandLineOption initialLayoutOption(QStringLiteral("initial-layout"), QStringLiteral("Committed private desktop layout."), QStringLiteral("json"));
-    parser.addOptions({socketOption, sessionOption, virtualOption, uidOption, tokenOption, tokenFdOption, desktopOption, initialLayoutOption});
+    parser.addOptions({socketOption, sessionOption, virtualOption, uidOption, tokenFdOption, desktopOption, initialLayoutOption});
     parser.process(application);
 
     // The console launcher passes the socket in the environment; the
@@ -3982,10 +3994,8 @@ int main(int argc, char **argv)
             parser.showHelp(1);
         }
         token = tokenFile.readAll();
-    } else {
-        token = QByteArray::fromHex(parser.value(tokenOption).toLatin1());
     }
-    if (parser.isSet(tokenOption) == parser.isSet(tokenFdOption) || parser.isSet(sessionOption) == parser.isSet(virtualOption)
+    if (!parser.isSet(tokenFdOption) || parser.isSet(sessionOption) == parser.isSet(virtualOption)
         || !mode || !uidOk || uid == 0 || uid != getuid() || uid != geteuid() || socketName.isEmpty() || token.size() < 16
         || !initialOutputs || (parser.isSet(initialLayoutOption) && (!mode->virtualSession || !parser.isSet(desktopOption)))) {
         parser.showHelp(1);

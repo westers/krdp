@@ -172,7 +172,6 @@ Q_SIGNALS:
     void workerReady(const KRdp::ConsoleHandoff::Target &target);
     void workerStopped();
     void frameReceived(const KRdp::VideoFrame &frame);
-    void inputReceived(const KRdp::ConsoleWorkerWire::Input &input);
     void audioReceived(const KRdp::ConsoleWorkerWire::Audio &audio);
     void outputsReceived(const KRdp::ConsoleWorkerWire::Outputs &outputs);
     void topologyReceived(const KRdp::ConsoleWorkerWire::Topology &topology);
@@ -214,14 +213,17 @@ Q_SIGNALS:
     void clipboardSetFinished(const KRdp::ConsoleWorkerWire::ClipboardSetResult &result);
     /** OPT-078: the answer to a readFile() id this endpoint issued and has not forgotten. */
     void fileReadFinished(const KRdp::ConsoleWorkerWire::FileReadResult &result);
-    /** OPT-078: how much of an offer the worker has read from disk (at most 4 a second; counts only). */
-    void fileProgressed(const KRdp::ConsoleWorkerWire::FileProgress &progress);
     /** OPT-078 phase 3: the worker's answer to an offerPushFiles() seq this endpoint issued and has not finished. */
     void filePushReplied(const KRdp::ConsoleWorkerWire::FilePushReply &reply);
     /** The worker wrote (or refused) one range of an accepted transfer. */
     void filePushAcked(const KRdp::ConsoleWorkerWire::FilePushAck &ack);
     /** Progress, the offer to the host clipboard, the end (Done or Failed) of a transfer this endpoint started. */
     void filePushStateChanged(const KRdp::ConsoleWorkerWire::FilePushState &state);
+    /**
+     * The worker's capture session ended because its encoder kept failing (an Error record tagged ConsoleWorkerWire::EncoderFailedError):
+     * emitted just before protocolError(), so the owner can tell the client why (KRDPCTL `session-end`, reason `encoder-failed`).
+     */
+    void encoderFailed(const QString &reason);
     void protocolError(const QString &message);
     /** The worker speaks another paired wire version; always followed by protocolError. */
     void versionMismatch(quint16 workerVersion);

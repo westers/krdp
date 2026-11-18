@@ -654,6 +654,15 @@ ConsoleHostController::ConsoleHostController(Server *server, WorkerLauncher laun
             client->screensEndReason = u"deskInput"_s;
         }
     });
+    // The worker's encoder gave up for good: tell every KRDPCTL client why before the capture stops (the connection stays; the host
+    // restarts its capture worker, so no ERRINFO is attached).
+    connect(&m_endpoint, &ConsoleWorkerEndpoint::encoderFailed, this, [this](const QString &reason) {
+        qWarning().noquote() << "Console worker encoder failed for good:" << reason;
+        for (const auto &client : m_clients) {
+            if (!client->capabilitiesSent || !client->connection) continue;
+            sendRecord(client->connection, LayoutControl::sessionEndRecord(u"encoder-failed"_s, 0, u"The video encoder failed and could not be restarted."_s));
+        }
+    });
     connect(&m_endpoint, &ConsoleWorkerEndpoint::protocolError, this, [this](const QString &message) {
         qWarning().noquote() << "Console worker protocol error:" << message;
         setWorkerActive(false);

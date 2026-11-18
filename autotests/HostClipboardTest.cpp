@@ -150,7 +150,6 @@ struct Harness {
     QList<ClipboardData> data() { return take<ClipboardData>([](const Record &r) { return clipboardData(r); }); }
     QList<ClipboardSetResult> results() { return take<ClipboardSetResult>([](const Record &r) { return clipboardSetResult(r); }); }
     QList<FileReadResult> reads() { return take<FileReadResult>([](const Record &r) { return fileReadResult(r); }); }
-    QList<FileProgress> progress() { return take<FileProgress>([](const Record &r) { return fileProgress(r); }); }
     QList<FilePushReply> pushReplies() { return take<FilePushReply>([](const Record &r) { return filePushReply(r); }); }
     QList<FilePushAck> pushAcks() { return take<FilePushAck>([](const Record &r) { return filePushAck(r); }); }
     QList<FilePushState> pushStates() { return take<FilePushState>([](const Record &r) { return filePushState(r); }); }
@@ -1452,17 +1451,15 @@ private Q_SLOTS:
         h.board->request({8, MaxClipboardFileListBytes, ClipboardKind::Files, true});
         QTRY_COMPARE(h.data().size(), 2);
         QCOMPARE(h.data().last().files, answer.files);
-        // Ranges: lock, read, progress, unlock.
+        // Ranges: lock, read, unlock.
         h.board->files().lock({1, 99});
         h.board->files().read({1, 1, 1, 100, 4900});
         QTRY_COMPARE(h.reads().size(), 1);
         QCOMPARE(h.reads().first().status, FileReadStatus::Ok);
         QCOMPARE(h.reads().first().data, QByteArray(4900, 'j'));
-        QTRY_VERIFY(!h.progress().isEmpty());
         h.board->files().read({2, 1, 3, 0, 2});
         QTRY_COMPARE(h.reads().size(), 2);
         QCOMPARE(h.reads().last().data, QByteArray("bb"));
-        QTRY_VERIFY(h.progress().last().state == FileProgressState::Reading || h.progress().last().state == FileProgressState::Done);
         // A new copy replaces the current offer; the locked one stays readable until unlock.
         h.host.text = QStringLiteral("hello");
         h.host.uriList.clear();

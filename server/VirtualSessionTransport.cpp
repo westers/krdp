@@ -100,6 +100,9 @@ VirtualSessionTransport::VirtualSessionTransport(quint64 client, RdpConnection *
     m_displacedClose.setSingleShot(true);
     m_displacedClose.setInterval(250); // the session thread flushes the `session-end` record first
     connect(&m_displacedClose, &QTimer::timeout, this, [this] { refuseStockClient(VirtualStockClient::Refusal::Displaced); });
+    m_encoderEndClose.setSingleShot(true);
+    m_encoderEndClose.setInterval(250); // as for `opened-elsewhere`: the record is flushed before the close
+    connect(&m_encoderEndClose, &QTimer::timeout, this, [this] { unavailable(); });
     m_stockWait.setInterval(250);
     connect(&m_stockWait, &QTimer::timeout, this, &VirtualSessionTransport::stockWaitTick);
     m_microphoneDeadline.setSingleShot(true);
@@ -527,7 +530,19 @@ bool VirtualSessionTransport::activateBinding(const VirtualSessionRegistry::Hand
         if (authorized()) CursorTracker::apply(*m_connection->cursor(), shape);
     }));
     if (const auto shape = endpoint->cursorShape(); shape && authorized()) CursorTracker::apply(*m_connection->cursor(), *shape);
+    // The worker's encoder gave up for good: a KRDPCTL client is told why (`session-end`, reason `encoder-failed`); the close follows
+    // when the worker's exit arrives. A stock client only sees the close.
+    m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::encoderFailed, this, [this](const QString &reason) {
+        qWarning().noquote() << "Virtual client" << m_client << "ends: the video encoder failed for good:" << reason;
+        m_encoderEnded = true;
+        if (m_capabilitiesSent && m_connection)
+            pushRecord(LayoutControl::sessionEndRecord(u"encoder-failed"_s, 0, u"The video encoder failed and could not be restarted."_s));
+    }));
     m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::workerStopped, this, [this] {
+        if (m_encoderEnded && m_capabilitiesSent && m_connection) {
+            m_encoderEndClose.start(); // the record goes out first
+            return;
+        }
         unavailable(); // desktop remains supervised independently
     }));
     m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::microphoneFinished, this, [this](const auto &result) {

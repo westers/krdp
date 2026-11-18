@@ -10,7 +10,6 @@
 
 #include <QByteArray>
 #include <QDebug>
-#include <QElapsedTimer>
 #include <QMetaObject>
 #include <QObject>
 #include <QThreadPool>
@@ -191,14 +190,12 @@ public:
             deliver([this, read, request, seq, epoch]() {
                 const auto found = m_offers.find(seq);
                 if (found == m_offers.end() || found->second.epoch != epoch) return; // cancelled or released: nobody is waiting
-                Offer &offer = found->second;
                 ConsoleWorkerWire::FileReadResult result;
                 result.readId = request.readId;
                 switch (read.status) {
                 case HostFiles::ReadStatus::Ok:
                     result.status = ConsoleWorkerWire::FileReadStatus::Ok;
                     result.data = read.data;
-                    offer.done += quint64(read.data.size());
                     ++m_counters.readsOk;
                     break;
                 case HostFiles::ReadStatus::Changed:
@@ -219,7 +216,6 @@ public:
                     qInfo().nospace() << "Clipboard: file read failed (status=" << int(result.status) << ") direction=host-to-client";
                 }
                 m_send(ConsoleWorkerWire::frame(result));
-                progress(seq, offer, result.status != ConsoleWorkerWire::FileReadStatus::Ok);
             });
         });
     }
@@ -275,9 +271,6 @@ private:
         int count = 0;
         int locks = 0;
         quint64 epoch = 1; ///< bumped by a cancel: results of reads queued before it are dropped
-        quint64 done = 0;
-        QElapsedTimer sinceProgress;
-        bool finished = false;
     };
 
     bool allowed() const { return ConsoleWorkerWire::mayServeFiles(m_control, m_policy, m_desktop); }
@@ -305,19 +298,6 @@ private:
         answer.files = offer.descriptor;
         answer.skipped = offer.skipped;
         m_send(ConsoleWorkerWire::frame(answer));
-    }
-
-    void progress(quint64 seq, Offer &offer, bool failed)
-    {
-        if (!offer.snapshot || offer.finished) return;
-        const quint64 total = offer.snapshot->totalBytes();
-        const bool done = !failed && offer.done >= total;
-        if (!failed && !done && offer.sinceProgress.isValid() && offer.sinceProgress.elapsed() < 1000 / ConsoleWorkerWire::FileProgressMaxPerSecond) return;
-        offer.sinceProgress.start();
-        offer.finished = failed || done;
-        m_send(ConsoleWorkerWire::frame(ConsoleWorkerWire::FileProgress{seq, std::min(offer.done, total), total,
-                                                                         failed ? ConsoleWorkerWire::FileProgressState::Failed
-                                                                                : done ? ConsoleWorkerWire::FileProgressState::Done : ConsoleWorkerWire::FileProgressState::Reading}));
     }
 
     template<typename F>

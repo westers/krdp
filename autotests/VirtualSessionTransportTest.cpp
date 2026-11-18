@@ -198,6 +198,35 @@ class VirtualSessionTransportTest : public QObject
         return records;
     }
 private Q_SLOTS:
+    // OPT-084 (wire 24): the worker's encoder gave up for good: a KRDPCTL client is told why before the close; a stock client is not sent a record.
+    void encoderFailureTellsAKrdpctlClientWhy_data()
+    {
+        QTest::addColumn<bool>("krdpctl");
+        QTest::newRow("KRDPCTL client") << true;
+        QTest::newRow("stock client") << false;
+    }
+    void encoderFailureTellsAKrdpctlClientWhy()
+    {
+        QFETCH(bool, krdpctl);
+        microphoneFixture([&](auto &t, auto &, auto &, auto &worker) {
+            QList<QJsonObject> pushed;
+            t.m_recordPushed = [&pushed](const QJsonObject &record) { pushed.append(record); };
+            t.m_capabilitiesSent = krdpctl;
+            worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, QByteArrayLiteral("encoder-failed: av1 encoder stopped")));
+            QVERIFY(worker.waitForBytesWritten(1000));
+            QTRY_VERIFY(t.m_encoderEnded);
+            if (!krdpctl) {
+                QVERIFY(pushed.isEmpty());
+                return;
+            }
+            QCOMPARE(pushed.size(), 1);
+            QCOMPARE(pushed.first().value(u"type"_s).toString(), u"session-end"_s);
+            QCOMPARE(pushed.first().value(u"reason"_s).toString(), u"encoder-failed"_s);
+            QCOMPARE(pushed.first().value(u"errorInfo"_s).toInteger(), qint64(0));
+            QVERIFY(!pushed.first().contains(u"requestId"_s));
+        });
+    }
+
     void perUserDefaultsApplyOnceAndRejectInvalidTransactions()
     {
         microphoneFixture([&](auto &t, auto &, auto &, auto &) {
