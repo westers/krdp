@@ -90,7 +90,7 @@ file(REMOVE_RECURSE ${CMAKE_CURRENT_BINARY_DIR}/virtual-session-support/defaults
 file(COPY ${CMAKE_SOURCE_DIR}/scripts/virtual-probe-config/ DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/virtual-session-support/defaults)
 file(COPY ${CMAKE_SOURCE_DIR}/scripts/virtual-session-locked-config/ DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/virtual-session-support/locked-config)
 pkg_check_modules(Udev REQUIRED IMPORTED_TARGET libudev)
-add_executable(krdp-console-host PhysicalInputWatcher.cpp consolehost.cpp ConsoleSeat.cpp ConsoleWorkerEndpoint.cpp ConsoleWorkerSession.cpp WorkerCodecBridge.cpp ConsoleHostController.cpp ConsoleWorkerLauncher.cpp)
+add_executable(krdp-console-host PhysicalInputWatcher.cpp VirtualHostTls.cpp consolehost.cpp ConsoleSeat.cpp ConsoleWorkerEndpoint.cpp ConsoleWorkerSession.cpp WorkerCodecBridge.cpp ConsoleHostController.cpp ConsoleWorkerLauncher.cpp)
 target_link_libraries(krdp-console-host PRIVATE KRdpBrokerAuthentication KRdpBrokerHostPublicSnapshot PkgConfig::Udev)
 add_executable(krdp-console-probe consoleprobe.cpp ConsoleSeat.cpp)
 add_executable(krdp-greeter-probe greeterprobe.cpp)
@@ -125,7 +125,7 @@ endif()
 
 target_include_directories(krdp-audio-route-probe PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
-target_link_libraries(krdp-console-host PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus KRdp KRdpServerCertificate)
+target_link_libraries(krdp-console-host PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus OpenSSL::Crypto KRdp KRdpServerCertificate)
 target_link_libraries(krdp-console-probe PRIVATE Qt6::Core Qt6::DBus)
 target_link_libraries(krdp-greeter-probe PRIVATE Qt6::Core Qt6::Gui)
 target_link_libraries(krdp-audio-route-probe PRIVATE Qt6::Core PkgConfig::PipeWire)

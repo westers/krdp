@@ -5,7 +5,7 @@
 #include "VirtualSessionHostController.h"
 #include "VirtualSessionLaunchPlan.h"
 #include "BrokerAuthentication.h"
-#include "VirtualHostTls.h"
+#include "BrokerStartupChecks.h"
 #include "HostCertificate.h"
 #include "VideoCodecHost.h"
 #include "BrokerHostPublicSnapshot.h"
@@ -81,11 +81,9 @@ int main(int argc, char **argv)
     const auto audioPriorityValue = parser.value(QStringLiteral("prefer-audio-quality"));
     const auto standardMediaValue = parser.value(QStringLiteral("standard-client-media"));
     const auto cameraLoopback = parser.value(QStringLiteral("camera-loopback-device"));
-    const QHostAddress address(parser.value(QStringLiteral("address")));
+    const QString addressText = parser.value(QStringLiteral("address"));
+    const QHostAddress address(addressText);
     const auto certificate = parser.value(QStringLiteral("certificate")), key = parser.value(QStringLiteral("certificate-key"));
-    const auto readableFile = [](const QString &path) {
-        return KRdp::VirtualSessionLaunchPlan::absoluteCleanPath(path) && QFileInfo(path).isFile() && QFileInfo(path).isReadable();
-    };
     const auto softwareEncoding = KRdp::parseHostSoftwareEncoding(parser.value(QStringLiteral("software-encoding")));
     const auto ceilingAvc = KRdp::parseHostCeiling(parser.value(QStringLiteral("software-avc")), KRdp::CodecPolicy::Family::Avc);
     const auto ceilingHevc = KRdp::parseHostCeiling(parser.value(QStringLiteral("software-hevc")), KRdp::CodecPolicy::Family::Hevc);
@@ -95,23 +93,17 @@ int main(int argc, char **argv)
     const auto clipboardFileCeiling = KRdp::ClipboardTransfer::parseCeiling(parser.value(QStringLiteral("clipboard-file-max-rate")));
     const auto clipboardFileMinFree = KRdp::ClipboardTransfer::parseMinFree(parser.value(QStringLiteral("clipboard-file-min-free")));
     if (!parser.positionalArguments().isEmpty() || !validPort || !port || !validQuality || quality < 0 || quality > 100 || !validClientQualityMax || clientQualityMax < 0 || clientQualityMax > 100
-        || (adaptiveValue != QLatin1String("true") && adaptiveValue != QLatin1String("false")) || address.isNull() || !softwareEncoding || !ceilingAvc || !ceilingHevc || !ceilingAv1 || !clipboardDirection || !clipboardFiles || !clipboardFileCeiling || !clipboardFileMinFree
+        || (adaptiveValue != QLatin1String("true") && adaptiveValue != QLatin1String("false")) || !KRdp::BrokerStartupChecks::validAddressAndTlsPaths(addressText, certificate, key) || !softwareEncoding || !ceilingAvc || !ceilingHevc || !ceilingAv1 || !clipboardDirection || !clipboardFiles || !clipboardFileCeiling || !clipboardFileMinFree
         || (audioPriorityValue != QLatin1String("true") && audioPriorityValue != QLatin1String("false"))
         || (standardMediaValue != QLatin1String("true") && standardMediaValue != QLatin1String("false"))
-        || (cameraLoopback != QLatin1String("none") && !cameraLoopback.startsWith(QLatin1String("/dev/")))
-        || !KRdp::VirtualSessionLaunchPlan::absoluteCleanPath(certificate) || !KRdp::VirtualSessionLaunchPlan::absoluteCleanPath(key)) {
-        qCritical("Virtual host requires valid address, port, software encoding and absolute TLS paths"); return 1;
+        || (cameraLoopback != QLatin1String("none") && !cameraLoopback.startsWith(QLatin1String("/dev/")))) {
+        qCritical("%s", KRdp::BrokerStartupChecks::invalidOptionsMessage(true)); return 1;
     }
     // AUD-FIX7: the host keeps its own certificate valid (created when missing, renewed when
-    // expired or within 30 days of it, a valid one kept), like krdpserver's (AUD-K3).
+    // expired or within 30 days of it, a valid one kept) (AUD-K3).
     const KRdp::ServerCertificate::Paths certificatePaths{certificate, key};
     if (!KRdp::ensureHostCertificate(certificatePaths, "farside-virtual-host")) return 1;
-    if (!readableFile(certificate) || !readableFile(key)) {
-        qCritical("Virtual host requires readable absolute TLS files"); return 1;
-    }
-    if (!KRdp::validVirtualHostTls(certificate, key)) {
-        qCritical("Virtual host requires a matching PEM certificate and unencrypted private key"); return 1;
-    }
+    if (!KRdp::BrokerStartupChecks::tlsFilesUsable(true, certificate, key)) return 1;
     const int fd = signalfd(-1, &terminationMask, SFD_CLOEXEC | SFD_NONBLOCK);
     if (fd < 0) { qCritical("Cannot establish termination signal handling"); return 1; }
     QFile signalFile;

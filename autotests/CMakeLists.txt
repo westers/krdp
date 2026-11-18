@@ -103,6 +103,11 @@ target_compile_definitions(VirtualSessionServicePlanTest PRIVATE KRDP_SESSION_CL
 target_compile_definitions(VirtualSessionServicePlanTest PRIVATE KRDP_PAM_KEEPER="$<TARGET_FILE:krdp-virtual-pam-keeper>")
 add_test(NAME VirtualSessionServicePlanTest COMMAND VirtualSessionServicePlanTest)
 
+add_executable(BrokerStartupChecksTest BrokerStartupChecksTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualHostTls.cpp)
+target_include_directories(BrokerStartupChecksTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
+target_link_libraries(BrokerStartupChecksTest PRIVATE Qt6::Test Qt6::Network OpenSSL::Crypto)
+add_test(NAME BrokerStartupChecksTest COMMAND BrokerStartupChecksTest)
+
 add_executable(VirtualDeviceEntryTest VirtualDeviceEntryTest.cpp)
 target_link_libraries(VirtualDeviceEntryTest PRIVATE Qt6::Test Qt6::Core)
 target_compile_definitions(VirtualDeviceEntryTest PRIVATE KRDP_DEVICE_ENTRY="$<TARGET_FILE:krdp-virtual-device-entry>")
