@@ -146,52 +146,18 @@ foreach(target krdp-console-host krdp-virtual-host krdp-virtual-rdp-host-probe)
 endforeach()
 
 install(TARGETS krdp-console-host DESTINATION ${KDE_INSTALL_BINDIR})
-if(KRDP_BUILD_CONSOLE_TEST_PACKAGE)
-    install(TARGETS krdp-console-host RUNTIME DESTINATION ${KDE_INSTALL_BINDIR}
-        COMPONENT KRdpConsoleTest EXCLUDE_FROM_ALL)
-endif()
 # Diagnostic probes are always built but only installed on request.
 if(INSTALL_DIAGNOSTIC_PROBES)
     install(TARGETS krdp-console-probe krdp-greeter-probe krdp-audio-route-probe DESTINATION ${KDE_INSTALL_BINDIR})
 endif()
 if (BUILD_PLASMA_SESSION)
     install(TARGETS krdp-console-worker DESTINATION ${KDE_INSTALL_BINDIR})
-    if(KRDP_BUILD_CONSOLE_TEST_PACKAGE)
-        install(TARGETS krdp-console-worker RUNTIME DESTINATION ${KDE_INSTALL_BINDIR}
-            COMPONENT KRdpConsoleTest EXCLUDE_FROM_ALL)
-    endif()
 endif()
 # KDE_INSTALL_SYSTEMDUNITDIR is lib/systemd; system units belong in its system/ subdirectory.
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/krdp-console-host.service DESTINATION ${KDE_INSTALL_SYSTEMDUNITDIR}/system RENAME farside-console-host.service)
 install(FILES console-host.conf.example virtual-host.conf.example virtual-session.conf.example DESTINATION ${KDE_INSTALL_DATADIR}/farside)
 if (BUILD_PLASMA_SESSION)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.westers.farside.consoleworker.desktop DESTINATION ${KDE_INSTALL_APPDIR})
-endif()
-
-# Explicit staging only. Default installs must not enable the unfinished root
-# virtual service. Policy/unit drafts go under share, never active configuration.
-# Configure the intended prefix before staging: the draft units embed it.
-if (BUILD_PLASMA_SESSION)
-    install(TARGETS krdp-virtual-host krdp-virtual-session-entry
-        krdp-virtual-pam-keeper krdp-virtual-session-cleanup
-        krdp-virtual-device-entry krdp-virtual-guardian krdp-virtual-guardianctl
-        krdp-console-worker
-        RUNTIME DESTINATION ${KDE_INSTALL_BINDIR}
-        COMPONENT KRdpVirtualSessionTest EXCLUDE_FROM_ALL)
-    install(TARGETS KRdp LIBRARY DESTINATION ${KDE_INSTALL_LIBDIR}
-        COMPONENT KRdpVirtualSessionTest EXCLUDE_FROM_ALL)
-    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/krdp-virtual-host.service
-        ${CMAKE_CURRENT_BINARY_DIR}/krdp-virtual-session@.service
-        krdp-virtual-session.pam
-        DESTINATION ${KDE_INSTALL_DATADIR}/krdp/virtual-session/drafts
-        COMPONENT KRdpVirtualSessionTest EXCLUDE_FROM_ALL)
-    install(PROGRAMS ${CMAKE_SOURCE_DIR}/scripts/launch-virtual-session.sh
-        ${CMAKE_SOURCE_DIR}/scripts/virtual-session-desktop.sh
-        DESTINATION ${KDE_INSTALL_DATADIR}/krdp/virtual-session
-        COMPONENT KRdpVirtualSessionTest EXCLUDE_FROM_ALL)
-    install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/virtual-session-support/
-        DESTINATION ${KDE_INSTALL_DATADIR}/krdp/virtual-session/support
-        COMPONENT KRdpVirtualSessionTest EXCLUDE_FROM_ALL)
 endif()
 
 # The farside system deb (scripts/package-farside.sh): the retained-desktop broker,
