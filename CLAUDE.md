@@ -143,7 +143,7 @@ ctest --test-dir ~/dev/krdp/build -R 'Console' -N                      # list by
 
 **Other directories**: `docs/` has feature notes; `docs/superpowers/{specs,plans}` has the binding
 designs (start with `2026-09-21-console-and-session-hosting-design.md` and
-`2026-09-22-remote-monitor-layout-design.md`). the live KPipeWire patches are in
+`2026-09-22-remote-monitor-layout-design.md`). The live KPipeWire patches are in
 `~/dev/rdp/kpipewire-vaapi-fix/patches-6.6.4/` (the unused legacy `patches/kpipewire/` patch and the `po/` catalogs of
 the removed `krdpserver`/`kcm_krdpserver` domains were deleted, OPT-084; the product currently ships no translations).
 
