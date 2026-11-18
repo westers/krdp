@@ -83,17 +83,14 @@ BOOL inputUnicodeKeyboardEvent(rdpInput *input, uint16_t flags, uint16_t code)
 class KRDP_NO_EXPORT InputHandler::Private
 {
 public:
-    RdpConnection *session;
-    rdpInput *input;
     // Caps/Num/Scroll lock state as the client reports it (OPT-069).
     LockKeySync lockKeys;
 };
 
-InputHandler::InputHandler(KRdp::RdpConnection *session)
+InputHandler::InputHandler()
     : QObject(nullptr)
     , d(std::make_unique<Private>())
 {
-    d->session = session;
 }
 
 InputHandler::~InputHandler() noexcept
@@ -102,7 +99,6 @@ InputHandler::~InputHandler() noexcept
 
 void InputHandler::initialize(rdpInput *input)
 {
-    d->input = input;
     input->SynchronizeEvent = inputSynchronizeEvent;
     input->MouseEvent = inputMouseEvent;
     input->RelMouseEvent = inputRelativeMouseEvent;

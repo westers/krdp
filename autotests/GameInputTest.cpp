@@ -13,7 +13,7 @@ class GameInputTest : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void standardRdpHeldKeysAndSignedRelativeEvents() {
-        KRdp::InputHandler handler(nullptr);
+        KRdp::InputHandler handler;
         KRdp::PeerContext context{};
         context.inputHandler = &handler;
         rdpInput input{}; input.context = &context._p;

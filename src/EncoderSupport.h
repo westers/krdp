@@ -12,6 +12,19 @@
 #include <QString>
 #include <array>
 
+namespace KRdp
+{
+/**
+ * Select a VAAPI driver (LIBVA_DRIVER_NAME) for the current configuration.
+ *
+ * Honours FARSIDE_FORCE_VAAPI_DRIVER / FARSIDE_AUTO_VAAPI_DRIVER (the brokers set them in their capture
+ * workers' environment from the VaapiDriver setting) and, in auto mode, avoids decode-only NVIDIA VAAPI backends on
+ * mixed-GPU systems. Safe to call at startup and again on config change; an externally-provided
+ * LIBVA_DRIVER_NAME is always respected. The encoder probe calls it before it asks KPipeWire.
+ */
+KRDP_EXPORT void selectVaapiDriver();
+}
+
 /**
  * Which video encoders this host really has (AUD-FIX2 F1), per codec and backend.
  *
@@ -25,11 +38,11 @@
  *   false with an older or stock KPipeWire.
  *
  * Environment (tests, diagnosis):
- * - `KRDP_FORCE_SOFTWARE_ENCODING=1`: report no hardware at all, and applyProcessOverrides()
+ * - `FARSIDE_FORCE_SOFTWARE_ENCODING=1`: report no hardware at all, and applyProcessOverrides()
  *   makes KPipeWire skip h264_vaapi too (`KPIPEWIRE_FORCE_ENCODER=libx264`, or libopenh264).
  *   Software HEVC/AV1 stay available; the codec policy then picks them with the SoftwareOnly
  *   backend policy (EncoderSelection::apply()).
- * - `KRDP_ENCODERS=avc=hw+sw,hevc=hw,av1=none`: replace the probe's answer (per codec
+ * - `FARSIDE_ENCODERS=avc=hw+sw,hevc=hw,av1=none`: replace the probe's answer (per codec
  *   `hw`, `sw`, `hw+sw` or `none`; codecs not named keep the probed value).
  */
 namespace KRdp::EncoderSupport
@@ -100,12 +113,12 @@ KRDP_EXPORT Probe probeUncached();
 
 KRDP_EXPORT bool softwareForced();
 /**
- * Call once at startup, before any encoder exists: with KRDP_FORCE_SOFTWARE_ENCODING set,
+ * Call once at startup, before any encoder exists: with FARSIDE_FORCE_SOFTWARE_ENCODING set,
  * points KPipeWire at the software H.264 encoder (unless KPIPEWIRE_FORCE_ENCODER is set).
  */
 KRDP_EXPORT void applyProcessOverrides();
 
-/// Applies a `KRDP_ENCODERS` value to \a encoders; false if it does not parse (unchanged then).
+/// Applies a `FARSIDE_ENCODERS` value to \a encoders; false if it does not parse (unchanged then).
 KRDP_EXPORT bool applyOverride(CodecPolicy::Encoders &encoders, const QString &spec);
 
 /**

@@ -51,7 +51,7 @@ inline QStringList list(const QString &directory = QStringLiteral("/dev/dri"))
 
 /**
  * list() with \a preferred first when it is one of the nodes: the virtual-desktop launcher
- * exports the render node it granted as KRDP_RENDER_NODE, and the probe should try that one.
+ * exports the render node it granted as FARSIDE_RENDER_NODE, and the probe should try that one.
  */
 inline QStringList ordered(const QString &preferred, const QString &directory = QStringLiteral("/dev/dri"))
 {
@@ -63,7 +63,7 @@ inline QStringList ordered(const QString &preferred, const QString &directory = 
     return nodes;
 }
 
-/// The node the virtual-desktop launcher granted (KRDP_RENDER_NODE), empty when unset.
+/// The node the virtual-desktop launcher granted (FARSIDE_RENDER_NODE), empty when unset.
 inline QString preferredFromEnvironment()
 {
     return qEnvironmentVariable("FARSIDE_RENDER_NODE");

@@ -3,7 +3,6 @@
 
 #include "EncoderSupport.h"
 
-#include "RdpConnection.h"
 #include "RenderNodes.h"
 #include "krdp_logging.h"
 
@@ -11,15 +10,155 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QStringList>
 
 #include <algorithm>
 #include <mutex>
 #include <optional>
+#include <vector>
+
+#include <unistd.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/log.h>
+}
+
+namespace KRdp
+{
+namespace
+{
+struct RenderNodeInfo {
+    QByteArray renderNode;
+    QByteArray vendorId;
+};
+
+QByteArray readTrimmedFile(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return {};
+    }
+    return file.readAll().trimmed();
+}
+
+QByteArray preferredIntelDriver()
+{
+    constexpr auto iHdDriverPath = "/usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so";
+    constexpr auto i965DriverPath = "/usr/lib/x86_64-linux-gnu/dri/i965_drv_video.so";
+    if (QFile::exists(QLatin1StringView(iHdDriverPath))) {
+        return "iHD";
+    }
+    if (QFile::exists(QLatin1StringView(i965DriverPath))) {
+        return "i965";
+    }
+    return "iHD";
+}
+
+std::vector<RenderNodeInfo> renderNodes()
+{
+    std::vector<RenderNodeInfo> nodes;
+    // AUD-FIX8 B3: stat()-based (a bind-mounted node in a sandbox is DT_REG to readdir()).
+    const auto entries = RenderNodes::list();
+    nodes.reserve(entries.size());
+
+    for (const auto &path : entries) {
+        if (::access(QFile::encodeName(path).constData(), R_OK) != 0) {
+            continue;
+        }
+        const QString entry = path.section(QLatin1Char('/'), -1);
+        const auto vendorPath = QStringLiteral("/sys/class/drm/%1/device/vendor").arg(entry);
+        const auto vendorId = readTrimmedFile(vendorPath);
+        if (vendorId.isEmpty()) {
+            continue;
+        }
+
+        nodes.push_back(RenderNodeInfo{
+            .renderNode = QFile::encodeName(path),
+            .vendorId = vendorId,
+        });
+    }
+
+    return nodes;
+}
+
+QByteArray preferredMixedGpuDriver(const std::vector<RenderNodeInfo> &nodes)
+{
+    bool hasNvidia = false;
+    bool hasAmd = false;
+    bool hasIntel = false;
+
+    for (const auto &node : nodes) {
+        hasNvidia = hasNvidia || (node.vendorId == "0x10de");
+        hasAmd = hasAmd || (node.vendorId == "0x1002" || node.vendorId == "0x1022");
+        hasIntel = hasIntel || (node.vendorId == "0x8086");
+    }
+
+    if (!hasNvidia) {
+        return {};
+    }
+    if (hasAmd) {
+        return "radeonsi";
+    }
+    if (hasIntel) {
+        return preferredIntelDriver();
+    }
+    return {};
+}
+
+QString vendorSummary(const std::vector<RenderNodeInfo> &nodes)
+{
+    QStringList values;
+    values.reserve(nodes.size());
+    for (const auto &node : nodes) {
+        values.push_back(QStringLiteral("%1=%2").arg(QString::fromLatin1(node.renderNode), QString::fromLatin1(node.vendorId)));
+    }
+    return values.join(QStringLiteral(", "));
+}
+
+// Tracks whether the value currently in LIBVA_DRIVER_NAME was set by us, so a
+// later config change can replace our own choice while an externally-provided
+// value is always left untouched.
+bool g_autoAppliedVaapiDriver = false;
+}
+
+void selectVaapiDriver()
+{
+    if (qEnvironmentVariableIsSet("LIBVA_DRIVER_NAME") && !g_autoAppliedVaapiDriver) {
+        // Respect an externally-provided driver.
+        return;
+    }
+
+    if (qEnvironmentVariableIsSet("FARSIDE_FORCE_VAAPI_DRIVER")) {
+        const auto forcedDriver = qgetenv("FARSIDE_FORCE_VAAPI_DRIVER");
+        if (!forcedDriver.isEmpty()) {
+            qputenv("LIBVA_DRIVER_NAME", forcedDriver);
+            g_autoAppliedVaapiDriver = true;
+            qCInfo(KRDP) << "Using forced VAAPI driver from FARSIDE_FORCE_VAAPI_DRIVER:" << forcedDriver;
+        }
+        return;
+    }
+    if (qEnvironmentVariableIntValue("FARSIDE_AUTO_VAAPI_DRIVER") == 0 && qEnvironmentVariableIsSet("FARSIDE_AUTO_VAAPI_DRIVER")) {
+        qCDebug(KRDP) << "Skipping automatic VAAPI driver selection due to FARSIDE_AUTO_VAAPI_DRIVER=0";
+        return;
+    }
+
+    const auto nodes = renderNodes();
+    if (nodes.empty()) {
+        return;
+    }
+
+    const auto driver = preferredMixedGpuDriver(nodes);
+    if (driver.isEmpty()) {
+        return;
+    }
+
+    qputenv("LIBVA_DRIVER_NAME", driver);
+    g_autoAppliedVaapiDriver = true;
+    qCInfo(KRDP) << "Auto-selected VAAPI driver" << driver << "based on render-node vendors:" << vendorSummary(nodes);
+}
 }
 
 namespace KRdp::EncoderSupport
@@ -88,7 +227,7 @@ Hardware probeHardware()
     const int previousLevel = av_log_get_level();
     av_log_set_level(AV_LOG_QUIET); // a failing trial is expected, not an error
     // AUD-FIX8 B3: stat()-based, so a bind-mounted node in a virtual desktop's sandbox counts;
-    // the node the launcher granted (KRDP_RENDER_NODE) first.
+    // the node the launcher granted (FARSIDE_RENDER_NODE) first.
     const auto nodes = RenderNodes::ordered(RenderNodes::preferredFromEnvironment());
     for (const QString &node : nodes) {
         const QByteArray path = QFile::encodeName(node);
@@ -359,8 +498,8 @@ Probe probeUncached()
     // nvidia driver for the NVIDIA node, which answers vaGetConfigAttributes(EncSlice)
     // with success and leaves the value unset; KPipeWire's VaapiUtils reads that
     // uninitialised value and so picks its render node at random (then AV1/HEVC hardware
-    // came and went between runs). selectVaapiDriver() sets radeonsi there, as krdpserver
-    // and the worker do at start-up; the virtual and console hosts did not, until now.
+    // came and went between runs). selectVaapiDriver() sets radeonsi there, as the
+    // worker does at start-up; the virtual and console hosts did not, until now.
     // Also when software is forced: KPipeWire's VaapiUtils is a per-process singleton that
     // this probe creates (suggestedEncoders()), and later encoders and probes reuse it.
     selectVaapiDriver();
