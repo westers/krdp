@@ -89,7 +89,8 @@ target_link_libraries(VirtualSessionPamTest PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME VirtualSessionPamTest COMMAND VirtualSessionPamTest)
 
 find_package(OpenSSL REQUIRED)
-add_executable(VirtualSessionServicePlanTest VirtualSessionServicePlanTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualHostTls.cpp)
+add_executable(VirtualSessionServicePlanTest VirtualSessionServicePlanTest.cpp)
+target_link_libraries(VirtualSessionServicePlanTest PRIVATE KRdpHostTls)
 target_include_directories(VirtualSessionServicePlanTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(VirtualSessionServicePlanTest PRIVATE Qt6::Test OpenSSL::Crypto KRdpGuardianClient)
 target_compile_definitions(VirtualSessionServicePlanTest PRIVATE KRDP_SESSION_ENTRY="$<TARGET_FILE:krdp-virtual-session-entry>")
@@ -103,7 +104,8 @@ target_compile_definitions(VirtualSessionServicePlanTest PRIVATE KRDP_SESSION_CL
 target_compile_definitions(VirtualSessionServicePlanTest PRIVATE KRDP_PAM_KEEPER="$<TARGET_FILE:krdp-virtual-pam-keeper>")
 add_test(NAME VirtualSessionServicePlanTest COMMAND VirtualSessionServicePlanTest)
 
-add_executable(BrokerStartupChecksTest BrokerStartupChecksTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualHostTls.cpp)
+add_executable(BrokerStartupChecksTest BrokerStartupChecksTest.cpp)
+target_link_libraries(BrokerStartupChecksTest PRIVATE KRdpHostTls)
 target_include_directories(BrokerStartupChecksTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(BrokerStartupChecksTest PRIVATE Qt6::Test Qt6::Network OpenSSL::Crypto)
 add_test(NAME BrokerStartupChecksTest COMMAND BrokerStartupChecksTest)
@@ -114,12 +116,14 @@ target_compile_definitions(VirtualDeviceEntryTest PRIVATE KRDP_DEVICE_ENTRY="$<T
 add_dependencies(VirtualDeviceEntryTest krdp-virtual-device-entry)
 add_test(NAME VirtualDeviceEntryTest COMMAND VirtualDeviceEntryTest)
 
-add_executable(VirtualSessionStorageTest VirtualSessionStorageTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionStorage.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionGuardian.cpp)
+add_executable(VirtualSessionStorageTest VirtualSessionStorageTest.cpp)
+target_link_libraries(VirtualSessionStorageTest PRIVATE KRdpVirtualGuardianCore)
 target_include_directories(VirtualSessionStorageTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(VirtualSessionStorageTest PRIVATE Qt6::Test Qt6::Core Qt6::Network)
 add_test(NAME VirtualSessionStorageTest COMMAND VirtualSessionStorageTest)
 
-add_executable(VirtualSessionGuardianTest VirtualSessionGuardianTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionGuardian.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionStorage.cpp)
+add_executable(VirtualSessionGuardianTest VirtualSessionGuardianTest.cpp)
+target_link_libraries(VirtualSessionGuardianTest PRIVATE KRdpVirtualGuardianCore)
 add_executable(GuardianSignalChild GuardianSignalChild.cpp)
 target_link_libraries(GuardianSignalChild PRIVATE Qt6::Core)
 target_include_directories(VirtualSessionGuardianTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
@@ -127,47 +131,39 @@ target_link_libraries(VirtualSessionGuardianTest PRIVATE Qt6::Test Qt6::Core Qt6
 add_test(NAME VirtualSessionGuardianTest COMMAND VirtualSessionGuardianTest)
 add_dependencies(VirtualSessionGuardianTest krdp-virtual-guardian GuardianSignalChild)
 
-add_executable(VirtualSessionGuardianClientTest VirtualSessionGuardianClientTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionGuardianClient.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionGuardian.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionStorage.cpp)
+add_executable(VirtualSessionGuardianClientTest VirtualSessionGuardianClientTest.cpp)
+target_link_libraries(VirtualSessionGuardianClientTest PRIVATE KRdpGuardianClient KRdpVirtualGuardianCore)
 target_include_directories(VirtualSessionGuardianClientTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(VirtualSessionGuardianClientTest PRIVATE Qt6::Test Qt6::Core Qt6::Network)
 add_test(NAME VirtualSessionGuardianClientTest COMMAND VirtualSessionGuardianClientTest)
 
-add_executable(VirtualSessionSupervisorTest VirtualSessionSupervisorTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionSupervisor.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionGuardian.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionStorage.cpp)
+add_executable(VirtualSessionSupervisorTest VirtualSessionSupervisorTest.cpp)
+target_link_libraries(VirtualSessionSupervisorTest PRIVATE KRdpVirtualBroker KRdpVirtualGuardianCore)
 target_include_directories(VirtualSessionSupervisorTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(VirtualSessionSupervisorTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME VirtualSessionSupervisorTest COMMAND VirtualSessionSupervisorTest)
 
-add_executable(VirtualSessionControlTest VirtualSessionControlTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionControl.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionSupervisor.cpp)
+add_executable(VirtualSessionControlTest VirtualSessionControlTest.cpp)
+target_link_libraries(VirtualSessionControlTest PRIVATE KRdpVirtualBroker)
 target_include_directories(VirtualSessionControlTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(VirtualSessionControlTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME VirtualSessionControlTest COMMAND VirtualSessionControlTest)
 
-add_executable(VirtualSessionTransportTest VirtualSessionTransportTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionTransport.cpp ${CMAKE_SOURCE_DIR}/server/VirtualStockClient.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionControl.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionSupervisor.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerSession.cpp ${CMAKE_SOURCE_DIR}/server/WorkerCodecBridge.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp)
+add_executable(VirtualSessionTransportTest VirtualSessionTransportTest.cpp)
+target_link_libraries(VirtualSessionTransportTest PRIVATE KRdpVirtualBroker KRdpWorkerEndpoint KRdpWorkerSession KRdpVirtualResize)
 target_include_directories(VirtualSessionTransportTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(VirtualSessionTransportTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network KRdp)
 add_test(NAME VirtualSessionTransportTest COMMAND VirtualSessionTransportTest)
 
 # AUD-D4: stock RDP clients on the virtual broker (policy, error codes, first layout, DISP size).
-add_executable(VirtualStockClientTest VirtualStockClientTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualStockClient.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp)
+add_executable(VirtualStockClientTest VirtualStockClientTest.cpp)
+target_link_libraries(VirtualStockClientTest PRIVATE KRdpVirtualBroker KRdpVirtualResize)
 target_include_directories(VirtualStockClientTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(VirtualStockClientTest PRIVATE Qt6::Test Qt6::Core KRdp KRdpGuardianClient)
 add_test(NAME VirtualStockClientTest COMMAND VirtualStockClientTest)
 
-add_executable(VirtualSessionHostControllerTest VirtualSessionHostControllerTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionGuardian.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionStorage.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionHostController.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionTransport.cpp ${CMAKE_SOURCE_DIR}/server/VirtualStockClient.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualSessionControl.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionSupervisor.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerSession.cpp ${CMAKE_SOURCE_DIR}/server/WorkerCodecBridge.cpp
-    ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp)
+add_executable(VirtualSessionHostControllerTest VirtualSessionHostControllerTest.cpp)
+target_link_libraries(VirtualSessionHostControllerTest PRIVATE KRdpVirtualGuardianCore KRdpVirtualBroker KRdpWorkerEndpoint KRdpWorkerSession KRdpVirtualResize)
 target_include_directories(VirtualSessionHostControllerTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(VirtualSessionHostControllerTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus KRdp)
 target_link_options(VirtualSessionHostControllerTest PRIVATE "-Wl,--wrap=fsync")
@@ -324,7 +320,8 @@ target_include_directories(ConsoleTopologyPlanTest PRIVATE ${CMAKE_SOURCE_DIR}/s
 target_link_libraries(ConsoleTopologyPlanTest PRIVATE Qt6::Test Qt6::Gui)
 add_test(NAME ConsoleTopologyPlanTest COMMAND ConsoleTopologyPlanTest)
 
-add_executable(ConsoleTopologyReadbackTest ConsoleTopologyReadbackTest.cpp ${CMAKE_SOURCE_DIR}/server/H264KeyframeSize.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp)
+add_executable(ConsoleTopologyReadbackTest ConsoleTopologyReadbackTest.cpp)
+target_link_libraries(ConsoleTopologyReadbackTest PRIVATE KRdpH264KeyframeSize KRdpVirtualResize)
 target_include_directories(ConsoleTopologyReadbackTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(ConsoleTopologyReadbackTest PRIVATE Qt6::Test Qt6::Gui PkgConfig::AVCodec)
 add_test(NAME ConsoleTopologyReadbackTest COMMAND ConsoleTopologyReadbackTest)
@@ -339,7 +336,8 @@ target_include_directories(VirtualInitialLayoutTest PRIVATE ${CMAKE_SOURCE_DIR}/
 target_link_libraries(VirtualInitialLayoutTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME VirtualInitialLayoutTest COMMAND VirtualInitialLayoutTest)
 
-add_executable(RetainedKScreenReadbackTest RetainedKScreenReadbackTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp ${CMAKE_SOURCE_DIR}/server/H264KeyframeSize.cpp ${CMAKE_SOURCE_DIR}/server/OutputRestoreJournal.cpp)
+add_executable(RetainedKScreenReadbackTest RetainedKScreenReadbackTest.cpp)
+target_link_libraries(RetainedKScreenReadbackTest PRIVATE KRdpVirtualResize KRdpH264KeyframeSize KRdpConsoleResize)
 target_include_directories(RetainedKScreenReadbackTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR}/src)
 target_link_libraries(RetainedKScreenReadbackTest PRIVATE Qt6::Test Qt6::Gui PkgConfig::AVCodec)
 add_test(NAME RetainedKScreenReadbackTest COMMAND RetainedKScreenReadbackTest)
@@ -349,7 +347,8 @@ target_include_directories(RemoteTopologyProtocolTest PRIVATE ${CMAKE_SOURCE_DIR
 target_link_libraries(RemoteTopologyProtocolTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME RemoteTopologyProtocolTest COMMAND RemoteTopologyProtocolTest)
 
-add_executable(RetainedMultiCaptureTest RetainedMultiCaptureTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp ${CMAKE_SOURCE_DIR}/server/H264KeyframeSize.cpp)
+add_executable(RetainedMultiCaptureTest RetainedMultiCaptureTest.cpp)
+target_link_libraries(RetainedMultiCaptureTest PRIVATE KRdpVirtualResize KRdpH264KeyframeSize)
 target_include_directories(RetainedMultiCaptureTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(RetainedMultiCaptureTest PRIVATE Qt6::Test Qt6::Gui PkgConfig::AVCodec)
 add_test(NAME RetainedMultiCaptureTest COMMAND RetainedMultiCaptureTest)
@@ -368,7 +367,8 @@ target_include_directories(ConsoleSeatTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleSeatTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME ConsoleSeatTest COMMAND ConsoleSeatTest)
 
-add_executable(ConsoleSeatWatcherTest ConsoleSeatWatcherTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleSeat.cpp)
+add_executable(ConsoleSeatWatcherTest ConsoleSeatWatcherTest.cpp)
+target_link_libraries(ConsoleSeatWatcherTest PRIVATE KRdpConsoleSeat)
 target_include_directories(ConsoleSeatWatcherTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleSeatWatcherTest PRIVATE Qt6::Test Qt6::Core Qt6::DBus)
 add_test(NAME ConsoleSeatWatcherTest COMMAND ConsoleSeatWatcherTest)
@@ -383,17 +383,20 @@ target_include_directories(ConsoleResizeTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleResizeTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME ConsoleResizeTest COMMAND ConsoleResizeTest)
 
-add_executable(ConsoleResizeExecutorTest ConsoleResizeExecutorTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleResizeExecutor.cpp)
+add_executable(ConsoleResizeExecutorTest ConsoleResizeExecutorTest.cpp)
+target_link_libraries(ConsoleResizeExecutorTest PRIVATE KRdpConsoleResize)
 target_include_directories(ConsoleResizeExecutorTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleResizeExecutorTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME ConsoleResizeExecutorTest COMMAND ConsoleResizeExecutorTest)
 
-add_executable(ConsoleResizeSessionTest ConsoleResizeSessionTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleResizeExecutor.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleResizeSession.cpp ${CMAKE_SOURCE_DIR}/server/OutputRestoreJournal.cpp)
+add_executable(ConsoleResizeSessionTest ConsoleResizeSessionTest.cpp)
+target_link_libraries(ConsoleResizeSessionTest PRIVATE KRdpConsoleResize)
 target_include_directories(ConsoleResizeSessionTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(ConsoleResizeSessionTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
 add_test(NAME ConsoleResizeSessionTest COMMAND ConsoleResizeSessionTest)
 
-add_executable(VirtualResizeTest VirtualResizeTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResizeExecutor.cpp)
+add_executable(VirtualResizeTest VirtualResizeTest.cpp)
+target_link_libraries(VirtualResizeTest PRIVATE KRdpVirtualResize)
 # AUD-FIX11 R6: no packets on a surface before a keyframe of their codec with in-band headers.
 add_executable(SurfaceChainTest SurfaceChainTest.cpp)
 target_include_directories(SurfaceChainTest PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -401,7 +404,8 @@ target_link_libraries(SurfaceChainTest PRIVATE Qt6::Test Qt6::Core PkgConfig::AV
 add_test(NAME SurfaceChainTest COMMAND SurfaceChainTest)
 set_tests_properties(SurfaceChainTest PROPERTIES TIMEOUT 30)
 
-add_executable(H264KeyframeSizeTest H264KeyframeSizeTest.cpp ${CMAKE_SOURCE_DIR}/server/H264KeyframeSize.cpp)
+add_executable(H264KeyframeSizeTest H264KeyframeSizeTest.cpp)
+target_link_libraries(H264KeyframeSizeTest PRIVATE KRdpH264KeyframeSize)
 target_include_directories(H264KeyframeSizeTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(H264KeyframeSizeTest PRIVATE Qt6::Test Qt6::Core PkgConfig::AVCodec)
 add_test(NAME H264KeyframeSizeTest COMMAND H264KeyframeSizeTest)
@@ -409,7 +413,8 @@ set_tests_properties(H264KeyframeSizeTest PROPERTIES TIMEOUT 30)
 target_include_directories(VirtualResizeTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(VirtualResizeTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME VirtualResizeTest COMMAND VirtualResizeTest)
-add_executable(VirtualResizeSessionTest VirtualResizeSessionTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResizeExecutor.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResizeSession.cpp)
+add_executable(VirtualResizeSessionTest VirtualResizeSessionTest.cpp)
+target_link_libraries(VirtualResizeSessionTest PRIVATE KRdpVirtualResize)
 target_include_directories(VirtualResizeSessionTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(VirtualResizeSessionTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
 add_test(NAME VirtualResizeSessionTest COMMAND VirtualResizeSessionTest)
@@ -471,20 +476,23 @@ target_include_directories(ConsoleReleaseLockGuardTest PRIVATE ${CMAKE_SOURCE_DI
 target_link_libraries(ConsoleReleaseLockGuardTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME ConsoleReleaseLockGuardTest COMMAND ConsoleReleaseLockGuardTest)
 
-add_executable(ConsoleWorkerEndpointTest ConsoleWorkerEndpointTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp)
+add_executable(ConsoleWorkerEndpointTest ConsoleWorkerEndpointTest.cpp)
+target_link_libraries(ConsoleWorkerEndpointTest PRIVATE KRdpWorkerEndpoint)
 target_include_directories(ConsoleWorkerEndpointTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleWorkerEndpointTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network)
 add_test(NAME ConsoleWorkerEndpointTest COMMAND ConsoleWorkerEndpointTest)
 
 # OPT-078 phase 3: the relay between a connection's Clipboard and the worker endpoint for client-to-host files.
-add_executable(ClientFileRelayTest ClientFileRelayTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp)
+add_executable(ClientFileRelayTest ClientFileRelayTest.cpp)
+target_link_libraries(ClientFileRelayTest PRIVATE KRdpWorkerEndpoint)
 target_include_directories(ClientFileRelayTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_include_directories(ClientFileRelayTest SYSTEM PRIVATE ${FreeRDP_INCLUDE_DIR} ${WinPR_INCLUDE_DIR})
 target_link_libraries(ClientFileRelayTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network KRdp)
 add_test(NAME ClientFileRelayTest COMMAND ClientFileRelayTest)
 set_tests_properties(ClientFileRelayTest PROPERTIES TIMEOUT 60)
 
-add_executable(HostFileRelayTest HostFileRelayTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp)
+add_executable(HostFileRelayTest HostFileRelayTest.cpp)
+target_link_libraries(HostFileRelayTest PRIVATE KRdpWorkerEndpoint)
 target_include_directories(HostFileRelayTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_include_directories(HostFileRelayTest SYSTEM PRIVATE ${FreeRDP_INCLUDE_DIR} ${WinPR_INCLUDE_DIR})
 target_link_libraries(HostFileRelayTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network KRdp)
@@ -492,13 +500,15 @@ add_test(NAME HostFileRelayTest COMMAND HostFileRelayTest)
 set_tests_properties(HostFileRelayTest PROPERTIES TIMEOUT 60)
 
 # OPT-055 wave 2: the Console worker heartbeat watchdog (pure verdict + endpoint over a local socket).
-add_executable(ConsoleWorkerWatchdogTest ConsoleWorkerWatchdogTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp)
+add_executable(ConsoleWorkerWatchdogTest ConsoleWorkerWatchdogTest.cpp)
+target_link_libraries(ConsoleWorkerWatchdogTest PRIVATE KRdpWorkerEndpoint)
 target_include_directories(ConsoleWorkerWatchdogTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleWorkerWatchdogTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network)
 add_test(NAME ConsoleWorkerWatchdogTest COMMAND ConsoleWorkerWatchdogTest)
 
 # FIX-CURSOR: the cursor shape tracker, the worker wire's Cursor record, the outbox and the endpoint.
-add_executable(CursorShapeTest CursorShapeTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp)
+add_executable(CursorShapeTest CursorShapeTest.cpp)
+target_link_libraries(CursorShapeTest PRIVATE KRdpWorkerEndpoint)
 target_include_directories(CursorShapeTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_BINARY_DIR}/src)
 target_link_libraries(CursorShapeTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network KRdp)
 add_test(NAME CursorShapeTest COMMAND CursorShapeTest)
@@ -523,9 +533,8 @@ if(TARGET krdp-console-worker)
     target_link_libraries(farside-failfilter PRIVATE ${CMAKE_DL_LIBS})
     add_executable(krdp-e2e-fake-locker FakeScreenSaverHelper.cpp)
     target_link_libraries(krdp-e2e-fake-locker PRIVATE Qt6::Core Qt6::DBus)
-    add_executable(WorkerEndToEndTest WorkerEndToEndTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp
-        ${CMAKE_SOURCE_DIR}/server/H264KeyframeSize.cpp ${CMAKE_SOURCE_DIR}/server/OutputRestoreJournal.cpp
-        ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp)
+    add_executable(WorkerEndToEndTest WorkerEndToEndTest.cpp)
+    target_link_libraries(WorkerEndToEndTest PRIVATE KRdpWorkerEndpoint KRdpH264KeyframeSize KRdpConsoleResize KRdpVirtualResize)
     target_include_directories(WorkerEndToEndTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_BINARY_DIR}/src)
     target_link_libraries(WorkerEndToEndTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network KRdp PkgConfig::AVCodec)
     target_compile_definitions(WorkerEndToEndTest PRIVATE
@@ -540,32 +549,27 @@ if(TARGET krdp-console-worker)
 endif()
 
 # AUD-FIX8: the worker -> broker order (ConsoleWorkerOutbox, the class the real worker sends through).
-add_executable(ConsoleWorkerOrderTest ConsoleWorkerOrderTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp)
+add_executable(ConsoleWorkerOrderTest ConsoleWorkerOrderTest.cpp)
+target_link_libraries(ConsoleWorkerOrderTest PRIVATE KRdpWorkerEndpoint)
 target_include_directories(ConsoleWorkerOrderTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleWorkerOrderTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network)
 add_test(NAME ConsoleWorkerOrderTest COMMAND ConsoleWorkerOrderTest)
 
-add_executable(ConsoleWorkerSessionTest ConsoleWorkerSessionTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerSession.cpp)
+add_executable(ConsoleWorkerSessionTest ConsoleWorkerSessionTest.cpp)
+target_link_libraries(ConsoleWorkerSessionTest PRIVATE KRdpWorkerSession)
 target_include_directories(ConsoleWorkerSessionTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleWorkerSessionTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
 add_test(NAME ConsoleWorkerSessionTest COMMAND ConsoleWorkerSessionTest)
 
-add_executable(ConsoleHostControllerTest ConsoleHostControllerTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleHostController.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerSession.cpp ${CMAKE_SOURCE_DIR}/server/WorkerCodecBridge.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleSeat.cpp)
+add_executable(ConsoleHostControllerTest ConsoleHostControllerTest.cpp)
+target_link_libraries(ConsoleHostControllerTest PRIVATE KRdpConsoleHost KRdpWorkerEndpoint KRdpWorkerSession KRdpConsoleSeat)
 target_include_directories(ConsoleHostControllerTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleHostControllerTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus KRdp)
 add_test(NAME ConsoleHostControllerTest COMMAND ConsoleHostControllerTest)
 
 # Manual, bounded Sol/Buzz RDP fixture; not installed or part of automatic ctest.
-add_executable(ConsoleOwnedRdpHost ConsoleOwnedRdpHost.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleHostController.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerSession.cpp ${CMAKE_SOURCE_DIR}/server/WorkerCodecBridge.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleSeat.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleSeatWatcher.h
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerLauncher.cpp)
+add_executable(ConsoleOwnedRdpHost ConsoleOwnedRdpHost.cpp)
+target_link_libraries(ConsoleOwnedRdpHost PRIVATE KRdpConsoleHost KRdpWorkerEndpoint KRdpWorkerSession KRdpConsoleSeat)
 target_include_directories(ConsoleOwnedRdpHost PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleOwnedRdpHost PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus KRdp KRdpBrokerAuthentication KRdpBrokerUserSettings)
 
@@ -696,7 +700,8 @@ endif()
 
 # FIX-CURSOR: a worker's Cursor records become RDP pointer updates at a real libfreerdp client.
 if(TARGET krdpctl-probe)
-    add_executable(CursorLoopbackTest CursorLoopbackTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp)
+    add_executable(CursorLoopbackTest CursorLoopbackTest.cpp)
+    target_link_libraries(CursorLoopbackTest PRIVATE KRdpWorkerEndpoint)
     target_include_directories(CursorLoopbackTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_BINARY_DIR}/src)
     target_include_directories(CursorLoopbackTest SYSTEM PRIVATE ${FreeRDP_INCLUDE_DIR} ${WinPR_INCLUDE_DIR})
     target_link_libraries(CursorLoopbackTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network KRdp)
@@ -825,27 +830,24 @@ set_tests_properties(KcmUiTest PROPERTIES
 
 # --- AUD-WS-C ---
 # Console broker/worker audit fixes (AUD-C-1 .. AUD-C-10).
-add_executable(ConsoleWorkerEndpointHardeningTest ConsoleWorkerEndpointHardeningTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp)
+add_executable(ConsoleWorkerEndpointHardeningTest ConsoleWorkerEndpointHardeningTest.cpp)
+target_link_libraries(ConsoleWorkerEndpointHardeningTest PRIVATE KRdpWorkerEndpoint)
 target_include_directories(ConsoleWorkerEndpointHardeningTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleWorkerEndpointHardeningTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network)
 add_test(NAME ConsoleWorkerEndpointHardeningTest COMMAND ConsoleWorkerEndpointHardeningTest)
-add_executable(OutputRestoreJournalTest OutputRestoreJournalTest.cpp ${CMAKE_SOURCE_DIR}/server/OutputRestoreJournal.cpp)
+add_executable(OutputRestoreJournalTest OutputRestoreJournalTest.cpp)
+target_link_libraries(OutputRestoreJournalTest PRIVATE KRdpConsoleResize)
 target_include_directories(OutputRestoreJournalTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(OutputRestoreJournalTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME OutputRestoreJournalTest COMMAND OutputRestoreJournalTest)
-add_executable(ConsoleOutputJournalTest ConsoleOutputJournalTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/OutputRestoreJournal.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleResizeExecutor.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleResizeSession.cpp)
+add_executable(ConsoleOutputJournalTest ConsoleOutputJournalTest.cpp)
+target_link_libraries(ConsoleOutputJournalTest PRIVATE KRdpConsoleResize)
 target_include_directories(ConsoleOutputJournalTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleOutputJournalTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
 add_test(NAME ConsoleOutputJournalTest COMMAND ConsoleOutputJournalTest)
 set_tests_properties(ConsoleOutputJournalTest PROPERTIES TIMEOUT 60)
-add_executable(ConsoleHostLifecycleTest ConsoleHostLifecycleTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleHostController.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerSession.cpp ${CMAKE_SOURCE_DIR}/server/WorkerCodecBridge.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleSeat.cpp)
+add_executable(ConsoleHostLifecycleTest ConsoleHostLifecycleTest.cpp)
+target_link_libraries(ConsoleHostLifecycleTest PRIVATE KRdpConsoleHost KRdpWorkerEndpoint KRdpWorkerSession KRdpConsoleSeat)
 target_include_directories(ConsoleHostLifecycleTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleHostLifecycleTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus KRdp)
 add_test(NAME ConsoleHostLifecycleTest COMMAND ConsoleHostLifecycleTest)
@@ -858,11 +860,8 @@ target_link_libraries(KrdpctlV2Test PRIVATE Qt6::Test Qt6::Core KRdp)
 add_test(NAME KrdpctlV2Test COMMAND KrdpctlV2Test)
 # KRDPCTL v2 end to end on 127.0.0.1: the production virtual broker transport and krdpctl-probe.
 if(TARGET krdpctl-probe)
-    add_executable(KrdpctlV2LoopbackTest KrdpctlV2LoopbackTest.cpp
-        ${CMAKE_SOURCE_DIR}/server/VirtualSessionTransport.cpp ${CMAKE_SOURCE_DIR}/server/VirtualStockClient.cpp ${CMAKE_SOURCE_DIR}/server/VirtualSessionControl.cpp
-        ${CMAKE_SOURCE_DIR}/server/VirtualSessionSupervisor.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp
-        ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerSession.cpp ${CMAKE_SOURCE_DIR}/server/WorkerCodecBridge.cpp ${CMAKE_SOURCE_DIR}/server/VirtualResize.cpp
-        ${CMAKE_SOURCE_DIR}/server/VirtualSessionGuardianClient.cpp)
+    add_executable(KrdpctlV2LoopbackTest KrdpctlV2LoopbackTest.cpp)
+    target_link_libraries(KrdpctlV2LoopbackTest PRIVATE KRdpVirtualBroker KRdpWorkerEndpoint KRdpWorkerSession KRdpVirtualResize KRdpGuardianClient)
     target_include_directories(KrdpctlV2LoopbackTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR}/src)
     target_link_libraries(KrdpctlV2LoopbackTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network KRdp)
     target_compile_definitions(KrdpctlV2LoopbackTest PRIVATE KRDPCTL_PROBE="$<TARGET_FILE:krdpctl-probe>")
@@ -950,11 +949,8 @@ add_test(NAME SystemdUnitPolicyTest COMMAND SystemdUnitPolicyTest)
 # F3: the Wayland globals probe behind the Plasma-by-default backend choice.
 # F4: the console broker's refusal reaches a real libfreerdp client as 0x9.
 if(TARGET krdpctl-probe)
-    add_executable(ConsoleRefusalLoopbackTest ConsoleRefusalLoopbackTest.cpp
-        ${CMAKE_SOURCE_DIR}/server/ConsoleHostController.cpp
-        ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp
-        ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerSession.cpp ${CMAKE_SOURCE_DIR}/server/WorkerCodecBridge.cpp
-        ${CMAKE_SOURCE_DIR}/server/ConsoleSeat.cpp)
+    add_executable(ConsoleRefusalLoopbackTest ConsoleRefusalLoopbackTest.cpp)
+    target_link_libraries(ConsoleRefusalLoopbackTest PRIVATE KRdpConsoleHost KRdpWorkerEndpoint KRdpWorkerSession KRdpConsoleSeat)
     target_include_directories(ConsoleRefusalLoopbackTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
     target_include_directories(ConsoleRefusalLoopbackTest SYSTEM PRIVATE ${FreeRDP_INCLUDE_DIR} ${WinPR_INCLUDE_DIR})
     target_link_libraries(ConsoleRefusalLoopbackTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus KRdp)
@@ -964,8 +960,8 @@ if(TARGET krdpctl-probe)
     set_tests_properties(ConsoleRefusalLoopbackTest PROPERTIES TIMEOUT 120)
 endif()
 # F6: the console worker starts only once its session is Active and its Wayland socket accepts connections.
-add_executable(ConsoleWorkerLaunchReadinessTest ConsoleWorkerLaunchReadinessTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerLauncher.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleSeat.cpp)
+add_executable(ConsoleWorkerLaunchReadinessTest ConsoleWorkerLaunchReadinessTest.cpp)
+target_link_libraries(ConsoleWorkerLaunchReadinessTest PRIVATE KRdpConsoleHost KRdpConsoleSeat)
 target_include_directories(ConsoleWorkerLaunchReadinessTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(ConsoleWorkerLaunchReadinessTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network)
 add_test(NAME ConsoleWorkerLaunchReadinessTest COMMAND ConsoleWorkerLaunchReadinessTest)
@@ -1182,10 +1178,8 @@ target_compile_definitions(BrokerSignInPageTest PRIVATE AUTH_FIXTURE="${CMAKE_CU
 add_test(NAME BrokerSignInPageTest COMMAND BrokerSignInPageTest)
 set_tests_properties(BrokerSignInPageTest PROPERTIES TIMEOUT 45 LABELS "gui;non-hal"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
-add_executable(BrokerAuthenticationVirtualProbe BrokerAuthenticationVirtualProbe.cpp
-    ../server/VirtualSessionHostController.cpp ../server/VirtualSessionTransport.cpp ../server/VirtualStockClient.cpp
-    ../server/VirtualSessionControl.cpp ../server/VirtualSessionSupervisor.cpp ../server/ConsoleWorkerEndpoint.cpp
-    ../server/ConsoleWorkerSession.cpp ../server/WorkerCodecBridge.cpp ../server/VirtualResize.cpp)
+add_executable(BrokerAuthenticationVirtualProbe BrokerAuthenticationVirtualProbe.cpp)
+target_link_libraries(BrokerAuthenticationVirtualProbe PRIVATE KRdpVirtualBroker KRdpWorkerEndpoint KRdpWorkerSession KRdpVirtualResize)
 target_link_libraries(BrokerAuthenticationVirtualProbe PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus
     KRdp KRdpGuardianClient KRdpBrokerUserSettings KRdpBrokerAuthentication)
 # Explicit Sol-only bounded real-RDP gate, never a default CTest/Hal daemon test.
@@ -1307,7 +1301,8 @@ target_link_libraries(SafeTreeRemovalTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME SafeTreeRemovalTest COMMAND SafeTreeRemovalTest)
 
 # REVIEW-S3: the worker socket is bound through a verified directory descriptor; constant-time token compare (daemon-free).
-add_executable(WorkerSocketBindingTest WorkerSocketBindingTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleWorkerEndpoint.cpp)
+add_executable(WorkerSocketBindingTest WorkerSocketBindingTest.cpp)
+target_link_libraries(WorkerSocketBindingTest PRIVATE KRdpWorkerEndpoint)
 target_include_directories(WorkerSocketBindingTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(WorkerSocketBindingTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network)
 add_test(NAME WorkerSocketBindingTest COMMAND WorkerSocketBindingTest)

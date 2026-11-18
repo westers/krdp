@@ -4,7 +4,8 @@
 # AUD-FIX2 F1/F5: software H.264 without VA-API and no per-session fd/thread
 # leak; WS-E: software HEVC/AV1 as KRdp configures them. End to end against a
 # private PipeWire daemon. Skips (77) without one.
-add_executable(SoftwareEncodeSessionTest ${CMAKE_CURRENT_LIST_DIR}/SoftwareEncodeSessionTest.cpp ${CMAKE_SOURCE_DIR}/server/H264KeyframeSize.cpp)
+add_executable(SoftwareEncodeSessionTest ${CMAKE_CURRENT_LIST_DIR}/SoftwareEncodeSessionTest.cpp)
+target_link_libraries(SoftwareEncodeSessionTest PRIVATE KRdpH264KeyframeSize)
 target_link_libraries(SoftwareEncodeSessionTest PRIVATE
     Qt6::Test Qt6::Gui K::KPipeWire K::KPipeWireRecord PkgConfig::PipeWire PkgConfig::AVCodec)
 find_program(PIPEWIRE_EXECUTABLE pipewire)
