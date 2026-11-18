@@ -101,25 +101,10 @@ inline QList<SweepItem> planSweep(const QList<RootEntry> &entries, const QSet<QS
     return plan;
 }
 
+/// When the staged selection becomes visible as `text/uri-list` (spec 3.2). HostFileStager decides it from the plan's total bytes:
+/// at most Tuning::offerWhenCompleteBytes (ClipboardFileLimits::OfferWhenCompleteBytes, 256 MiB) is offered when everything is there.
 enum class OfferTiming {
     Now, ///< hand the selection to the host clipboard right away
     AfterFirstFile, ///< a large selection: after the first file is complete, with a progress notice
-    Never, ///< nothing to offer
 };
-
-/**
- * When the staged selection becomes visible as `text/uri-list` (spec 3.2): small selections (total at most 256 MiB, saturating
- * arithmetic) when everything is complete; larger ones after the first file. \a sizes are the files' declared sizes.
- */
-inline OfferTiming offerTiming(const QList<quint64> &fileSizes)
-{
-    if (fileSizes.isEmpty()) {
-        return OfferTiming::Never;
-    }
-    quint64 total = 0;
-    for (const quint64 size : fileSizes) {
-        total = size > ~quint64(0) - total ? ~quint64(0) : total + size;
-    }
-    return total <= ClipboardFileLimits::OfferWhenCompleteBytes ? OfferTiming::Now : OfferTiming::AfterFirstFile;
-}
 }

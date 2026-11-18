@@ -85,20 +85,6 @@ private Q_SLOTS:
         // a clock that went backwards (mtime in the future) is not "too old"
         QCOMPARE(planSweep({{QStringLiteral("c-1a"), Now + 100000, true, false}}, {QStringLiteral("c-1a")}, Now)[0].action, SweepAction::Keep);
     }
-    void offerTimingFollowsTheTotal()
-    {
-        constexpr quint64 MiB = 1024 * 1024;
-        QCOMPARE(offerTiming({}), OfferTiming::Never);
-        QCOMPARE(offerTiming({0}), OfferTiming::Now);
-        QCOMPARE(offerTiming({1, 2, 3}), OfferTiming::Now);
-        QCOMPARE(offerTiming({256 * MiB}), OfferTiming::Now);
-        QCOMPARE(offerTiming({256 * MiB + 1}), OfferTiming::AfterFirstFile);
-        QCOMPARE(offerTiming({128 * MiB, 128 * MiB}), OfferTiming::Now);
-        QCOMPARE(offerTiming({128 * MiB, 128 * MiB, 1}), OfferTiming::AfterFirstFile);
-        QCOMPARE(offerTiming({5ULL * 1024 * MiB}), OfferTiming::AfterFirstFile);
-        QCOMPARE(offerTiming({~quint64(0), ~quint64(0)}), OfferTiming::AfterFirstFile); // saturates, no wrap to a small number
-        QCOMPARE(offerTiming({~quint64(0) - 1, 2}), OfferTiming::AfterFirstFile);
-    }
 };
 
 QTEST_GUILESS_MAIN(ClipboardFileStagingTest)
