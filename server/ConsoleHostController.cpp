@@ -39,6 +39,7 @@
 #include <LayoutControl.h>
 #include <StatsRequest.h>
 
+#include "BrokerControlRecords.h"
 #include "ConsoleAdmission.h"
 #include "ConsoleSeat.h"
 #include "ConsoleWorkerSession.h"
@@ -838,8 +839,7 @@ void ConsoleHostController::evictClient(ConsoleControl::Id id, const QString &me
     if (connection) {
         if (connection->hasControlChannel()) {
             // Own client only: a readable reason in its UI. Never required.
-            connection->sendControlRecord(QJsonObject{{u"type"_s, u"error"_s}, {u"v"_s, 1}, {u"request"_s, u"console"_s},
-                                                      {u"code"_s, u"not-owner"_s}, {u"message"_s, message}});
+            connection->sendControlRecord(BrokerControlRecords::requestError(u"console"_s, u"not-owner"_s, message));
         }
         // The standard path every RDP client understands: disconnect with
         // ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES. Queued: Server deletes the
@@ -1499,9 +1499,7 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
         const auto found = std::find_if(m_clients.begin(), m_clients.end(), [id](const auto &entry) { return entry->id == id; });
         if (found == m_clients.end() || !m_control.admitted(id) || !m_control.ownsControl(id) || !admissible(**found)
             || !m_endpoint.setPointerCapture(record)) {
-            replyTo(connection, QJsonObject{{u"type"_s, u"pointer-capture-state"_s}, {u"v"_s, 1}, {u"supported"_s, false},
-                {u"id"_s, record.value(u"id"_s)}, {u"generation"_s, QString::number(m_controlGeneration)},
-                {u"error"_s, u"Pointer capture is unavailable or this connection no longer controls the desktop."_s}});
+            replyTo(connection, BrokerControlRecords::pointerCaptureUnavailable(record.value(u"id"_s), QString::number(m_controlGeneration)));
         }
         return;
     }
@@ -1843,7 +1841,7 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
         // reports what happened. Never arrives "too early" (capabilities come first) and a late one (the worker is
         // already capturing normally) takes the policy-change path: the worker starts Replace now.
         const auto refuse = [this, connection](const QString &message) {
-            replyTo(connection, QJsonObject{{u"type"_s, u"console-screens-request"_s}, {u"v"_s, 1}, {u"ok"_s, false}, {u"message"_s, message}});
+            replyTo(connection, BrokerControlRecords::consoleScreensRequestRefused(message));
         };
         const auto found = std::find_if(m_clients.begin(), m_clients.end(), [id](const auto &entry) { return entry->id == id; });
         const auto monitors = LayoutControl::parseConsoleScreensRequest(record);
@@ -1853,7 +1851,7 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
             refuse(u"This host does not let connections replace its screens."_s);
         } else if (ConsoleVirtualOutputPolicy::monitorBlockSent(m_displayInfoOf ? m_displayInfoOf(connection) : connection->clientDisplayInfo())) {
             // The standard block already is the request; it wins and nothing more is needed.
-            replyTo(connection, QJsonObject{{u"type"_s, u"console-screens-request"_s}, {u"v"_s, 1}, {u"ok"_s, true}});
+            replyTo(connection, BrokerControlRecords::consoleScreensRequestAccepted());
         } else if ((*found)->replaceAttempted && (*found)->screensRequest != monitors) {
             refuse(u"The screens request came too late: Replace was already used on this connection."_s);
         } else {
@@ -1866,7 +1864,7 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
                 updateClientDisplayPolicy(client); // sends the policy to a bound worker
                 armConfiguredConsoleOutputs(); // owner + physical user worker: the same arming a block gets at Ready
             }
-            replyTo(connection, QJsonObject{{u"type"_s, u"console-screens-request"_s}, {u"v"_s, 1}, {u"ok"_s, true}});
+            replyTo(connection, BrokerControlRecords::consoleScreensRequestAccepted());
         }
         return;
     }
@@ -1875,16 +1873,14 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
         // connection has Replace active may ask; the worker restores, verifies and keeps capture going.
         const auto found = std::find_if(m_clients.begin(), m_clients.end(), [id](const auto &entry) { return entry->id == id; });
         const bool ok = found != m_clients.end() && m_control.admitted(id) && m_control.ownsControl(id) && restoreHostScreens(**found);
-        replyTo(connection, QJsonObject{{u"type"_s, u"console-screens-restore"_s}, {u"v"_s, 1}, {u"ok"_s, ok},
-            {u"message"_s, ok ? QString() : u"The host's screens are not turned off for this connection."_s}});
+        replyTo(connection, BrokerControlRecords::consoleScreensRestore(ok, ok ? QString() : u"The host's screens are not turned off for this connection."_s));
         return;
     }
     if (type == u"console-resize"_s) {
         const QString requestId = record.value(u"id"_s).toString();
         const auto refuse = [this, connection, &requestId](const QString &error) {
             logResizeRefusal(error);
-            replyTo(connection, QJsonObject{{u"type"_s, u"console-resize"_s}, {u"v"_s, 1}, {u"id"_s, requestId.left(64)},
-                                                       {u"ok"_s, false}, {u"message"_s, error}});
+            replyTo(connection, BrokerControlRecords::consoleResize(requestId.left(64), false, error));
         };
         const double width = record.value(u"width"_s).toDouble(0);
         const double height = record.value(u"height"_s).toDouble(0);
@@ -1972,8 +1968,7 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
     if (type == u"console-control"_s) {
         const QString action = record.value(u"action"_s).toString();
         const auto refuse = [this, connection](const QString &code, const QString &message) {
-            replyTo(connection, QJsonObject{{u"type"_s, u"error"_s}, {u"v"_s, 1}, {u"request"_s, u"console-control"_s},
-                                                      {u"code"_s, code}, {u"message"_s, message}});
+            replyTo(connection, BrokerControlRecords::requestError(u"console-control"_s, code, message));
         };
         if (record.value(u"v"_s).toInt() != 1 || (action != u"acquire"_s && action != u"release"_s)) {
             refuse(u"invalid"_s, u"console-control requires v1 and action acquire or release"_s);
@@ -1997,7 +1992,7 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
         syncControlState();
         updateMedia();
         sendLayouts();
-        replyTo(connection, QJsonObject{{u"type"_s, u"console-control"_s}, {u"v"_s, 1}, {u"ok"_s, true}, {u"action"_s, action}});
+        replyTo(connection, BrokerControlRecords::consoleControlOk(action));
         return;
     }
     if (type == u"query"_s || type == u"attach"_s || type == u"apply"_s) {
@@ -2349,29 +2344,8 @@ void ConsoleHostController::sendCapabilities(Client &client)
         capabilities.video = EncoderSupport::videoCapabilities(m_videoHost->probe, client.preferences.softwareEncoding.value_or(m_videoHost->mode),
                                                                m_videoHost->allowance(client.preferences.softwareEncoding));
     }
-    {
-        // OPT-067: the administrator's directions; the state narrowing (login screen, other accounts) is not announced.
-        using Direction = ConsoleClipboardPolicy::Direction;
-        const bool hostToClient = m_clipboardDirection == Direction::Both || m_clipboardDirection == Direction::HostToClient;
-        const bool clientToHost = m_clipboardDirection == Direction::Both || m_clipboardDirection == Direction::ClientToHost;
-        if (hostToClient || clientToHost) {
-            capabilities.clipboard = LayoutControl::ClipboardCapabilities{hostToClient, clientToHost, int(ConsoleWorkerWire::MaxClipboardBytes), true,
-                                                                          int(ConsoleWorkerWire::MaxClipboardImageBytes), true,
-                                                                          int(ConsoleWorkerWire::MaxClipboardHtmlBytes)};
-            // OPT-078: file copy, per direction (phase 3 adds client to host): the host owner's ClipboardFiles AND the clipboard direction.
-            const bool filesHostToClient = hostToClient && (m_clipboardFiles == Direction::Both || m_clipboardFiles == Direction::HostToClient);
-            const bool filesClientToHost = clientToHost && (m_clipboardFiles == Direction::Both || m_clipboardFiles == Direction::ClientToHost);
-            if (filesHostToClient || filesClientToHost) {
-                LayoutControl::ClipboardCapabilities::Files files;
-                files.hostToClient = filesHostToClient;
-                files.clientToHost = filesClientToHost;
-                files.maxMode = m_clipboardFileCeiling.kind == ClipboardFilePacing::Ceiling::Kind::Rate ? u"cap"_s
-                    : m_clipboardFileCeiling.kind == ClipboardFilePacing::Ceiling::Kind::Balanced     ? u"balanced"_s : u"auto"_s;
-                files.maxRateBytesPerSecond = qint64(m_clipboardFileCeiling.bytesPerSecond);
-                capabilities.clipboard->files = files;
-            }
-        }
-    }
+    // OPT-067: the administrator's directions; the state narrowing (login screen, other accounts) is not announced.
+    capabilities.clipboard = BrokerControlRecords::clipboardCapabilities(m_clipboardDirection, m_clipboardFiles, m_clipboardFileCeiling);
     capabilities.stats = LayoutControl::StatsCapabilities{};
     // OPT-071: the physical desk exists on this route only. Old clients ignore the group and never subscribe.
     capabilities.deskActivity = LayoutControl::DeskActivityCapabilities{true, DeskActivity::MaxRateHz, int(DeskActivity::IdleMs)};
@@ -2934,7 +2908,7 @@ void ConsoleHostController::handleMappedScreensRequest(RdpConnection *connection
     // OPT-060 M-3, contract (h): `console-screens-request` v2. Same permission gate, one attempt per connection and
     // fail-open as the standard block and the v1 request; the reply says only whether the request was TAKEN.
     const auto refuse = [this, connection](const QString &code, const QString &message, const QJsonObject &extra = {}) {
-        QJsonObject reply{{u"type"_s, u"console-screens-request"_s}, {u"v"_s, 2}, {u"ok"_s, false}, {u"refusal"_s, code}, {u"message"_s, message}};
+        QJsonObject reply = BrokerControlRecords::consoleScreensRequestV2Refused(code, message);
         for (auto it = extra.begin(); it != extra.end(); ++it) reply.insert(it.key(), it.value());
         replyTo(connection, reply);
     };
@@ -2987,8 +2961,7 @@ void ConsoleHostController::handleMappedScreensRequest(RdpConnection *connection
         client.mappedRefusal = mappedRefusalCode(prediction.report.refusal);
         const QString text = mappedRefusalMessage(prediction.report.refusal, m_hostScreens.size());
         updateClientDisplayPolicy(client);
-        replyTo(connection, QJsonObject{{u"type"_s, u"console-screens-request"_s}, {u"v"_s, 2}, {u"ok"_s, true},
-                                        {u"refusal"_s, client.mappedRefusal}, {u"message"_s, text}});
+        replyTo(connection, BrokerControlRecords::consoleScreensRequestV2Predicted(client.mappedRefusal, text));
         LayoutControl::ConsoleScreensDetail detail;
         detail.message = text;
         client.screensActiveSent = false;
@@ -3014,7 +2987,7 @@ void ConsoleHostController::handleMappedScreensRequest(RdpConnection *connection
         updateClientDisplayPolicy(client); // sends the policy to a bound worker; also ends the grace hold
         armConfiguredConsoleOutputs(); // owner + physical user worker: the same arming a block gets at Ready
     }
-    QJsonObject reply{{u"type"_s, u"console-screens-request"_s}, {u"v"_s, 2}, {u"ok"_s, true}};
+    QJsonObject reply = BrokerControlRecords::consoleScreensRequestV2Accepted();
     if (!message.isEmpty()) reply.insert(u"message"_s, message);
     for (auto it = extra.begin(); it != extra.end(); ++it) reply.insert(it.key(), it.value());
     replyTo(connection, reply);
@@ -3081,8 +3054,7 @@ void ConsoleHostController::handleScreensView(RdpConnection *connection, Console
     const auto found = std::find_if(m_clients.begin(), m_clients.end(), [id](const auto &entry) { return entry->id == id; });
     const auto view = LayoutControl::parseConsoleScreensView(record);
     if (found == m_clients.end() || !view || !m_control.admitted(id)) {
-        replyTo(connection, QJsonObject{{u"type"_s, u"console-screens-view"_s}, {u"v"_s, 1}, {u"ok"_s, false},
-            {u"message"_s, view ? u"This connection is not admitted to the console."_s : u"invalid console-screens-view"_s}});
+        replyTo(connection, BrokerControlRecords::consoleScreensViewRefused(view ? u"This connection is not admitted to the console."_s : u"invalid console-screens-view"_s));
         return;
     }
     auto &client = **found;
@@ -3107,7 +3079,7 @@ void ConsoleHostController::handleScreensView(RdpConnection *connection, Console
     } else {
         for (qsizetype i = 0; i < m_outputs.monitors.size(); ++i) surfaces.append(int(i)); // everything is forwarded
     }
-    replyTo(connection, QJsonObject{{u"type"_s, u"console-screens-view"_s}, {u"v"_s, 1}, {u"ok"_s, true}, {u"surfaces"_s, surfaces}});
+    replyTo(connection, BrokerControlRecords::consoleScreensViewSurfaces(surfaces));
 }
 
 bool ConsoleHostController::restoreHostScreens(Client &client)
@@ -3210,8 +3182,7 @@ void ConsoleHostController::finishResize(const QString &error)
     }
     for (const auto &client : m_clients) {
         if (client->id == pending->client) {
-            replyTo(client->connection, QJsonObject{{u"type"_s, u"console-resize"_s}, {u"v"_s, 1},
-                                                               {u"id"_s, pending->clientRequest}, {u"ok"_s, error.isEmpty()}, {u"message"_s, error}});
+            replyTo(client->connection, BrokerControlRecords::consoleResize(pending->clientRequest, error.isEmpty(), error));
             break;
         }
     }
@@ -3235,17 +3206,13 @@ void ConsoleHostController::finishPhysicalTopology(const QString &code, const QS
     for (const auto &client : m_clients) {
         if (client->id != pending->owner) continue;
         if (pending->resizeReply) {
-            replyTo(client->connection, QJsonObject{{u"type"_s, u"console-resize"_s}, {u"v"_s, 1},
-                {u"id"_s, pending->id}, {u"ok"_s, code.isEmpty()},
-                {u"message"_s, detail.isEmpty() ? code : detail.left(1024)}});
+            replyTo(client->connection, BrokerControlRecords::consoleResize(pending->id, code.isEmpty(), detail.isEmpty() ? code : detail.left(1024)));
         } else if (!code.isEmpty()) {
             auto reply = RemoteTopologyProtocol::error(pending->id, code);
             if (!detail.isEmpty()) reply.insert(u"message"_s, detail.left(1024));
             replyTo(client->connection, reply);
         }
-        else replyTo(client->connection, QJsonObject{{u"type"_s, u"topology-result"_s},
-            {u"v"_s, 1}, {u"id"_s, pending->id}, {u"ok"_s, true},
-            {u"topology"_s, consoleTopology(pending->id, pending->owner)}});
+        else replyTo(client->connection, BrokerControlRecords::topologyResult(pending->id, consoleTopology(pending->id, pending->owner)));
         break;
     }
     if (code.isEmpty()) {
@@ -3302,8 +3269,7 @@ void ConsoleHostController::finishVirtualTopology(const QString &code, const QSt
             auto reply = RemoteTopologyProtocol::error(pending->id, code);
             if (!detail.isEmpty()) reply.insert(u"message"_s, detail.left(1024));
             replyTo(client->connection, reply);
-        } else replyTo(client->connection, QJsonObject{{u"type"_s, u"topology-result"_s},
-            {u"v"_s, 1}, {u"id"_s, pending->id}, {u"ok"_s, true}, {u"topology"_s, consoleTopology(pending->id, pending->owner)}});
+        } else replyTo(client->connection, BrokerControlRecords::topologyResult(pending->id, consoleTopology(pending->id, pending->owner)));
         break;
     }
     if (code.isEmpty()) {

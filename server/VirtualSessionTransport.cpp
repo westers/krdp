@@ -5,6 +5,7 @@
 #include <ClipboardTransfer.h>
 #include "PointerCaptureProtocol.h"
 #include "CursorTracker.h"
+#include "BrokerControlRecords.h"
 #include "LayoutControl.h"
 #include "DeviceControl.h"
 #include "CameraAvailability.h"
@@ -1193,29 +1194,8 @@ void VirtualSessionTransport::sendCapabilities()
     capabilities.devices = VirtualDeviceCapabilities;
     if (m_videoHost) capabilities.video = EncoderSupport::videoCapabilities(m_videoHost->probe, m_videoHost->mode, m_videoHost->allowance());
     capabilities.stats = LayoutControl::StatsCapabilities{};
-    {
-        // OPT-067: the administrator's directions; a desktop's owner always has both unless the setting narrows them.
-        using Direction = ConsoleClipboardPolicy::Direction;
-        const bool hostToClient = m_clipboardDirection == Direction::Both || m_clipboardDirection == Direction::HostToClient;
-        const bool clientToHost = m_clipboardDirection == Direction::Both || m_clipboardDirection == Direction::ClientToHost;
-        if (hostToClient || clientToHost) {
-            capabilities.clipboard = LayoutControl::ClipboardCapabilities{hostToClient, clientToHost, int(ConsoleWorkerWire::MaxClipboardBytes), true,
-                                                                          int(ConsoleWorkerWire::MaxClipboardImageBytes), true,
-                                                                          int(ConsoleWorkerWire::MaxClipboardHtmlBytes)};
-            // OPT-078: file copy, per direction (phase 3 adds client to host): the host owner's ClipboardFiles AND the clipboard direction.
-            const bool filesHostToClient = hostToClient && (m_clipboardFiles == Direction::Both || m_clipboardFiles == Direction::HostToClient);
-            const bool filesClientToHost = clientToHost && (m_clipboardFiles == Direction::Both || m_clipboardFiles == Direction::ClientToHost);
-            if (filesHostToClient || filesClientToHost) {
-                LayoutControl::ClipboardCapabilities::Files files;
-                files.hostToClient = filesHostToClient;
-                files.clientToHost = filesClientToHost;
-                files.maxMode = m_clipboardFileCeiling.kind == ClipboardFilePacing::Ceiling::Kind::Rate ? u"cap"_s
-                    : m_clipboardFileCeiling.kind == ClipboardFilePacing::Ceiling::Kind::Balanced     ? u"balanced"_s : u"auto"_s;
-                files.maxRateBytesPerSecond = qint64(m_clipboardFileCeiling.bytesPerSecond);
-                capabilities.clipboard->files = files;
-            }
-        }
-    }
+    // OPT-067: the administrator's directions; a desktop's owner always has both unless the setting narrows them.
+    capabilities.clipboard = BrokerControlRecords::clipboardCapabilities(m_clipboardDirection, m_clipboardFiles, m_clipboardFileCeiling);
     m_connection->sendControlRecord(LayoutControl::capabilitiesRecord(capabilities));
 }
 
@@ -1544,8 +1524,7 @@ QJsonObject VirtualSessionTransport::addVirtualResult(const ConsoleWorkerWire::A
     });
     if (added == snapshot->outputs.cend() || oldIds.contains(added->id) || added->output != expected)
         return RemoteTopologyProtocol::error(id, u"partial"_s);
-    return {{u"type"_s, u"topology-result"_s}, {u"v"_s, 1}, {u"id"_s, id}, {u"ok"_s, true},
-        {u"topology"_s, readOnlyTopology(id, *snapshot)}};
+    return BrokerControlRecords::topologyResult(id, readOnlyTopology(id, *snapshot));
 }
 
 QJsonObject VirtualSessionTransport::removeVirtualResult(const ConsoleWorkerWire::RemoveVirtualResult &result,
@@ -1567,8 +1546,7 @@ QJsonObject VirtualSessionTransport::removeVirtualResult(const ConsoleWorkerWire
         || std::any_of(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&backendKey](const auto &entry) {
             return entry.output.backendKey == backendKey;
         })) return RemoteTopologyProtocol::error(id, u"partial"_s);
-    return {{u"type"_s, u"topology-result"_s}, {u"v"_s, 1}, {u"id"_s, id}, {u"ok"_s, true},
-        {u"topology"_s, readOnlyTopology(id, *snapshot)}};
+    return BrokerControlRecords::topologyResult(id, readOnlyTopology(id, *snapshot));
 }
 
 QJsonObject VirtualSessionTransport::positionResult(const ConsoleWorkerWire::PositionResult &result,
@@ -1600,8 +1578,7 @@ QJsonObject VirtualSessionTransport::positionResult(const ConsoleWorkerWire::Pos
     });
     if (!batch && (found == snapshot->outputs.cend() || found->output.logicalGeometry.topLeft() != target))
         return RemoteTopologyProtocol::error(id, u"partial"_s);
-    return {{u"type"_s, u"topology-result"_s}, {u"v"_s, 1}, {u"id"_s, id}, {u"ok"_s, true},
-        {u"topology"_s, readOnlyTopology(id, *snapshot)}};
+    return BrokerControlRecords::topologyResult(id, readOnlyTopology(id, *snapshot));
 }
 
 QJsonObject VirtualSessionTransport::topologyFrame(const VideoFrame &frame, std::optional<quint32> uid)
@@ -1695,9 +1672,7 @@ QJsonObject VirtualSessionTransport::request(const QJsonObject &record, std::opt
     }
     if (record.value(u"type"_s) == u"pointer-capture"_s) {
         if (authorized(uid) && m_endpoint && m_endpoint->setPointerCapture(record)) return {};
-        return {{u"type"_s, u"pointer-capture-state"_s}, {u"v"_s, 1}, {u"supported"_s, false},
-            {u"id"_s, record.value(u"id"_s)}, {u"generation"_s, QString::number(m_controlGeneration)},
-            {u"error"_s, u"Pointer capture is unavailable or this connection no longer controls the desktop."_s}};
+        return BrokerControlRecords::pointerCaptureUnavailable(record.value(u"id"_s), QString::number(m_controlGeneration));
     }
     if (record.value(u"type"_s) == u"topology-query"_s) {
         const auto id = RemoteTopologyProtocol::queryId(record);
@@ -1919,7 +1894,6 @@ QJsonObject VirtualSessionTransport::request(const QJsonObject &record, std::opt
         }
         return {}; // Success is acknowledged only after correlated source readiness.
     }
-    return {{u"type"_s, u"error"_s}, {u"v"_s, 1}, {u"code"_s, u"unsupported"_s},
-            {u"message"_s, u"virtual-session transport does not support this request"_s}};
+    return BrokerControlRecords::error(u"unsupported"_s, u"virtual-session transport does not support this request"_s);
 }
 }

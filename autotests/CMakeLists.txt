@@ -110,6 +110,12 @@ target_include_directories(BrokerStartupChecksTest PRIVATE ${CMAKE_SOURCE_DIR}/s
 target_link_libraries(BrokerStartupChecksTest PRIVATE Qt6::Test Qt6::Network OpenSSL::Crypto)
 add_test(NAME BrokerStartupChecksTest COMMAND BrokerStartupChecksTest)
 
+# OPT-084 X-A3: the KRDPCTL replies the brokers build (BrokerControlRecords.h) serialise like the literals they replaced.
+add_executable(BrokerControlRecordsTest BrokerControlRecordsTest.cpp)
+target_include_directories(BrokerControlRecordsTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(BrokerControlRecordsTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
+add_test(NAME BrokerControlRecordsTest COMMAND BrokerControlRecordsTest)
+
 add_executable(VirtualDeviceEntryTest VirtualDeviceEntryTest.cpp)
 target_link_libraries(VirtualDeviceEntryTest PRIVATE Qt6::Test Qt6::Core)
 target_compile_definitions(VirtualDeviceEntryTest PRIVATE KRDP_DEVICE_ENTRY="$<TARGET_FILE:krdp-virtual-device-entry>")
