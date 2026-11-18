@@ -162,9 +162,6 @@ done < <(find "$pkgroot" -type f -exec sh -c 'head -c4 "$1" | grep -q "^.ELF"' _
 doc="$pkgroot/usr/share/doc/farside-server"
 install -d "$doc"
 install -m 0644 "$root/packaging/farside/copyright" "$doc/copyright"
-if [[ -s "$root/packaging/farside/lintian-overrides" ]]; then
-    install -D -m 0644 "$root/packaging/farside/lintian-overrides" "$pkgroot/usr/share/lintian/overrides/farside-server"
-fi
 cat >"$work/debian/changelog" <<EOF
 farside ($version) resolute; urgency=medium
 
@@ -179,7 +176,7 @@ chmod 0644 "$doc/changelog.Debian.gz"
 cp "$root/packaging/farside/control" "$work/debian/control"
 
 install -d -m 0755 "$pkgroot/DEBIAN"
-for script in preinst postinst prerm postrm; do
+for script in postinst prerm postrm; do
     install -m 0755 "$root/packaging/farside/$script" "$pkgroot/DEBIAN/$script"
 done
 (cd "$pkgroot" && find etc -type f -printf '/%p\n' | sort) >"$pkgroot/DEBIAN/conffiles"
