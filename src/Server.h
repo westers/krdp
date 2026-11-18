@@ -28,7 +28,6 @@ class RdpConnection;
 struct User {
     QString name; ///< The user name used to connect.
     QString password; ///< The password for the user.
-    bool readOnly = false; ///< Whether this user is allowed to control the session.
 };
 
 /**
@@ -79,19 +78,16 @@ public:
     /**
      * The port to listen on.
      *
-     * By default this is set to 3389, which is the standard port used for RDP.
+     * The default is 3389, the standard RDP port; every caller sets its own (the Console broker 3391, the Virtual broker 3395).
      */
     quint16 port() const;
     void setPort(quint16 newPort);
 
     /**
-     * The list of users allowed to log in to the server.
-     *
-     * At least one user is required for the server to work.
+     * Fixed credentials accepted at login (the loopback tests' login). Both brokers install
+     * setBrokerAuthenticationPolicy() instead, under which this list is never consulted.
      */
-    QList<User> users() const;
     void setUsers(const QList<User> &users);
-    void addUser(const User &user);
     /**
      * Whether @p name and @p password match one of users(). An entry with an
      * empty name or password never matches and is skipped (AUD-S3): it does
@@ -110,7 +106,7 @@ public:
      * REVIEW-S1: limits on connections that have not authenticated yet and the
      * per-source failed-login backoff (see ConnectionAdmission). A connection over a
      * limit is closed at accept, before TLS. Defaults: 16 unauthenticated in total,
-     * 4 per source address, backoff after 3 failed logins in 60 s (2 s doubling to
+     * 8 per source address, backoff after 3 failed logins in 60 s (2 s doubling to
      * 60 s). Loopback is not exempt. Thread-safe; takes effect for later connections.
      */
     ConnectionAdmission::Limits admissionLimits() const;

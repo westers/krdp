@@ -108,15 +108,6 @@ bool abandonProducerIfSupported(Stream *stream)
     }
 }
 template<typename Stream>
-int abandonedProducerCountIfSupported()
-{
-    if constexpr (requires { Stream::abandonedProducerCount(); }) {
-        return Stream::abandonedProducerCount();
-    } else {
-        return 0;
-    }
-}
-template<typename Stream>
 const char *activeChromaName(Stream *stream)
 {
     if constexpr (requires(Stream *s) { s->activeChromaMode(); }) {
@@ -409,13 +400,6 @@ bool AbstractSession::streamActive() const
     return false;
 }
 
-// The pre-existing spelling of the same question, kept so nothing outside has
-// to change; there is one implementation, above.
-bool AbstractSession::streamingEnabled() const
-{
-    return streamActive();
-}
-
 void AbstractSession::setStreamingEnabled(bool enable)
 {
     d->enabled = enable;
@@ -511,11 +495,6 @@ PipeWireEncodedStream *AbstractSession::stream()
 bool AbstractSession::abandonStreamProducer()
 {
     return d->encodedStream && abandonProducerIfSupported(d->encodedStream.get());
-}
-
-int AbstractSession::abandonedProducerCount()
-{
-    return abandonedProducerCountIfSupported<PipeWireEncodedStream>();
 }
 
 void AbstractSession::onStreamActiveChanged(bool active)

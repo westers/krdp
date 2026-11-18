@@ -90,7 +90,6 @@ private Q_SLOTS:
 
         QTest::qWait(50);
         QCOMPARE(changed.size(), 0);
-        QVERIFY(!clipboard.enabled());
     }
 };
 

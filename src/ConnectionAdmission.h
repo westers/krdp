@@ -134,12 +134,6 @@ public:
         }
         return n;
     }
-    /** The source an admitted, still unreleased connection came from. */
-    std::optional<QString> sourceOf(quint64 id) const
-    {
-        const auto it = m_pending.find(id);
-        return it == m_pending.end() ? std::nullopt : std::optional<QString>(it->second);
-    }
 
     /** A login from @p source failed. Returns how long new connections are now refused (0 when not at all). */
     std::chrono::seconds recordFailure(const QString &source, Clock::time_point now)

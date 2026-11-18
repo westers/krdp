@@ -28,7 +28,7 @@ namespace KRdp::CodecPolicy
 {
 using Clock = std::chrono::steady_clock;
 
-/// krdpserverrc `SoftwareEncoding`.
+/// The `SoftwareEncoding` user setting (farsideserverrc).
 enum class SoftwareEncoding {
     Auto, ///< hardware codecs; the best-compressing one, even in software, only on a slow link
     Never, ///< hardware codecs only; H.264 in software only as the last resort
@@ -60,7 +60,7 @@ inline const char *softwareEncodingName(SoftwareEncoding mode)
 }
 
 /**
- * AV1-Q: the host's AV1 tile setting (krdpserverrc `Av1Tiles`, the brokers' `--av1-tiles`):
+ * AV1-Q: the host's AV1 tile setting (farsideserverrc `Av1Tiles`, the brokers' `--av1-tiles`):
  * 0 = automatic, else a tile count (1, 2, 4, 8 or 16). Tiles let a software AV1 decoder (dav1d)
  * decode one picture on several threads (evidence/2026-09-28-buzz-av1-decode: 47 -> 116 fps at
  * 1080p with 8 rows and 8 threads); a hardware decoder gains nothing and pays the small size cost.

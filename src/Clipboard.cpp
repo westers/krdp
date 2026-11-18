@@ -108,8 +108,6 @@ public:
     // Set by close(): handlers posted before it and run after it are dropped.
     std::atomic<bool> closing = false;
 
-    const QMimeData *serverData = nullptr;
-
     // OPT-067 (Console and Virtual bridge). Main-thread state.
     bool ownsContext = true;
     bool hostToClientAllowed = true;
@@ -149,7 +147,6 @@ public:
     std::optional<Stats::Snapshot> fileStatsPrevious;
     ClipboardFilePacing::Clock::time_point lastFileTick{};
     bool fileTickValid = false;
-    quint64 currentFileSeq = 0;
     // ---- OPT-078 phase 3: client-to-host file copy (main-thread state) ----
     Clipboard::ClientFileBackend clientFileBackend;
     uint32_t clientFilesFormatId = 0; // the id the client gave FileGroupDescriptorW in its latest list (0 = none)
@@ -456,9 +453,6 @@ Clipboard::~Clipboard()
                                << " failed=" << c.hostFileFailed << " ended=" << c.hostFileEnded << ") clientFiles(lists=" << c.clientFileLists
                                << " bytes=" << c.clientFileBytes << " refused=" << c.clientFileRefused << " failed=" << c.clientFileFailed << ")";
     }
-    // setServerData() took ownership of the last announcement; every earlier
-    // one was freed by its successor.
-    delete d->serverData;
     if (auto *context = d->clipContext.exchange(nullptr)) {
         if (d->ownsContext) {
             cliprdr_server_context_free(context);
@@ -525,11 +519,6 @@ bool Clipboard::initialize()
     return true;
 }
 
-bool Clipboard::enabled()
-{
-    return d->enabled;
-}
-
 void Clipboard::close()
 {
     d->closing = true;
@@ -544,16 +533,6 @@ void Clipboard::close()
     if (context->Stop(context)) {
         qCWarning(KRDP) << "Could not stop Clipboard context";
     };
-}
-
-void Clipboard::setServerData(const QMimeData *data)
-{
-    if (d->serverData) {
-        delete d->serverData;
-    }
-
-    d->serverData = data;
-    QMetaObject::invokeMethod(this, &Clipboard::sendServerData, Qt::QueuedConnection);
 }
 
 std::unique_ptr<QMimeData> Clipboard::getClipboard() const
@@ -576,7 +555,7 @@ void Clipboard::setGraphicsDelivered()
 
 void Clipboard::sendServerData()
 {
-    if (!d->serverData && !d->hostAnnounced) {
+    if (!d->hostAnnounced) {
         return;
     }
     if (!d->graphicsDelivered) {
@@ -584,7 +563,7 @@ void Clipboard::sendServerData()
         d->pendingServerAnnounce = true;
         return;
     }
-    if (!d->serverData && d->lastAnnounce.isValid() && d->lastAnnounce.elapsed() < HostAnnounceIntervalMs) {
+    if (d->lastAnnounce.isValid() && d->lastAnnounce.elapsed() < HostAnnounceIntervalMs) {
         // OPT-067: at most one format list per HostAnnounceIntervalMs; the newest copy goes out then.
         if (!d->announceTimer.isActive()) {
             d->announceTimer.start(HostAnnounceIntervalMs - int(d->lastAnnounce.elapsed()));
@@ -593,7 +572,7 @@ void Clipboard::sendServerData()
     }
     d->pendingServerAnnounce = false;
 
-    // Text (the in-process route and a text copy on the host) and, OPT-072, an image: the registered "PNG"
+    // Text (a text copy on the host) and, OPT-072, an image: the registered "PNG"
     // format and CF_DIB, so a client picks the one it can paste.
     // OPT-077: formatted text, "HTML Format" beside the text (the receiving application picks the richest it understands).
     // The same combination rule as the worker applies (ClipboardHtml::announce): HTML goes with its text and drops a picture,
@@ -608,7 +587,7 @@ void Clipboard::sendServerData()
         formats[count].formatId = ClipboardFileDescriptor::FormatId;
         formats[count++].formatName = fileGroupName;
     } else {
-        const bool hasText = d->serverData || d->hostText;
+        const bool hasText = d->hostText;
         const auto choice = ClipboardHtml::announce(hasText, d->hostHtml, d->hostImage);
         // Richest first (a format list is in the owner's order of preference): "HTML Format", then the plain text.
         if (choice.html) {
@@ -632,9 +611,6 @@ void Clipboard::sendServerData()
     formatList.formats = formats;
     std::lock_guard lock(d->sendMutex);
     if (auto *context = d->clipContext.load(); context && d->enabled) {
-        if (d->serverData) {
-            d->lastServerText = ClipboardText::toHost(d->serverData->text());
-        }
         d->serverClipboardActivity.start();
         d->lastAnnounce.start();
         d->announcedToClient = true;
@@ -970,11 +946,7 @@ void Clipboard::Private::onClientFormatDataRequest(const FormatDataRequest &form
         }
         return;
     }
-    if (!serverData || formatDataRequest.requestedFormatId != CF_UNICODETEXT) {
-        sendFailResponse();
-        return;
-    }
-    respondWithText(serverData->text());
+    sendFailResponse();
 }
 
 void Clipboard::Private::finishRichWithoutHtml()
@@ -1429,8 +1401,6 @@ void Clipboard::Private::sendClearedNotice()
 void Clipboard::resetHostSide()
 {
     d->announceTimer.stop();
-    delete d->serverData;
-    d->serverData = nullptr;
     const bool announced = d->announcedToClient;
     d->hostAnnounced = false;
     d->hostText = false;
@@ -1652,7 +1622,6 @@ void Clipboard::Private::endFiles(bool withdraw)
     fileStatsPrevious.reset();
     fileTickValid = false;
     hostFiles = false;
-    currentFileSeq = 0;
     if (withdraw && fileBackend.cancel) {
         fileBackend.cancel(0); // the worker forgets this client's queued reads and locks
     }
@@ -1859,7 +1828,6 @@ void Clipboard::provideHostFiles(quint64 requestId, quint64 seq, const QByteArra
     }
     d->ensureServe();
     d->serve->setOffer(seq, snapshot, ClipboardFilePacing::Clock::now());
-    d->currentFileSeq = seq;
     {
         std::lock_guard lock(d->sendMutex);
         auto *context = d->clipContext.load();

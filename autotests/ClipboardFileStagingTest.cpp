@@ -32,13 +32,6 @@ private Q_SLOTS:
         }
         QVERIFY(!isConnectionDirName(QStringLiteral("c-") + QString(33, QLatin1Char('a'))));
     }
-    void partNames()
-    {
-        QCOMPARE(partNameFor(QStringLiteral("a.txt")), QStringLiteral("a.txt.part"));
-        QVERIFY(isPartName(QStringLiteral("a.txt.part")));
-        QVERIFY(!isPartName(QStringLiteral("a.txt")));
-        QVERIFY(!isPartName(QStringLiteral(".part"))); // a file that is only the suffix is a final name
-    }
     void sweepDecisionTable()
     {
         const QSet<QString> live{QStringLiteral("c-1a"), QStringLiteral("c-2b")};

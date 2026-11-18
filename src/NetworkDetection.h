@@ -25,27 +25,20 @@ public:
     enum class State {
         None,
         PendingStop,
-        QueuedStop,
         PendingResults,
     };
 
     explicit NetworkDetection(RdpConnection *session);
     ~NetworkDetection();
 
-    Q_PROPERTY(std::chrono::system_clock::duration minimumRTT READ minimumRTT NOTIFY rttChanged)
     std::chrono::system_clock::duration minimumRTT() const;
-    Q_PROPERTY(std::chrono::system_clock::duration averageRTT READ averageRTT NOTIFY rttChanged)
     std::chrono::system_clock::duration averageRTT() const;
-
-    Q_SIGNAL void rttChanged();
 
     /**
      * Measured goodput of the connection in kbit/s, exponentially smoothed.
      * 0 until the first bandwidth measurement has completed.
      */
-    Q_PROPERTY(quint32 bandwidth READ bandwidth NOTIFY bandwidthChanged)
     quint32 bandwidth() const;
-    Q_SIGNAL void bandwidthChanged();
 
     /**
      * Number of bandwidth measurements that passed the minimum-duration/size

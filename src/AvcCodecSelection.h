@@ -78,7 +78,7 @@ private:
 
     mutable std::mutex m_mutex;
     CodecPreference m_preference = CodecPreference::Auto;
-    bool m_avc444Available = true; // Legacy in-process sessions keep their existing default.
+    bool m_avc444Available = true; // Until the client says otherwise.
     std::optional<VideoCodec> m_clientAvc;
     std::optional<VideoCodec> m_privateCodec;
     std::atomic<int> m_snapshot{waiting(VideoCodec::Avc444v2)};

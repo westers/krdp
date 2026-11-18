@@ -16,9 +16,9 @@ class VideoStream;
 
 /**
  * The KRDPCTL `stats` request (KRDPCTL-V2-CONTRACT.md (g), STATS-PANEL-DESIGN.md §5), shared by
- * krdpserver and the console and virtual brokers, like CodecRequest. The caller removes
+ * the console and virtual brokers, like CodecRequest. The caller removes
  * `requestId` first (LayoutControl::takeRequestId()) and puts it back on the reply. A `stats`
- * request never closes krdpserver's 3 s first-record gate.
+ * request never closes the 3 s first-record gate.
  */
 namespace StatsRequest
 {

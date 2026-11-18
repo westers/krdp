@@ -67,6 +67,7 @@ struct Run {
     quint64 seq = 0;
     QTimer feeder;
     QProcess probe;
+    QString hostText; ///< what the host's clipboard holds: handed to the client when it pastes (hostTextRequested)
     QByteArray log;
     quint64 lastSeenSeq = 0;
     QString clientText;
@@ -142,8 +143,13 @@ class ClipboardStallLoopbackTest : public QObject
                     run.closed = true;
                 }
             });
+            // The broker's delayed rendering: the host announces text (announceHostText()), the client's paste raises
+            // hostTextRequested, and the text is handed back.
+            connect(c->clipboard(), &Clipboard::hostTextRequested, c, [&run, c](quint64 requestId) {
+                c->clipboard()->provideHostText(requestId, run.hostText, true);
+            });
             if (consumer) {
-                // What SessionController does for a Plasma session.
+                // What the broker does for a client copy.
                 connect(c->clipboard(), &Clipboard::clientDataChanged, c, [&run, c] {
                     const auto data = c->clipboard()->getClipboard();
                     run.clientText = data ? data->text() : QString();
@@ -165,7 +171,6 @@ class ClipboardStallLoopbackTest : public QObject
             frame.size = QSize(640, 480);
             frame.isKeyFrame = keyFrame;
             frame.data = frameData(++run.seq, keyFrame ? 16000 : 4000);
-            frame.presentationTimeStamp = std::chrono::system_clock::now();
             connection->videoStream()->queueFrame(frame);
         });
         run.feeder.start();
@@ -309,9 +314,8 @@ private Q_SLOTS:
         run.wait(std::chrono::milliseconds(Clipboard::FormatListSettleMs + 1000));
 
         // Host to client still works.
-        auto *data = new QMimeData;
-        data->setText(QStringLiteral("host text for the client"));
-        run.connection->clipboard()->setServerData(data);
+        run.hostText = QStringLiteral("host text for the client");
+        run.connection->clipboard()->announceHostText();
         QVERIFY2(run.waitFor(10s, [&run] {
             return run.count("clipboard: server text \"host text for the client\"") > 0;
         }),
@@ -347,9 +351,8 @@ private Q_SLOTS:
         }
         QCOMPARE(run.count("clipboard data request"), 1);
 
-        auto *data = new QMimeData;
-        data->setText(QStringLiteral("host text"));
-        run.connection->clipboard()->setServerData(data);
+        run.hostText = QStringLiteral("host text");
+        run.connection->clipboard()->announceHostText();
         QVERIFY2(run.waitFor(10s, [&run] {
             return run.count("clipboard: echoed") > 0;
         }),

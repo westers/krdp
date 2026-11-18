@@ -18,7 +18,7 @@ namespace KRdp
 class VideoStream;
 
 /**
- * The KRDPCTL `codec` request (KRDPCTL-V2-CONTRACT.md (e)), shared by krdpserver and the console
+ * The KRDPCTL `codec` request (KRDPCTL-V2-CONTRACT.md (e)), shared by the console
  * and virtual brokers (AUD-FIX7), so every host parses and answers it the same way. The caller
  * removes `requestId` first (LayoutControl::takeRequestId()) and puts it back on the reply.
  */

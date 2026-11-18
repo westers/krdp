@@ -26,21 +26,21 @@ namespace ClientDisplay
 {
 /** Below this a desktop is unusable (RDP clients send 0x0 when they do not know). */
 constexpr int MinDimension = 640;
-/** Per-output VA-API surface limit; the same value as MultiLayout::MaxEncodeDimension. */
+/** Per-output VA-API surface limit. */
 constexpr int MaxDimension = 4096;
 /**
  * The RDP desktop limit (MS-RDPBCGR TS_UD_CS_CORE desktopWidth/desktopHeight),
  * used to bound the *union* of a sanitised client monitor list. This is not
  * the same limit as MaxDimension: `VirtualMonitorLayout=client` opens one
- * virtual output - and one VA-API surface - per client monitor
- * (SessionController::buildVirtualSessions()), each already checked against
+ * virtual output - and one VA-API surface - per client monitor,
+ * each already checked against
  * MaxDimension on its own above, so the union only has to fit inside what RDP
  * itself can carry, not inside one encoder surface. The one-output paths
  * (`VirtualMonitorLayout=single`, and the fallback taken when the monitor
  * list is dropped) still ask singleSize() for a size bounded by MaxDimension.
  */
 constexpr int MaxDesktopDimension = 8192;
-/** RDPGFX allows 16 monitors; so does MultiLayout::MaxMonitorCount. */
+/** RDPGFX allows 16 monitors; so does LayoutControl::MaxMonitorCount. */
 constexpr int MaxMonitors = 16;
 /** TS_MONITOR_DEF coordinates are INT32; nothing past this is a monitor position, and a union of it could overflow. */
 constexpr int MaxCoordinate = 32767;

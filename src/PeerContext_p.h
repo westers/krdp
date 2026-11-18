@@ -11,9 +11,7 @@ namespace KRdp
 
 class RdpConnection;
 class InputHandler;
-class VideoStream;
 class NetworkDetection;
-class Clipboard;
 class PreAuthChannelGate;
 
 /**
@@ -27,17 +25,12 @@ struct PeerContext {
 
     RdpConnection *connection = nullptr;
     InputHandler *inputHandler = nullptr;
-    VideoStream *stream = nullptr;
     NetworkDetection *networkDetection = nullptr;
-    Clipboard *clipboard = nullptr;
 
     HANDLE virtualChannelManager = nullptr;
     // Set by PreAuthChannelGate::install(); owned by the RdpConnection.
     PreAuthChannelGate *channelGate = nullptr;
 };
-
-// Convenience method to get the PeerContext instance for a specific FreeRDP peer.
-PeerContext *contextForPeer(freerdp_peer *peer);
 }
 
 // FreeRDP callbacks used to initialize a PeerContext during creation/destruction.
