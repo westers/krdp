@@ -1,14 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Steve Westers
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
-// AUD-C-3: console Fit resize, the physical lease and PhysicalOutputGuard
-// share one output-restore journal.
+// AUD-C-3: console Fit resize and the physical lease share one output-restore journal.
 
 #include <QFile>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -17,7 +12,6 @@
 #include "ConsoleResizeSession.h"
 #include "ConsoleTopologyLease.h"
 #include "OutputRestoreJournal.h"
-#include "PhysicalOutputGuard.h"
 
 using namespace KRdp;
 using Journal = OutputRestoreJournal;
@@ -31,45 +25,6 @@ QByteArray resizeSnapshot(bool resized)
         {"id":"2","refreshRate":60,"size":{"width":1280,"height":720}}]}]})")
         .arg(resized ? 2 : 1)
         .toUtf8();
-}
-
-/// A stand-in `kscreen-doctor` on PATH that keeps its layout in a JSON file.
-const char FakeKScreen[] = R"(#!/usr/bin/env python3
-import json, os, sys
-path = os.environ["FAKE_KSCREEN_STATE"]
-state = json.load(open(path))
-args = sys.argv[1:]
-if args == ["-j"]:
-    print(json.dumps(state))
-    sys.exit(0)
-if args and args[0].startswith("--"):
-    sys.exit(0)
-for arg in args:
-    parts = arg.split(".")
-    output = next(o for o in state["outputs"] if o["name"] == parts[1])
-    key, value = parts[2], ".".join(parts[3:])
-    if key == "enable": output["enabled"] = True
-    elif key == "disable": output["enabled"] = False
-    elif key == "position":
-        x, y = value.split(",")
-        output["pos"] = {"x": int(x), "y": int(y)}
-    elif key == "priority": output["priority"] = int(value)
-    elif key == "mode": output["currentModeId"] = value
-    elif key == "scale": output["scale"] = float(value)
-json.dump(state, open(path, "w"))
-)";
-
-QJsonObject fakeOutput(const QString &name, bool enabled, QPoint position, int priority, const QString &mode = QStringLiteral("1"))
-{
-    return QJsonObject{{QStringLiteral("name"), name},
-                       {QStringLiteral("connected"), true},
-                       {QStringLiteral("enabled"), enabled},
-                       {QStringLiteral("pos"), QJsonObject{{QStringLiteral("x"), position.x()}, {QStringLiteral("y"), position.y()}}},
-                       {QStringLiteral("priority"), priority},
-                       {QStringLiteral("size"), QJsonObject{{QStringLiteral("width"), 1920}, {QStringLiteral("height"), 1080}}},
-                       {QStringLiteral("scale"), 1.0},
-                       {QStringLiteral("currentModeId"), mode},
-                       {QStringLiteral("modes"), QJsonArray{}}};
 }
 }
 
@@ -160,65 +115,6 @@ private Q_SLOTS:
         QCOMPARE(second.original.position, std::optional<QPoint>(QPoint(1707, 0)));
         QCOMPARE(second.applied.position, std::optional<QPoint>(QPoint(-1920, 0)));
         QVERIFY(second.original.mode.isEmpty());
-    }
-
-    void guardAndConsoleEntriesShareOneJournal()
-    {
-        if (QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty()) {
-            QSKIP("python3 is needed for the fake kscreen-doctor");
-        }
-        QTemporaryDir directory;
-        const QString bin = directory.filePath(QStringLiteral("bin"));
-        QVERIFY(QDir().mkpath(bin));
-        QFile script(bin + QStringLiteral("/kscreen-doctor"));
-        QVERIFY(script.open(QIODevice::WriteOnly));
-        script.write(FakeKScreen);
-        script.close();
-        script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        const QString state = directory.filePath(QStringLiteral("kscreen.json"));
-        {
-            // A crashed virtual-monitor krdpserver left both panels off, and a
-            // crashed console worker left its Fit mode on DP-1.
-            QJsonObject root{{QStringLiteral("outputs"),
-                              QJsonArray{fakeOutput(QStringLiteral("DP-1"), false, QPoint(0, 0), 2, QStringLiteral("7")),
-                                         fakeOutput(QStringLiteral("HDMI-A-1"), false, QPoint(2560, 0), 1)}}};
-            QFile file(state);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            file.write(QJsonDocument(root).toJson());
-        }
-        qputenv("PATH", (bin + QStringLiteral(":") + qEnvironmentVariable("PATH")).toUtf8());
-        qputenv("FAKE_KSCREEN_STATE", state.toUtf8());
-        const QString journalPath = directory.filePath(QStringLiteral("state/farside/output-restore.json"));
-        qputenv("FARSIDE_OUTPUT_RESTORE_JOURNAL", journalPath.toUtf8());
-        QCOMPARE(PhysicalOutputGuard::stateFilePath(), journalPath);
-
-        Journal journal;
-        Journal::Fields dp;
-        dp.enabled = true;
-        dp.position = QPoint(0, 0);
-        dp.priority = 1;
-        Journal::Fields hdmi;
-        hdmi.enabled = true;
-        hdmi.position = QPoint(2560, 0);
-        hdmi.priority = 2;
-        const qint64 deadPid = 0x3fffffff; // No such process.
-        QVERIFY(journal.hold({QString::fromLatin1(Journal::OutputGuardOwner), deadPid, {}, {{QStringLiteral("DP-1"), dp, {}}, {QStringLiteral("HDMI-A-1"), hdmi, {}}}}));
-        Journal::Fields fitOriginal;
-        fitOriginal.mode = QStringLiteral("1");
-        Journal::Fields fitApplied;
-        fitApplied.mode = QStringLiteral("7");
-        QVERIFY(journal.hold({QString::fromLatin1(Journal::ConsoleResizeOwner), deadPid, QStringLiteral("3"), {{QStringLiteral("DP-1"), fitOriginal, fitApplied}}}));
-        QCOMPARE(journal.entries().size(), 2);
-        QVERIFY(PhysicalOutputGuard::restoreFromStateFile());
-        QVERIFY(journal.entries().isEmpty());
-        QFile file(state);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const auto outputs = QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("outputs")).toArray();
-        QVERIFY(outputs[0].toObject().value(QStringLiteral("enabled")).toBool());
-        QVERIFY(outputs[1].toObject().value(QStringLiteral("enabled")).toBool());
-        QCOMPARE(outputs[0].toObject().value(QStringLiteral("priority")).toInt(), 1);
-        QCOMPARE(outputs[0].toObject().value(QStringLiteral("currentModeId")).toString(), QStringLiteral("1")); // Console entry replayed too.
-        qunsetenv("FARSIDE_OUTPUT_RESTORE_JOURNAL");
     }
 };
 

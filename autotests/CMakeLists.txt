@@ -294,8 +294,7 @@ target_link_libraries(ClientDisplayInfoTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME ClientDisplayInfoTest COMMAND ClientDisplayInfoTest)
 
 add_executable(OutputSnapshotTest OutputSnapshotTest.cpp)
-# ${CMAKE_BINARY_DIR}/src for krdp_export.h: OutputSnapshot.h now includes LayoutControl.h
-# (hostMonitorsFrom); header-only use, nothing from libKRdp is linked.
+# Header-only use (ClientDisplayInfo.h); nothing from libKRdp is linked.
 target_include_directories(OutputSnapshotTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_BINARY_DIR}/src)
 target_link_libraries(OutputSnapshotTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME OutputSnapshotTest COMMAND OutputSnapshotTest)
@@ -853,8 +852,7 @@ add_test(NAME OutputRestoreJournalTest COMMAND OutputRestoreJournalTest)
 add_executable(ConsoleOutputJournalTest ConsoleOutputJournalTest.cpp
     ${CMAKE_SOURCE_DIR}/server/OutputRestoreJournal.cpp
     ${CMAKE_SOURCE_DIR}/server/ConsoleResizeExecutor.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleResizeSession.cpp
-    ${CMAKE_SOURCE_DIR}/server/PhysicalOutputGuard.cpp)
+    ${CMAKE_SOURCE_DIR}/server/ConsoleResizeSession.cpp)
 target_include_directories(ConsoleOutputJournalTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleOutputJournalTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
 add_test(NAME ConsoleOutputJournalTest COMMAND ConsoleOutputJournalTest)

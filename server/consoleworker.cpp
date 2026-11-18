@@ -1134,7 +1134,6 @@ private:
     bool prepareConsoleVirtualRelease()
     {
         if (!m_consoleVirtualPlan || !m_consoleVirtualRestore) return false;
-        m_consoleOutputGuard.clearParkPlacements();
         if (!m_consoleOutputGuard.release()) return false;
         if ((!m_consoleVirtualApplied || m_consoleVirtualReplaced)
             && !restoreConsoleVirtualSnapshot(*m_consoleVirtualRestore)) return false;
