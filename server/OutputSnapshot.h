@@ -20,7 +20,6 @@
 #include <QVector>
 
 #include "ClientDisplayInfo.h"
-#include "LayoutControl.h"
 #include "RemoteMonitorGeometry.h"
 
 namespace KRdp
@@ -186,46 +185,6 @@ inline ClientDisplay::Info toClientDisplayInfo(const QVector<Output> &outputs)
 }
 
 /**
- * The host layout's real monitors as a `KRDPCTL` client sees them (OPT-044):
- * one HostMonitor per output of \a outputs, in list order, with `id` and
- * `name` the connector name, native pixel size and KWin position, KWin's
- * scale, `lit` = enabled. Exactly one is primary: the enabled output with the
- * lowest positive kscreen priority (1 is KWin's primary; a disabled output
- * reports 0), else the first output when nothing qualifies. Virtual outputs
- * are the caller's business: pass physicalOnly() to describe the real ones.
- */
-inline QList<LayoutControl::HostMonitor> hostMonitorsFrom(const QVector<Output> &outputs)
-{
-    qsizetype primaryIndex = -1;
-    for (qsizetype i = 0; i < outputs.size(); ++i) {
-        const auto &output = outputs.at(i);
-        if (output.enabled && output.priority > 0 && (primaryIndex < 0 || output.priority < outputs.at(primaryIndex).priority)) {
-            primaryIndex = i;
-        }
-    }
-    if (primaryIndex < 0 && !outputs.isEmpty()) {
-        primaryIndex = 0;
-    }
-
-    QList<LayoutControl::HostMonitor> monitors;
-    monitors.reserve(outputs.size());
-    for (qsizetype i = 0; i < outputs.size(); ++i) {
-        const auto &output = outputs.at(i);
-        LayoutControl::HostMonitor monitor;
-        monitor.id = output.name;
-        monitor.name = output.name;
-        monitor.kind = LayoutControl::Kind::Real;
-        monitor.size = output.size;
-        monitor.position = output.position;
-        monitor.scale = output.scale > 0.0 ? output.scale : 1.0;
-        monitor.primary = i == primaryIndex;
-        monitor.lit = output.enabled;
-        monitors.push_back(monitor);
-    }
-    return monitors;
-}
-
-/**
  * Give the virtual outputs their places and priorities (primary first at
  * \a firstPriority, the rest in list order after it).
  */
@@ -299,88 +258,6 @@ inline QStringList replaceParkArgs(const QVector<Output> &physical, const QVecto
         }
     }
     return args;
-}
-
-/**
- * One output of the arrangement the layout executor asks KWin for in a single
- * kscreen-doctor invocation (OPT-044): a physical output enabled at its place
- * or disabled, a virtual output at its place. Enabled entries take priorities
- * 1..N in list order, so the caller lists the primary first.
- */
-struct Arrangement {
-    /** KWin output name (connector, or a virtual output's name with its prefix). */
-    QString name;
-    bool enabled = true;
-    /** Where an enabled output goes; ignored for a disabled one. */
-    QPoint position;
-
-    bool operator==(const Arrangement &other) const = default;
-};
-
-/** Only the enables, positions and priorities of \a entries (the second step of the two-step form). */
-inline QStringList arrangementEnableArgs(const QList<Arrangement> &entries)
-{
-    QStringList args;
-    int priority = 1;
-    for (const auto &entry : entries) {
-        if (!entry.enabled) {
-            continue;
-        }
-        args << QStringLiteral("output.%1.enable").arg(entry.name);
-        args << QStringLiteral("output.%1.position.%2,%3").arg(entry.name).arg(entry.position.x()).arg(entry.position.y());
-        args << QStringLiteral("output.%1.priority.%2").arg(entry.name).arg(priority++);
-    }
-    return args;
-}
-
-/** Only the disables of \a entries (the first step of the two-step form). */
-inline QStringList arrangementDisableArgs(const QList<Arrangement> &entries)
-{
-    QStringList args;
-    for (const auto &entry : entries) {
-        if (!entry.enabled) {
-            args << QStringLiteral("output.%1.disable").arg(entry.name);
-        }
-    }
-    return args;
-}
-
-/**
- * The whole arrangement in one invocation: enables, positions and priorities
- * first, then the disables, so KWin never sees a configuration without an
- * enabled output (same shape as replaceArgs()).
- */
-inline QStringList arrangementArgs(const QList<Arrangement> &entries)
-{
-    return arrangementEnableArgs(entries) + arrangementDisableArgs(entries);
-}
-
-/** Every entry of \a entries is present in \a current by name, whatever its state. */
-inline bool arrangementPresent(const QList<Arrangement> &entries, const QVector<Output> &current)
-{
-    return std::all_of(entries.cbegin(), entries.cend(), [&current](const Arrangement &entry) {
-        return std::any_of(current.cbegin(), current.cend(), [&entry](const Output &candidate) {
-            return candidate.name == entry.name;
-        });
-    });
-}
-
-/**
- * Every entry is present with the wanted enabled state, and every enabled
- * one at its position. Priorities are not compared: KWin renumbers them as
- * it sees fit, and nothing here depends on them.
- */
-inline bool arrangementMatches(const QList<Arrangement> &entries, const QVector<Output> &current)
-{
-    return std::all_of(entries.cbegin(), entries.cend(), [&current](const Arrangement &entry) {
-        const auto it = std::find_if(current.cbegin(), current.cend(), [&entry](const Output &candidate) {
-            return candidate.name == entry.name;
-        });
-        if (it == current.cend() || it->enabled != entry.enabled) {
-            return false;
-        }
-        return !entry.enabled || it->position == entry.position;
-    });
 }
 
 /** Put the physical outputs back exactly as the snapshot had them. */
@@ -482,93 +359,6 @@ inline bool allPresentAndDisabled(const QVector<Output> &snapshot, const QVector
         });
         return it != current.cend() && !it->enabled;
     });
-}
-
-inline QJsonArray toJsonArray(const QVector<Output> &outputs)
-{
-    QJsonArray array;
-    for (const auto &output : outputs) {
-        array.push_back(QJsonObject{
-            {QLatin1String("name"), output.name},
-            {QLatin1String("enabled"), output.enabled},
-            {QLatin1String("x"), output.position.x()},
-            {QLatin1String("y"), output.position.y()},
-            {QLatin1String("priority"), output.priority},
-            {QLatin1String("width"), output.size.width()},
-            {QLatin1String("height"), output.size.height()},
-            {QLatin1String("scale"), output.scale},
-        });
-    }
-    return array;
-}
-
-inline QVector<Output> fromJsonArray(const QJsonArray &array)
-{
-    QVector<Output> outputs;
-    for (const auto &entry : array) {
-        const auto object = entry.toObject();
-        outputs.push_back(Output{
-            .name = object.value(QLatin1String("name")).toString(),
-            .enabled = object.value(QLatin1String("enabled")).toBool(false),
-            .position = QPoint(object.value(QLatin1String("x")).toInt(), object.value(QLatin1String("y")).toInt()),
-            .priority = object.value(QLatin1String("priority")).toInt(),
-            .size = QSize(object.value(QLatin1String("width")).toInt(), object.value(QLatin1String("height")).toInt()),
-            // Absent from state files written before the field existed.
-            .scale = object.value(QLatin1String("scale")).toDouble(1.0),
-        });
-    }
-    return outputs;
-}
-
-inline QByteArray toJson(const QVector<Output> &outputs)
-{
-    return QJsonDocument(toJsonArray(outputs)).toJson(QJsonDocument::Compact);
-}
-
-inline QVector<Output> fromJson(const QByteArray &json)
-{
-    const auto doc = QJsonDocument::fromJson(json);
-    if (!doc.isArray()) {
-        return {};
-    }
-    return fromJsonArray(doc.array());
-}
-
-/**
- * The crash-recovery state file: the physical outputs plus the PID of the
- * krdpserver that replaced them, so another server start can tell a live
- * session's file from a dead one's.
- */
-inline QByteArray toStateJson(const QVector<Output> &outputs, qint64 ownerPid)
-{
-    return QJsonDocument(QJsonObject{
-                             {QLatin1String("pid"), ownerPid},
-                             {QLatin1String("outputs"), toJsonArray(outputs)},
-                         })
-        .toJson(QJsonDocument::Compact);
-}
-
-/**
- * Inverse of toStateJson(); also accepts the bare array toJson() writes
- * (owner 0). Empty on malformed input.
- */
-inline QVector<Output> fromStateJson(const QByteArray &json, qint64 *ownerPid = nullptr)
-{
-    if (ownerPid) {
-        *ownerPid = 0;
-    }
-    const auto doc = QJsonDocument::fromJson(json);
-    if (doc.isArray()) {
-        return fromJsonArray(doc.array());
-    }
-    if (!doc.isObject()) {
-        return {};
-    }
-    const auto object = doc.object();
-    if (ownerPid) {
-        *ownerPid = object.value(QLatin1String("pid")).toInteger(0);
-    }
-    return fromJsonArray(object.value(QLatin1String("outputs")).toArray());
 }
 
 inline QDebug operator<<(QDebug dbg, const Output &output)

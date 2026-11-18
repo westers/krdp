@@ -15,8 +15,9 @@
 namespace KRdp
 {
 /**
- * krdpserver's side of the KRDPCTL `device` record (DEVICES-DESIGN.md §3/§4):
- * SessionController's glue, kept here so the tests drive the same code.
+ * A test-only stand-in for the host's side of the KRDPCTL `device` record (DEVICES-DESIGN.md §3/§4),
+ * driving the library's DeviceControl and RdpConnection the way a broker does. The legacy krdpserver's
+ * glue that this came from is gone; DeviceControlTest and DeviceLoopbackTest still use it.
  */
 namespace PhysicalDeviceControl
 {

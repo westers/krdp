@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #pragma once
 #include <QDir>
-#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSize>
 #include <QStringList>
@@ -37,11 +36,7 @@ struct VirtualSessionLaunchPlan {
     };
     QString program;
     QStringList arguments;
-    QProcessEnvironment environment;
     QString runtimeDirectory;
-    QString profileDirectory;
-    QString socketPath;
-    QString tokenPath;
 
     static bool absoluteCleanPath(const QString &path)
     {
@@ -110,12 +105,10 @@ struct VirtualSessionLaunchPlan {
         // the executor still refuses any preexisting generation's socket/token.
         plan.runtimeDirectory = QStringLiteral("/run/user/%1/farside-virtual/%2")
             .arg(account.uid).arg(recordedLaunch.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : recordedLaunch);
-        plan.profileDirectory = account.home + QStringLiteral("/.farside-virtual/sessions/") + session;
-        plan.socketPath = plan.runtimeDirectory + QStringLiteral("/worker.sock");
-        plan.tokenPath = plan.runtimeDirectory + QStringLiteral("/worker-token");
+        const QString profileDirectory = account.home + QStringLiteral("/.farside-virtual/sessions/") + session;
         plan.program = config.launcher;
         plan.arguments = {QStringLiteral("--runtime"), plan.runtimeDirectory,
-            QStringLiteral("--profile"), plan.profileDirectory, QStringLiteral("--session"), session,
+            QStringLiteral("--profile"), profileDirectory, QStringLiteral("--session"), session,
             QStringLiteral("--uid"), QString::number(account.uid), QStringLiteral("--worker"), config.worker,
             QStringLiteral("--support"), config.supportDirectory, QStringLiteral("--width"), QString::number(config.initialSize.width()),
             QStringLiteral("--height"), QString::number(config.initialSize.height())};
@@ -128,13 +121,6 @@ struct VirtualSessionLaunchPlan {
             if (bus.polkitAgent) plan.arguments.append({QStringLiteral("--polkit-agent"), QStringLiteral("1")});
             if (bus.cupsSocket) plan.arguments.append({QStringLiteral("--cups-socket"), QStringLiteral("1")});
         }
-        // No inherited display, bus, systemd-manager, Qt plugin, loader, or
-        // physical-session audio environment. The namespace supplies its own.
-        plan.environment.insert(QStringLiteral("PATH"), QStringLiteral("/usr/bin:/bin"));
-        plan.environment.insert(QStringLiteral("HOME"), account.home);
-        plan.environment.insert(QStringLiteral("USER"), account.login);
-        plan.environment.insert(QStringLiteral("LOGNAME"), account.login);
-        plan.environment.insert(QStringLiteral("LANG"), QStringLiteral("C.UTF-8"));
         if (error) error->clear();
         return plan;
     }

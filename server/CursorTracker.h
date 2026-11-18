@@ -30,8 +30,7 @@ namespace KRdp
  * take() rate-limits what goes out (at most one shape per CursorShape::MinIntervalMs, the latest
  * wins) and holds a hide for HideDelayMs, so the pointer crossing from one captured output to the
  * next (the old one reports "absent" a moment before the new one reports "visible") does not
- * blink. Used by the capture worker (:3391/:3395, sources = its capture sessions) and by
- * krdpserver's SessionController (:3389, sources = its sessions).
+ * blink. Used by the capture worker (:3391/:3395, sources = its capture sessions).
  */
 class CursorTracker
 {

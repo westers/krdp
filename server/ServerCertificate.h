@@ -26,10 +26,6 @@ struct Paths {
     QString key;
 };
 
-// $XDG_DATA_HOME/krdpserver/krdp.{crt,key}: where the server keeps the
-// certificate it manages when AutogenerateCertificates is on.
-Paths defaultPaths();
-
 struct Info {
     bool certificateExists = false;
     bool keyExists = false;

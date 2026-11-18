@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 // Fixed-purpose privileged stdin protocol. No caller-supplied write path/argv.
 #include "BrokerHostAdmin.h"
+#include "Fd.h"
 #include "BrokerHostBatch.h"
 #include "BrokerHostPublicSnapshot.h"
 #include "BrokerHostRuntimeReader.h"
@@ -36,13 +37,6 @@ using namespace Qt::StringLiterals;
 using namespace KRdp;
 using Scope = BrokerHostSettings::Scope;
 namespace {
-struct Fd {
-    int value = -1;
-    explicit Fd(int descriptor = -1) : value(descriptor) {}
-    ~Fd() { if (value >= 0) ::close(value); }
-    Fd(const Fd &) = delete;
-    Fd &operator=(const Fd &) = delete;
-};
 bool safeDirectory(int fd)
 {
     struct stat info{};

@@ -26,6 +26,7 @@
 #include "ConsoleSeatWatcher.h"
 #include "ConsoleWorkerLauncher.h"
 #include "BrokerAuthentication.h"
+#include "BrokerStartupChecks.h"
 #include "VaapiDriverMode.h"
 #include "HostCertificate.h"
 #include "StallDetector.h"
@@ -128,12 +129,18 @@ int main(int argc, char **argv)
         || !softwareEncoding || !ceilingAvc || !ceilingHevc || !ceilingAv1 || !vaapiDriver || !clipboardDirection || !clipboardFiles || !clipboardFileCeiling || !clipboardFileMinFree) {
         parser.showHelp(1);
     }
+    // The same address and TLS checks the Virtual broker makes (a numeric listen address, absolute clean certificate and key paths).
+    if (!KRdp::BrokerStartupChecks::validAddressAndTlsPaths(parser.value(addressOption), parser.value(certificateOption), parser.value(keyOption))) {
+        qCritical("%s", KRdp::BrokerStartupChecks::invalidOptionsMessage(false));
+        return 1;
+    }
     // AUD-FIX7: the host keeps its own certificate valid (created when missing, renewed when
-    // expired or within 30 days of it, a valid one kept), like krdpserver's (AUD-K3).
+    // expired or within 30 days of it, a valid one kept) (AUD-K3).
     const KRdp::ServerCertificate::Paths certificatePaths{parser.value(certificateOption), parser.value(keyOption)};
     if (!KRdp::ensureHostCertificate(certificatePaths, "farside-console-host")) {
         return 1;
     }
+    if (!KRdp::BrokerStartupChecks::tlsFilesUsable(false, parser.value(certificateOption), parser.value(keyOption))) return 1;
 
     KRdp::Server server;
     server.setAddress(QHostAddress(parser.value(addressOption)));

@@ -147,13 +147,11 @@ bool VirtualSessionHostController::recover(VirtualSessionJournal &journal, QStri
     return true;
 }
 
-bool VirtualSessionHostController::enableIndependentCreates(VirtualSessionJournal &journal, StartService start,
-    AdmitCreate admission)
+bool VirtualSessionHostController::enableIndependentCreates(VirtualSessionJournal &journal, StartService start)
 {
     if (!m_recoveryAttempted || m_recoveredJournal != &journal || m_nextClient || m_journal
         || (!start && (getuid() || geteuid()))) return false;
     m_journal = &journal;
-    m_admitCreate = std::move(admission);
     m_reconcileTimer.start(1000);
     m_commitIntent = [&journal](const auto &record) { return journal.insert(record); };
     m_startService = start ? std::move(start) : [this](const auto &unit, const auto &handle) { return startIndependentService(unit, handle); };
@@ -181,11 +179,6 @@ VirtualSessionControl::CreateResult VirtualSessionHostController::createIndepend
 {
     if (!m_journal || !uid || m_creationBlocked) return {};
     const QPointer<VirtualSessionHostController> alive(this);
-    const auto admission = m_admitCreate;
-    const auto admitted = admission ? admission(uid) : CreateAdmission::Permitted;
-    if (!alive) return {};
-    if (admitted != CreateAdmission::Permitted)
-        return VirtualSessionControl::CreateResult(VirtualSessionControl::CreateResult::Refusal::Maintenance);
     reconcileCleanExits();
     if (!alive) return {};
     if (m_creationBlocked) return {};
@@ -329,27 +322,24 @@ std::optional<bool> VirtualSessionHostController::sessionUnitAlive(const QString
     auto bus = QDBusConnection::systemBus();
     if (!bus.isConnected()) return std::nullopt;
     const QString systemd = QStringLiteral("org.freedesktop.systemd1");
-    for (const QString &unitName : {QStringLiteral("farside-virtual-session@%1.service").arg(session),
-                                    QStringLiteral("krdp-virtual-session@%1.service").arg(session)}) {
-        auto get = QDBusMessage::createMethodCall(systemd, QStringLiteral("/org/freedesktop/systemd1"),
-            QStringLiteral("org.freedesktop.systemd1.Manager"), QStringLiteral("GetUnit"));
-        get.setArguments({unitName});
-        const auto unit = bus.call(get, QDBus::Block, 3000);
-        if (unit.type() == QDBusMessage::ErrorMessage) {
-            if (unit.errorName() == QLatin1String("org.freedesktop.systemd1.NoSuchUnit")) continue;
-            return std::nullopt;
-        }
-        const auto path = unit.arguments().value(0).value<QDBusObjectPath>().path();
-        if (path.isEmpty()) return std::nullopt;
-        auto property = QDBusMessage::createMethodCall(systemd, path, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
-        property.setArguments({QStringLiteral("org.freedesktop.systemd1.Unit"), QStringLiteral("ActiveState")});
-        const auto state = bus.call(property, QDBus::Block, 3000);
-        if (state.type() == QDBusMessage::ErrorMessage) return std::nullopt;
-        const QString active = state.arguments().value(0).value<QDBusVariant>().variant().toString();
-        if (active.isEmpty()) return std::nullopt;
-        if (active != QLatin1String("inactive") && active != QLatin1String("failed")) return true;
+    const QString unitName = QStringLiteral("farside-virtual-session@%1.service").arg(session);
+    auto get = QDBusMessage::createMethodCall(systemd, QStringLiteral("/org/freedesktop/systemd1"),
+        QStringLiteral("org.freedesktop.systemd1.Manager"), QStringLiteral("GetUnit"));
+    get.setArguments({unitName});
+    const auto unit = bus.call(get, QDBus::Block, 3000);
+    if (unit.type() == QDBusMessage::ErrorMessage) {
+        if (unit.errorName() == QLatin1String("org.freedesktop.systemd1.NoSuchUnit")) return false;
+        return std::nullopt;
     }
-    return false;
+    const auto path = unit.arguments().value(0).value<QDBusObjectPath>().path();
+    if (path.isEmpty()) return std::nullopt;
+    auto property = QDBusMessage::createMethodCall(systemd, path, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    property.setArguments({QStringLiteral("org.freedesktop.systemd1.Unit"), QStringLiteral("ActiveState")});
+    const auto state = bus.call(property, QDBus::Block, 3000);
+    if (state.type() == QDBusMessage::ErrorMessage) return std::nullopt;
+    const QString active = state.arguments().value(0).value<QDBusVariant>().variant().toString();
+    if (active.isEmpty()) return std::nullopt;
+    return active != QLatin1String("inactive") && active != QLatin1String("failed");
 }
 
 bool VirtualSessionHostController::stillRunning(const VirtualSessionJournal::Record &record) const

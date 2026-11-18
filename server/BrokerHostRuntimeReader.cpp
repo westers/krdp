@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "BrokerHostRuntimeReader.h"
+#include "Fd.h"
 #include "VirtualSessionLaunchPlan.h"
 #include "VirtualSessionProcessIdentity.h"
 #include <QDBusArgument>
@@ -38,11 +39,6 @@ QDBusArgument &operator<<(QDBusArgument &a, const Exec &v)
 { a.beginStructure(); a << v.path << v.argv << v.ignore << v.startReal << v.startMonotonic << v.endReal << v.endMonotonic << v.pid << v.code << v.status; a.endStructure(); return a; }
 const QDBusArgument &operator>>(const QDBusArgument &a, Exec &v)
 { a.beginStructure(); a >> v.path >> v.argv >> v.ignore >> v.startReal >> v.startMonotonic >> v.endReal >> v.endMonotonic >> v.pid >> v.code >> v.status; a.endStructure(); return a; }
-struct Fd {
-    int fd = -1;
-    explicit Fd(int value) : fd(value) {}
-    ~Fd() { if (fd >= 0) ::close(fd); }
-};
 bool same(const struct stat &a, const struct stat &b)
 {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size
@@ -82,11 +78,11 @@ File safeRead(const QString &path)
     const auto canonical = QFileInfo(path).canonicalFilePath();
     if (entry.st_uid || canonical.isEmpty() || !parents(canonical)) return {true, {}, u"unsafe-file"_s};
     const Fd fd(::open(QFile::encodeName(canonical).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
-    if (fd.fd < 0 || ::fstat(fd.fd, &opened) || !S_ISREG(opened.st_mode) || opened.st_uid || opened.st_nlink != 1
+    if (fd.value < 0 || ::fstat(fd.value, &opened) || !S_ISREG(opened.st_mode) || opened.st_uid || opened.st_nlink != 1
         || (opened.st_mode & 0022) || opened.st_size < 0 || opened.st_size > BrokerHostSettings::MaximumBytes) return {true, {}, u"unsafe-file"_s};
-    QFile file; if (!file.open(fd.fd, QIODevice::ReadOnly, QFileDevice::DontCloseHandle)) return {true, {}, u"unsafe-file"_s};
+    QFile file; if (!file.open(fd.value, QIODevice::ReadOnly, QFileDevice::DontCloseHandle)) return {true, {}, u"unsafe-file"_s};
     auto bytes = file.read(BrokerHostSettings::MaximumBytes + 1);
-    if (file.error() != QFileDevice::NoError || bytes.size() != opened.st_size || ::fstat(fd.fd, &after) || !same(opened, after)
+    if (file.error() != QFileDevice::NoError || bytes.size() != opened.st_size || ::fstat(fd.value, &after) || !same(opened, after)
         || ::stat(QFile::encodeName(path).constData(), &reference) || !same(opened, reference)
         || ::lstat(QFile::encodeName(path).constData(), &finalEntry) || !same(entry, finalEntry) || !parents(path)) return {true, {}, u"stale"_s};
     return {true, bytes, {}, stamp(entry) + u"/"_s + stamp(opened)};
@@ -95,7 +91,7 @@ QByteArray procRead(int directory, const char *name)
 {
     const Fd fd(::openat(directory, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
     QFile file;
-    if (fd.fd < 0 || !file.open(fd.fd, QIODevice::ReadOnly, QFileDevice::DontCloseHandle)) return {};
+    if (fd.value < 0 || !file.open(fd.value, QIODevice::ReadOnly, QFileDevice::DontCloseHandle)) return {};
     const auto bytes = file.read(MaximumBytes + 1);
     return file.error() == QFileDevice::NoError && bytes.size() <= MaximumBytes ? bytes : QByteArray();
 }
@@ -115,13 +111,13 @@ Process realProcess(const Unit &unit, const Contract &contract)
     Process result; result.pid = unit.pid;
     if (unit.pid <= 1 || unit.pid > 2147483647) return result;
     const Fd pinned(int(::syscall(SYS_pidfd_open, unit.pid, 0)));
-    if (pinned.fd < 0 || !alive(pinned.fd)) return result;
-    const auto identity = virtualPidfdIdentity(pinned.fd), ticks = virtualProcessStartTime(pid_t(unit.pid));
+    if (pinned.value < 0 || !alive(pinned.value)) return result;
+    const auto identity = virtualPidfdIdentity(pinned.value), ticks = virtualProcessStartTime(pid_t(unit.pid));
     if (!identity || !ticks) return result;
     const auto path = u"/proc/"_s + QString::number(unit.pid);
     const Fd directory(::open(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
-    if (directory.fd < 0) return result;
-    const auto status = procRead(directory.fd, "status"), cgroup = procRead(directory.fd, "cgroup"), raw = procRead(directory.fd, "cmdline");
+    if (directory.value < 0) return result;
+    const auto status = procRead(directory.value, "status"), cgroup = procRead(directory.value, "cgroup"), raw = procRead(directory.value, "cmdline");
     if (status.isEmpty() || raw.isEmpty() || !raw.endsWith('\0') || !cgroup.startsWith("0::") || cgroup.count('\n') != 1 || !cgroup.endsWith('\n')) return result;
     const auto uid = uidLine(status);
     const bool root = uid.startsWith("Uid:") && uid.mid(4).simplified().split(' ') == QList<QByteArray>{"0", "0", "0", "0"};
@@ -140,8 +136,8 @@ Process realProcess(const Unit &unit, const Contract &contract)
         argv.append(value);
     }
     const auto after = virtualProcessStartTime(pid_t(unit.pid));
-    if (!after || *after != *ticks || procRead(directory.fd, "cmdline") != raw || uidLine(procRead(directory.fd, "status")) != uid
-        || procRead(directory.fd, "cgroup") != cgroup || !alive(pinned.fd)) return result;
+    if (!after || *after != *ticks || procRead(directory.value, "cmdline") != raw || uidLine(procRead(directory.value, "status")) != uid
+        || procRead(directory.value, "cgroup") != cgroup || !alive(pinned.value)) return result;
     result.startTicks = *ticks; result.pidIdentity = *identity; result.root = root; result.executableMatches = executableMatches;
     result.alive = true; result.controlGroup = QString::fromUtf8(cgroup.mid(3, cgroup.size() - 4)); result.argv = argv;
     if (executableMatches) result.executableStamp = stamp(live);

@@ -11,9 +11,9 @@
 namespace KRdp::VaapiDriverMode
 {
 /**
- * AUD-FIX8 B3: krdpserver's VaapiDriverMode for the root brokers' capture workers
- * (KRDP_CONSOLE_VAAPI_DRIVER in /etc/krdp/console-host.conf, KRDP_VIRTUAL_VAAPI_DRIVER in
- * /etc/krdp/virtual-session.conf): auto (default), off, radeonsi, iHD or i965. nullopt: invalid.
+ * AUD-FIX8 B3: the VaapiDriverMode for the root brokers' capture workers
+ * (FARSIDE_CONSOLE_VAAPI_DRIVER in /etc/farside/console-host.conf, FARSIDE_VIRTUAL_VAAPI_DRIVER in
+ * /etc/farside/virtual-session.conf): auto (default), off, radeonsi, iHD or i965. nullopt: invalid.
  */
 inline std::optional<QString> normalize(const QString &value)
 {

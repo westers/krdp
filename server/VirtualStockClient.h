@@ -16,26 +16,14 @@
  * broker. It has no KRDPCTL, or never sends a `virtual-session` record, so the
  * broker picks the user's desktop itself (VirtualStockClientPolicy):
  * attach the most recently used retained desktop, or create one sized from
- * the client's standard monitor data. Everything here is pure except
- * readUserPolicy().
+ * the client's standard monitor data. Everything here is pure.
  */
 namespace KRdp::VirtualStockClient
 {
 enum class Policy { AttachOrCreate, Refuse };
 
-/** `attach-or-create` | `refuse` (krdpserverrc VirtualStockClientPolicy); anything else is nullopt. */
+/** `attach-or-create` | `refuse` (the VirtualStockClientPolicy setting); anything else is nullopt. */
 std::optional<Policy> parsePolicy(const QString &value);
-/** VirtualStockClientPolicy from krdpserverrc contents ([General] group); the default when absent or invalid. */
-Policy policyFromConfig(const QByteArray &contents);
-/**
- * The policy in \a path, which must be a regular file owned by \a uid (a
- * symlink, FIFO, device, oversized or foreign file gives the default). Opened
- * non-blocking so a hostile file can never stall the broker.
- */
-Policy readPolicyFile(const QString &path, quint32 uid);
-/** The authenticated user's own ~/.config/krdpserverrc, read with the user's file-system identity. */
-Policy readUserPolicy(quint32 uid);
-
 /** Why a stock client gets no desktop; each maps to one standard Set Error Info code. */
 enum class Refusal {
     Policy, ///< VirtualStockClientPolicy=refuse

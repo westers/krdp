@@ -10,7 +10,6 @@
 
 #include <QByteArray>
 #include <QDebug>
-#include <QElapsedTimer>
 #include <QMetaObject>
 #include <QObject>
 #include <QThreadPool>
@@ -65,12 +64,6 @@ public:
         m_control = control;
         releaseIfNotAllowed();
     }
-    /// Test seam: the walk's clock and budget.
-    void setWalkClock(std::function<qint64()> nowMs, qint64 budgetMs)
-    {
-        m_walkClock = std::move(nowMs);
-        m_walkBudgetMs = budgetMs;
-    }
 
     /// The host copied \a paths as offer \a seq (a file copy). An empty list makes \a seq the current offer without files (a text copy).
     void registerOffer(quint64 seq, const QList<QByteArray> &paths)
@@ -107,8 +100,6 @@ public:
         HostFiles::WalkOptions options;
         options.hugeFiles = request.hugeFiles;
         if (!m_refusedRoots.isEmpty()) options.refusedRoots = m_refusedRoots;
-        options.budgetMs = m_walkBudgetMs;
-        options.nowMs = m_walkClock;
         const quint64 epoch = offer.epoch;
         post([this, paths, options, seq, epoch, answer]() mutable {
             auto result = std::make_shared<HostFiles::WalkResult>(HostFiles::walk(paths, options));
@@ -191,14 +182,12 @@ public:
             deliver([this, read, request, seq, epoch]() {
                 const auto found = m_offers.find(seq);
                 if (found == m_offers.end() || found->second.epoch != epoch) return; // cancelled or released: nobody is waiting
-                Offer &offer = found->second;
                 ConsoleWorkerWire::FileReadResult result;
                 result.readId = request.readId;
                 switch (read.status) {
                 case HostFiles::ReadStatus::Ok:
                     result.status = ConsoleWorkerWire::FileReadStatus::Ok;
                     result.data = read.data;
-                    offer.done += quint64(read.data.size());
                     ++m_counters.readsOk;
                     break;
                 case HostFiles::ReadStatus::Changed:
@@ -219,7 +208,6 @@ public:
                     qInfo().nospace() << "Clipboard: file read failed (status=" << int(result.status) << ") direction=host-to-client";
                 }
                 m_send(ConsoleWorkerWire::frame(result));
-                progress(seq, offer, result.status != ConsoleWorkerWire::FileReadStatus::Ok);
             });
         });
     }
@@ -247,7 +235,6 @@ public:
         quint64 readsFailed = 0;
     };
     Counters counters() const { return m_counters; }
-    int offerCount() const { return int(m_offers.size()); }
     bool hasSnapshot(quint64 seq) const
     {
         const auto it = m_offers.find(seq);
@@ -275,9 +262,6 @@ private:
         int count = 0;
         int locks = 0;
         quint64 epoch = 1; ///< bumped by a cancel: results of reads queued before it are dropped
-        quint64 done = 0;
-        QElapsedTimer sinceProgress;
-        bool finished = false;
     };
 
     bool allowed() const { return ConsoleWorkerWire::mayServeFiles(m_control, m_policy, m_desktop); }
@@ -305,19 +289,6 @@ private:
         answer.files = offer.descriptor;
         answer.skipped = offer.skipped;
         m_send(ConsoleWorkerWire::frame(answer));
-    }
-
-    void progress(quint64 seq, Offer &offer, bool failed)
-    {
-        if (!offer.snapshot || offer.finished) return;
-        const quint64 total = offer.snapshot->totalBytes();
-        const bool done = !failed && offer.done >= total;
-        if (!failed && !done && offer.sinceProgress.isValid() && offer.sinceProgress.elapsed() < 1000 / ConsoleWorkerWire::FileProgressMaxPerSecond) return;
-        offer.sinceProgress.start();
-        offer.finished = failed || done;
-        m_send(ConsoleWorkerWire::frame(ConsoleWorkerWire::FileProgress{seq, std::min(offer.done, total), total,
-                                                                         failed ? ConsoleWorkerWire::FileProgressState::Failed
-                                                                                : done ? ConsoleWorkerWire::FileProgressState::Done : ConsoleWorkerWire::FileProgressState::Reading}));
     }
 
     template<typename F>
@@ -348,8 +319,6 @@ private:
     std::map<quint64, Offer> m_offers;
     QHash<quint32, quint64> m_locks; ///< clipDataId -> offer seq
     quint64 m_current = 0;
-    std::function<qint64()> m_walkClock;
-    qint64 m_walkBudgetMs = ClipboardFileLimits::WalkBudgetMs;
     QList<QByteArray> m_refusedRoots; ///< empty = the walk's defaults
     Counters m_counters;
 };

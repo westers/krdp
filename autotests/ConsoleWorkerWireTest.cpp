@@ -575,7 +575,7 @@ void ConsoleWorkerWireTest::roundTripsEncodedFrame()
 
 void ConsoleWorkerWireTest::encoderRecordsRoundTripAndAreBounded()
 {
-    QCOMPARE(ProtocolVersion, quint16(23));
+    QCOMPARE(ProtocolVersion, quint16(24));
     Deframer deframer;
     EncoderCaps caps;
     caps.encoders.avc = {true, true, true};
@@ -967,7 +967,7 @@ void ConsoleWorkerWireTest::roundTripsControlGeneration()
 // OPT-067 (wire 16): the six clipboard records.
 void ConsoleWorkerWireTest::clipboardRecordsRoundTripAndAreBounded()
 {
-    QCOMPARE(ProtocolVersion, quint16(23));
+    QCOMPARE(ProtocolVersion, quint16(24));
     QCOMPARE(int(LastKind), int(Kind::FilePushState));
     const ClipboardPolicy policy{7, 42, true, false, true, false};
     const ClipboardOffer offer{3, 1};
@@ -1407,7 +1407,7 @@ void ConsoleWorkerWireTest::clipboardHtmlGatesAreStrict()
 void ConsoleWorkerWireTest::protocolVersionIsTwenty()
 {
     // The paired broker and worker must agree; a wire 20 record (no files kind) from an old peer is refused at the hello.
-    QCOMPARE(ProtocolVersion, quint16(23));
+    QCOMPARE(ProtocolVersion, quint16(24));
     QCOMPARE(int(LastClipboardKind), int(ClipboardKind::Files));
 }
 
@@ -1603,17 +1603,15 @@ void ConsoleWorkerWireTest::fileRecordsRoundTripAndAreBounded()
     const FileReadResult ok{9, FileReadStatus::Ok, QByteArray(1000, 'x')};
     const FileReadResult changed{9, FileReadStatus::Changed, {}};
     const FileCancel cancel{5};
-    const FileProgress progress{5, 100, 5000, FileProgressState::Reading};
     Deframer d;
-    d.feed(frame(lock) + frame(unlock) + frame(read) + frame(ok) + frame(changed) + frame(cancel) + frame(progress));
+    d.feed(frame(lock) + frame(unlock) + frame(read) + frame(ok) + frame(changed) + frame(cancel));
     const auto lockRecord = d.next();
     const auto unlockRecord = d.next();
     const auto readRecord = d.next();
     const auto okRecord = d.next();
     const auto changedRecord = d.next();
     const auto cancelRecord = d.next();
-    const auto progressRecord = d.next();
-    QVERIFY(lockRecord && unlockRecord && readRecord && okRecord && changedRecord && cancelRecord && progressRecord);
+    QVERIFY(lockRecord && unlockRecord && readRecord && okRecord && changedRecord && cancelRecord);
     QCOMPARE(d.takeInvalidCount(), 0);
     QCOMPARE(fileLock(*lockRecord), std::optional(lock));
     QCOMPARE(fileUnlock(*unlockRecord), std::optional(unlock));
@@ -1621,11 +1619,10 @@ void ConsoleWorkerWireTest::fileRecordsRoundTripAndAreBounded()
     QCOMPARE(fileReadResult(*okRecord), std::optional(ok));
     QCOMPARE(fileReadResult(*changedRecord), std::optional(changed));
     QCOMPARE(fileCancel(*cancelRecord), std::optional(cancel));
-    QCOMPARE(fileProgress(*progressRecord), std::optional(progress));
     QCOMPARE(fileRead(*readRecord)->offset, quint64(0x1'0000'0123ULL)); // 64-bit offsets survive
     // Each record reads only as its own kind, and truncation or a trailing byte refuses it.
-    QVERIFY(!fileUnlock(*lockRecord) && !fileLock(*readRecord) && !fileCancel(*progressRecord));
-    for (const auto *record : {&*lockRecord, &*unlockRecord, &*readRecord, &*cancelRecord, &*progressRecord}) {
+    QVERIFY(!fileUnlock(*lockRecord) && !fileLock(*readRecord) && !fileCancel(*readRecord));
+    for (const auto *record : {&*lockRecord, &*unlockRecord, &*readRecord, &*cancelRecord}) {
         auto shorter = *record;
         shorter.payload.chop(1);
         auto longer = *record;
@@ -1635,7 +1632,7 @@ void ConsoleWorkerWireTest::fileRecordsRoundTripAndAreBounded()
         case Kind::FileUnlock: QVERIFY(!fileUnlock(shorter) && !fileUnlock(longer)); break;
         case Kind::FileRead: QVERIFY(!fileRead(shorter) && !fileRead(longer)); break;
         case Kind::FileCancel: QVERIFY(!fileCancel(shorter) && !fileCancel(longer)); break;
-        default: QVERIFY(!fileProgress(shorter) && !fileProgress(longer)); break;
+        default: QFAIL("unexpected record kind"); break;
         }
     }
     // Bounds: ids 0, no bytes, more than the ceiling, an offset that overflows 64 bits.
@@ -1677,17 +1674,6 @@ void ConsoleWorkerWireTest::fileRecordsRoundTripAndAreBounded()
         g.feed(frame(FileReadResult{2, FileReadStatus::Gone, QByteArray("leak")}));
         QVERIFY(fileReadResult(*g.next())->data.isEmpty());
     }
-    // Progress: seq 0, an unknown state, done beyond total.
-    for (const auto &bad : {FileProgress{0, 0, 10, FileProgressState::Reading}, FileProgress{1, 11, 10, FileProgressState::Reading}}) {
-        Deframer e;
-        e.feed(frame(bad));
-        QVERIFY(!fileProgress(*e.next()));
-    }
-    {
-        auto raw = *progressRecord;
-        raw.payload[24] = char(LastFileProgressState + 1);
-        QVERIFY(!fileProgress(raw));
-    }
 }
 
 void ConsoleWorkerWireTest::fileGatesAreStrict()
@@ -1721,7 +1707,7 @@ void ConsoleWorkerWireTest::fileGatesAreStrict()
 // worker still on wire 22 (an offer always had a format) is refused as a whole.
 void ConsoleWorkerWireTest::clearedClipboardOfferRoundTripsAndWireTwentyTwoIsRefused()
 {
-    QCOMPARE(ProtocolVersion, quint16(23));
+    QCOMPARE(ProtocolVersion, quint16(24));
     Deframer d;
     d.feed(frame(ClipboardOffer{7, 0}));
     const auto record = d.next();

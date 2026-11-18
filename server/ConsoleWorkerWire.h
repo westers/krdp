@@ -86,7 +86,7 @@ namespace KRdp::ConsoleWorkerWire
 // selection and answer with the FileGroupDescriptorW bytes (never file names on any log) and the count of entries it skipped. The
 // file bytes travel as FileRead (broker -> worker, 64-bit offset, at most FileRangeBytes) / FileReadResult (worker -> broker);
 // FileLock/FileUnlock pin an offer's snapshot while the client holds a clipboard lock, FileCancel drops an offer's queued reads,
-// FileProgress (worker -> broker, at most 4/s) says how much of an offer was read. ClipboardPolicy carries the two file flags
+// ClipboardPolicy carries the two file flags
 // (the planner's per-direction decision for NEW transfers). Pacing needs no record: the broker holds the socket, issues a read
 // only inside the request window and writes the response when the pacer allows.
 // 22 (OPT-078 phase 3): client-to-host file copy. Broker -> worker: FilePushOffer (the client's FileGroupDescriptorW, the huge-file option and the
@@ -98,7 +98,13 @@ namespace KRdp::ConsoleWorkerWire
 // 23 (GAP-G1): ClipboardOffer flags 0 is now valid and means "the host clipboard holds nothing this worker offers": the broker withdraws what it
 // announced to the client (an empty CLIPRDR Format List) and, with nothing announced, does nothing. Nothing else changes; 22 is not accepted
 // (paired broker and worker, installed together).
-constexpr quint16 ProtocolVersion = 23;
+// 24 (OPT-084): the dead FileProgress record (worker -> broker; nothing ever consumed it) and the broker's unused Input dispatch for worker records are
+// gone, so the Kind numbers after FileCancel shift down by one. The Error record's payload may now start with EncoderFailedError: the worker's encoder gave
+// up for good, and the broker tells the client (KRDPCTL `session-end`, reason `encoder-failed`) before the session ends. 23 is not accepted (paired broker
+// and worker, installed together).
+constexpr quint16 ProtocolVersion = 24;
+/// Prefix of an Error record's payload when the capture session ended because its encoder kept failing (the rest is the encoder's own reason).
+inline constexpr QLatin1StringView EncoderFailedError{"encoder-failed"};
 constexpr quint32 MaxRecordBytes = 64 * 1024 * 1024;
 constexpr int MaxFrameDimension = 16384;
 /// The console launcher passes the per-launch broker socket path here, not in argv (AUD-C-9).
@@ -181,7 +187,6 @@ enum class Kind : quint8 {
     FileRead,
     FileReadResult,
     FileCancel,
-    FileProgress,
     // Wire 22 (OPT-078 phase 3): client-to-host file copy, see the version comment above.
     FilePushOffer,
     FilePushReply,
@@ -1711,17 +1716,6 @@ struct FileCancel {
     quint64 seq = 0;
     bool operator==(const FileCancel &) const = default;
 };
-enum class FileProgressState : quint8 { Reading, Done, Failed };
-constexpr quint8 LastFileProgressState = quint8(FileProgressState::Failed);
-/** Worker -> broker, at most 4 a second while reading: bytes of the offer read from disk so far (counts only). */
-struct FileProgress {
-    quint64 seq = 0;
-    quint64 doneBytes = 0;
-    quint64 totalBytes = 0;
-    FileProgressState state = FileProgressState::Reading;
-    bool operator==(const FileProgress &) const = default;
-};
-constexpr int FileProgressMaxPerSecond = 4;
 
 inline QByteArray frame(const FileLock &lock)
 {
@@ -1825,27 +1819,6 @@ inline std::optional<FileCancel> fileCancel(const Record &record)
     stream >> cancel.seq;
     if (stream.status() != QDataStream::Ok || !stream.atEnd()) return std::nullopt;
     return cancel;
-}
-
-inline QByteArray frame(const FileProgress &progress)
-{
-    QByteArray payload;
-    QDataStream stream(&payload, QIODevice::WriteOnly);
-    stream.setByteOrder(QDataStream::BigEndian);
-    stream << progress.seq << progress.doneBytes << progress.totalBytes << quint8(progress.state);
-    return frame(Kind::FileProgress, payload);
-}
-inline std::optional<FileProgress> fileProgress(const Record &record)
-{
-    if (record.kind != Kind::FileProgress || record.payload.size() != 25) return std::nullopt;
-    QDataStream stream(record.payload);
-    stream.setByteOrder(QDataStream::BigEndian);
-    FileProgress progress;
-    quint8 state = 0;
-    stream >> progress.seq >> progress.doneBytes >> progress.totalBytes >> state;
-    if (stream.status() != QDataStream::Ok || !stream.atEnd() || !progress.seq || state > LastFileProgressState || progress.doneBytes > progress.totalBytes) return std::nullopt;
-    progress.state = FileProgressState(state);
-    return progress;
 }
 
 /** The worker's gate for FileLock / FileRead: an active controller, a current policy that allows files host to client, a desktop worker. */
@@ -2078,6 +2051,7 @@ enum class FilePushPhase : quint8 {
 };
 constexpr quint8 LastFilePushPhase = quint8(FilePushPhase::Failed);
 
+constexpr int FileProgressMaxPerSecond = 4;
 /** Worker -> broker: how a transfer stands (at most FileProgressMaxPerSecond a second, and every phase change). */
 struct FilePushState {
     quint64 seq = 0;

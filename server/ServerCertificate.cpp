@@ -9,7 +9,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QTimeZone>
 
 #include <memory>
@@ -129,12 +128,6 @@ bool writeAtomically(const QString &path, const QByteArray &data, QFileDevice::P
     }
     return true;
 }
-}
-
-Paths defaultPaths()
-{
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/farside-server"_s;
-    return {dir + u"/server.crt"_s, dir + u"/server.key"_s};
 }
 
 Info inspect(const Paths &paths)

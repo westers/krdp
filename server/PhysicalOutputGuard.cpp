@@ -12,7 +12,6 @@
 #include <QFile>
 #include <QElapsedTimer>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
@@ -120,12 +119,6 @@ PhysicalOutputGuard::~PhysicalOutputGuard()
     }
 }
 
-QString PhysicalOutputGuard::stateFilePath()
-{
-    // The one output-restore journal shared with the console worker (AUD-C-3).
-    return KRdp::OutputRestoreJournal::defaultPath();
-}
-
 bool PhysicalOutputGuard::available() const
 {
     return !QStandardPaths::findExecutable(KscreenDoctor).isEmpty();
@@ -174,11 +167,6 @@ QVector<Output> PhysicalOutputGuard::current(QString *error)
         return {};
     }
     return parse(json, error);
-}
-
-QVector<Output> PhysicalOutputGuard::readOutputs(QString *error)
-{
-    return current(error);
 }
 
 bool PhysicalOutputGuard::snapshot()
@@ -352,14 +340,9 @@ bool PhysicalOutputGuard::beginLayoutControl()
     return true;
 }
 
-bool PhysicalOutputGuard::layoutControlHeld() const
-{
-    return m_held && m_layoutControl;
-}
-
 bool PhysicalOutputGuard::cancelLayoutControl()
 {
-    if (!layoutControlHeld()) {
+    if (!m_held || !m_layoutControl) {
         return false;
     }
     m_held = false;
@@ -367,165 +350,6 @@ bool PhysicalOutputGuard::cancelLayoutControl()
     m_physical.clear();
     releaseOwnEntry();
     qInfo() << "Layout control cancelled before any output change; snapshot and state file dropped, nothing to restore";
-    return true;
-}
-
-bool PhysicalOutputGuard::waitForPhysicalPresent() const
-{
-    if (!hasSnapshot()) {
-        return false;
-    }
-    return waitForPhysical(m_physical, SettleGoal::Present);
-}
-
-QStringList PhysicalOutputGuard::dpmsOffOutputs() const
-{
-    QByteArray output;
-    if (!run({u"--dpms"_s, u"show"_s}, &output)) {
-        return {};
-    }
-    // One line per output: "dpms mode for screen DP-1: off".
-    static const QRegularExpression line(uR"(dpms mode for screen (\S+): (\S+))"_s);
-    QStringList off;
-    for (const auto &text : QString::fromUtf8(output).split(u'\n', Qt::SkipEmptyParts)) {
-        const auto match = line.match(text);
-        if (!match.hasMatch()) {
-            continue;
-        }
-        const QString name = match.captured(1);
-        const bool enabled = std::any_of(m_physical.cbegin(), m_physical.cend(), [&name](const Output &candidate) {
-            return candidate.name == name && candidate.enabled;
-        });
-        if (enabled && match.captured(2).compare(u"on"_s, Qt::CaseInsensitive) != 0) {
-            off.push_back(name);
-        }
-    }
-    return off;
-}
-
-bool PhysicalOutputGuard::applyArrangement(const QList<Arrangement> &entries)
-{
-    if (!m_held || !hasSnapshot()) {
-        qWarning() << "applyArrangement without beginLayoutControl(); refusing to touch the outputs";
-        return false;
-    }
-    if (entries.isEmpty()) {
-        return true;
-    }
-    const bool anyEnabled = std::any_of(entries.cbegin(), entries.cend(), [](const Arrangement &entry) {
-        return entry.enabled;
-    });
-    if (!anyEnabled) {
-        // Never ask KWin for a desktop with no output; the planner's
-        // sanitiser should have caught this (an empty layout has no primary).
-        qWarning() << "applyArrangement would leave no output enabled; refusing";
-        return false;
-    }
-
-    // Settle first, for the same reason applyReplace() does: creating the
-    // virtual outputs this arrangement places can make KWin remove and
-    // re-add the physical outputs (panels in standby), and a command that
-    // names an absent output is refused whole.
-    if (!waitForPhysical(m_physical, SettleGoal::Present)) {
-        qWarning() << "Physical outputs not all present within" << SettleTimeoutMs << "ms (the compositor is still re-adding them); arrangement not applied";
-        return false;
-    }
-
-    // kscreen-doctor exits 0 whether or not it applied anything; the
-    // read-back decides. A refused combined change (priorities colliding
-    // with outputs disabled in the same config) gets the two-step form.
-    if (!run(arrangementArgs(entries))) {
-        qInfo() << "Combined arrangement did not run; applying in two steps";
-        if (!run(arrangementDisableArgs(entries)) || !run(arrangementEnableArgs(entries))) {
-            return false;
-        }
-    }
-
-    // Applied means every named output reads back present and as wanted,
-    // and stays so for the stability window: enabling an output that was
-    // off makes KWin remove and re-add it a few seconds later (finding A),
-    // and the re-add can replay a stored arrangement. Present-but-wrong
-    // after the first poll gets the two-step form re-issued, once.
-    QElapsedTimer timer;
-    timer.start();
-    qint64 stableSince = -1;
-    bool reissued = false;
-    for (;;) {
-        const auto now = current();
-        const bool good = !now.isEmpty() && arrangementMatches(entries, now);
-        if (good) {
-            if (stableSince < 0) {
-                stableSince = timer.elapsed();
-            }
-            if (timer.elapsed() - stableSince >= SettleStableMs) {
-                qInfo() << "Arrangement applied:" << entries.size() << "outputs, after" << timer.elapsed() << "ms";
-                return true;
-            }
-        } else {
-            stableSince = -1;
-            if (timer.elapsed() >= SettleTimeoutMs) {
-                qWarning() << "Arrangement not verified within" << SettleTimeoutMs << "ms; the outputs may be in any state:" << now;
-                return false;
-            }
-            if (!reissued && timer.elapsed() >= SettlePollMs && !now.isEmpty() && arrangementPresent(entries, now)) {
-                reissued = true;
-                qInfo() << "Outputs present but not as arranged; re-applying in two steps";
-                if (!run(arrangementDisableArgs(entries)) || !run(arrangementEnableArgs(entries))) {
-                    return false;
-                }
-            }
-        }
-        QThread::msleep(SettlePollMs);
-    }
-}
-
-bool PhysicalOutputGuard::arrangementHolds(const QList<Arrangement> &entries)
-{
-    if (entries.isEmpty()) {
-        return true;
-    }
-    // The same window applyArrangement() verifies over: a read-back that
-    // matches right after an output came or went is not the end of it when
-    // KWin is still removing and re-adding a physical output it lit.
-    QElapsedTimer timer;
-    timer.start();
-    for (;;) {
-        const auto now = current();
-        if (now.isEmpty() || !arrangementMatches(entries, now)) {
-            return false;
-        }
-        if (timer.elapsed() >= SettleStableMs) {
-            return true;
-        }
-        QThread::msleep(SettlePollMs);
-    }
-}
-
-bool PhysicalOutputGuard::reconcileArrangement(const QList<Arrangement> &entries, const QString &when)
-{
-    if (!m_held || !hasSnapshot()) {
-        qWarning() << "reconcileArrangement without beginLayoutControl(); refusing to touch the outputs";
-        return false;
-    }
-    if (arrangementHolds(entries)) {
-        qInfo().noquote() << u"Arrangement in place %1; no output change needed"_s.arg(when);
-        return true;
-    }
-    // KWin replaced it with a configuration of its own for the output set
-    // as it is now (the same replay reconcileExtend() undoes for the extend
-    // policy, with the snapshot as its target); the target positions are
-    // asked for again, the read-back only having said that they are not
-    // there - a position KWin chose is never adopted into the layout.
-    qInfo().noquote() << u"Outputs drifted from the arrangement %1:"_s.arg(when) << current();
-    qInfo().noquote() << u"Re-asserting the arrangement %1"_s.arg(when);
-    // The only mutating call layout control makes; the warp it can cause
-    // reaches the cursor path queued behind this blocking call.
-    Q_EMIT aboutToArrange();
-    if (!applyArrangement(entries)) {
-        qWarning().noquote() << u"Arrangement could not be re-asserted %1; the outputs are as read back until the next apply or the release"_s.arg(when);
-        return false;
-    }
-    qInfo().noquote() << u"Arrangement re-asserted %1"_s.arg(when);
     return true;
 }
 
@@ -577,117 +401,6 @@ bool PhysicalOutputGuard::settleReplace(const QVector<Placement> &virtualOutputs
         }
         QThread::msleep(SettlePollMs);
     }
-}
-
-void PhysicalOutputGuard::setParkPlacements(const QVector<Placement> &virtualOutputs, const QString &primaryVirtualName)
-{
-    m_parkPlacements = virtualOutputs;
-    m_parkPrimary = primaryVirtualName;
-}
-
-void PhysicalOutputGuard::clearParkPlacements()
-{
-    m_parkPlacements.clear();
-    m_parkPrimary.clear();
-}
-
-bool PhysicalOutputGuard::hasParkPlacements() const
-{
-    return !m_parkPlacements.isEmpty();
-}
-
-bool PhysicalOutputGuard::parkVirtualOutputs()
-{
-    return positionOutputs(m_parkPlacements, m_parkPrimary);
-}
-
-bool PhysicalOutputGuard::parkIfPhysicalEnabled()
-{
-    if (!hasParkPlacements()) {
-        return false;
-    }
-    // Only worth trying while a physical output is enabled: with none, KWin
-    // pins the lone enabled output to (0,0) and the move would not stick.
-    const auto now = current();
-    const bool anyPhysicalEnabled = std::any_of(now.cbegin(), now.cend(), [](const Output &o) {
-        return !isVirtual(o.name) && o.enabled;
-    });
-    if (!anyPhysicalEnabled) {
-        return false;
-    }
-    if (!parkVirtualOutputs()) {
-        qWarning() << "Could not park the virtual output beside the physical desktop after an unverified restore; KWin's placement stands";
-        return false;
-    }
-    qInfo() << "Virtual output parked beside the physical desktop after an unverified restore, so KWin does not record the overlap";
-    return true;
-}
-
-bool PhysicalOutputGuard::positionOutputs(const QVector<Placement> &virtualOutputs, const QString &primaryVirtualName)
-{
-    if (virtualOutputs.isEmpty()) {
-        return true;
-    }
-    // Virtual outputs sit behind the physical ones in priority (extend keeps
-    // Steve's primary as the primary). Counted from the live layout rather
-    // than the snapshot: this also runs after a verified restore has dropped
-    // the snapshot, and a virtual output must never end up at priority 1 by
-    // accident.
-    const auto before = current();
-    const int physicalCount = int(std::count_if(before.cbegin(), before.cend(), [](const Output &o) {
-        return !isVirtual(o.name);
-    }));
-    if (physicalCount == 0) {
-        qWarning() << "Cannot place the virtual outputs: no physical output in the read-back";
-        return false;
-    }
-    if (!run(positionArgs(virtualOutputs, primaryVirtualName, physicalCount + 1))) {
-        return false;
-    }
-    // Read back like every other mutation: kscreen-doctor's exit code does
-    // not say whether KWin took the placement (it pins a lone enabled output
-    // to 0,0, for one).
-    const auto now = current();
-    for (const auto &placement : virtualOutputs) {
-        const auto it = std::find_if(now.cbegin(), now.cend(), [&placement](const Output &o) {
-            return o.name == placement.name;
-        });
-        if (it == now.cend() || it->position != placement.position) {
-            qWarning() << "Virtual output" << placement.name << "is not at" << placement.position << "after positioning:"
-                       << (it == now.cend() ? QStringLiteral("not present") : QStringLiteral("at %1,%2").arg(it->position.x()).arg(it->position.y()));
-            return false;
-        }
-    }
-    return true;
-}
-
-bool PhysicalOutputGuard::reconcileExtend()
-{
-    if (!hasSnapshot()) {
-        return false;
-    }
-    const auto now = current();
-    if (now.isEmpty()) {
-        return false;
-    }
-    if (matches(m_physical, now)) {
-        return true;
-    }
-    // KWin replayed a remembered arrangement for this output set (it does that
-    // when the same set of outputs reappears); put the physical ones back.
-    qInfo() << "Physical outputs drifted after the virtual output appeared; re-applying the snapshot";
-    if (run(restoreArgs(m_physical)) && matches(m_physical, current())) {
-        return true;
-    }
-    // The physical outputs were touched and are not verifiably as the user
-    // had them: from here on release() restores instead of just dropping the
-    // snapshot, and a crash gets the same recovery as a replace.
-    m_held = true;
-    if (!writeStateFile()) {
-        qWarning() << "No crash recovery for the drifted physical outputs; manual recovery: kscreen-doctor" << restoreArgs(m_physical).join(u' ');
-    }
-    qWarning() << "Physical outputs could not be re-applied after the drift; they will be restored when the session ends";
-    return false;
 }
 
 bool PhysicalOutputGuard::waitForPhysical(const QVector<Output> &physical, SettleGoal goal)
@@ -789,12 +502,11 @@ bool PhysicalOutputGuard::restore()
             m_physical = fromEntry(*entry);
         }
         if (!hasSnapshot()) {
-            qCritical().noquote() << "Physical outputs are held but the snapshot is gone and" << stateFilePath() << "is unreadable; run:" << FallbackRecovery
+            qCritical().noquote() << "Physical outputs are held but the snapshot is gone and" << KRdp::OutputRestoreJournal::defaultPath() << "is unreadable; run:" << FallbackRecovery
                                   << "(Steve's layout)";
-            Q_EMIT restored(false);
             return false;
         }
-        qWarning() << "Physical outputs held with no snapshot in memory; restoring from" << stateFilePath();
+        qWarning() << "Physical outputs held with no snapshot in memory; restoring from" << KRdp::OutputRestoreJournal::defaultPath();
     }
     if (!hasSnapshot()) {
         return true;
@@ -803,25 +515,13 @@ bool PhysicalOutputGuard::restore()
     if (outcome.verified) {
         m_held = false;
         m_layoutControl = false;
-        // A retry still pending from an earlier failure has nothing left to
-        // do and must not fire restored() a second time.
+        // A retry still pending from an earlier failure has nothing left to do.
         m_retryTimer.stop();
         // The snapshot is spent: the next session takes its own, and nothing
         // may restore this one again over a layout the user changed since.
         m_physical.clear();
         releaseOwnEntry();
         qInfo() << "Physical outputs restored";
-        // Now, after the outputs have settled, the virtual outputs go to
-        // their extend places: KWin's re-add replays the recorded
-        // arrangement and drops them at their replace-time place over the
-        // physical origin, so a park before the settle is undone (finding
-        // A). Here rather than in the caller so a retry that succeeds after
-        // the takeover has moved on parks as well. Best effort: the physical
-        // outputs are restored whether or not the park sticks.
-        if (hasParkPlacements() && !parkVirtualOutputs()) {
-            qWarning() << "Could not park the virtual output beside the physical desktop; KWin's placement stands";
-        }
-        Q_EMIT restored(true);
         return true;
     }
 
@@ -846,7 +546,6 @@ bool PhysicalOutputGuard::restore()
     }
     if (m_retrying) {
         qCritical().noquote() << u"Physical outputs still not restored after the retry (%1). Run:"_s.arg(why) << recovery;
-        Q_EMIT restored(false);
     } else if (!m_retryTimer.isActive()) {
         qCritical().noquote() << u"Physical outputs NOT restored (%1); retrying in"_s.arg(why) << RestoreRetryMs << "ms. Manual recovery:" << recovery;
         m_retryTimer.start();
@@ -862,87 +561,9 @@ bool PhysicalOutputGuard::release()
         return restore();
     }
     if (hasSnapshot()) {
-        // No state file to remove: only applyReplace() (or a failed
-        // reconcileExtend(), which holds) writes one.
+        // No state file to remove: only applyReplace() and beginLayoutControl() write one.
         m_physical.clear();
         qInfo() << "Physical outputs were never replaced; snapshot dropped, layout left as it is";
     }
     return true;
-}
-
-bool PhysicalOutputGuard::ownerAlive(qint64 pid)
-{
-    return KRdp::OutputRestoreJournal::ownerAlive(pid);
-}
-
-bool PhysicalOutputGuard::restoreFromStateFile()
-{
-    KRdp::OutputRestoreJournal journal;
-    bool ok = true;
-    QString error;
-    const auto entries = journal.entries(&error);
-    if (!error.isEmpty()) {
-        qCritical().noquote() << "Output-restore journal" << journal.path() << "is unreadable:" << error
-                              << "- the physical outputs may still be off. Check: kscreen-doctor -o ; if so run:" << FallbackRecovery << "(Steve's layout)";
-        ok = false;
-    }
-    for (const auto &entry : entries) {
-        if (entry.owner != GuardOwner) {
-            continue;
-        }
-        const auto physical = fromEntry(entry);
-        if (ownerAlive(entry.pid)) {
-            // A live session holds the outputs replaced on purpose; restoring
-            // under it would re-enable the physical outputs over the virtual one
-            // and delete its crash recovery. Its own teardown restores.
-            qInfo().noquote() << "Output-restore journal entry belongs to running krdpserver PID" << entry.pid << "(a virtual-monitor session is live); not restoring."
-                              << "Stop that server first if the outputs really are stuck, or run: kscreen-doctor" << restoreArgs(physical).join(u' ');
-            ok = false;
-            continue;
-        }
-        qWarning() << "A previous krdpserver" << (entry.pid > 0 ? u"(PID %1, gone)"_s.arg(entry.pid) : u"(unknown PID)"_s)
-                   << "left the physical outputs replaced; restoring" << physical.size() << "outputs";
-        const auto outcome = restoreSnapshot(physical);
-        if (outcome.verified) {
-            journal.release(entry.owner, entry.pid);
-            qInfo() << "Physical outputs restored from the output-restore journal";
-            continue;
-        }
-        ok = false;
-        if (outcome.missing.isEmpty()) {
-            // Everything is connected but did not settle: worth another try at
-            // the next start.
-            qCritical().noquote() << "Restore from" << journal.path() << "failed. Run: kscreen-doctor" << restoreArgs(physical).join(u' ');
-            continue;
-        }
-        // Some or all of the snapshotted outputs are not connected (unplugged,
-        // a KVM, a different monitor set): set the entry aside rather than pay
-        // a blocking restore for outputs that are not there at every start.
-        const QString stale = journal.path() + u".stale"_s;
-        KRdp::OutputRestoreJournal staleJournal(stale);
-        staleJournal.hold(entry);
-        journal.release(entry.owner, entry.pid);
-        const QString presentNames = names(outcome.present).join(u", ");
-        const QString missingNames = names(outcome.missing).join(u", ");
-        const QString what = outcome.present.isEmpty() ? u"none of its outputs is connected"_s
-            : outcome.presentVerified                  ? u"%1 restored, not connected: %2"_s.arg(presentNames, missingNames)
-                                                       : u"%1 enabled but not verified as snapshotted, not connected: %2"_s.arg(presentNames, missingNames);
-        qCritical().noquote() << "Output-restore journal entry of PID" << entry.pid << "set aside in" << stale << ":" << what << "- when" << missingNames
-                              << "is back, run: kscreen-doctor" << restoreArgs(physical).join(u' ');
-    }
-    // The same journal holds console Fit/lease entries; undo those of a
-    // console worker that died in this user's session as well.
-    const auto console = journal.replay(
-        [] {
-            QByteArray json;
-            return run({u"-j"_s}, &json) ? std::optional<QByteArray>(json) : std::nullopt;
-        },
-        [](const QStringList &arguments) { return run(arguments); },
-        [](qint64 pid) { return ownerAlive(pid); },
-        [](const KRdp::OutputRestoreJournal::Entry &entry) { return entry.owner != GuardOwner; });
-    if (console.kept || !console.errors.isEmpty()) {
-        qWarning().noquote() << "Console output restore: restored" << console.restored << "kept" << console.kept << console.errors.join(u"; "_s);
-        ok = false;
-    }
-    return ok;
 }

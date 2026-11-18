@@ -94,7 +94,7 @@ int main(int argc, char **argv)
         parser.value(QStringLiteral("worker")), parser.value(QStringLiteral("support")),
         parser.value(QStringLiteral("render-pci")).split(QLatin1Char(','), Qt::KeepEmptyParts), {1280, 720},
         KRdp::VaapiDriverMode::normalize(parser.value(QStringLiteral("vaapi-driver"))).value_or(QString())};
-    // AUD-FIX8 B3: KRDP_VIRTUAL_VAAPI_DRIVER (auto, off, radeonsi, iHD, i965) for the desktop's worker.
+    // AUD-FIX8 B3: FARSIDE_VIRTUAL_VAAPI_DRIVER (auto, off, radeonsi, iHD, i965) for the desktop's worker.
     if (config.vaapiDriver.isEmpty()) return refused("VaapiDriverMode (FARSIDE_VIRTUAL_VAAPI_DRIVER)");
     // OPT-075: global values (unit defaults and /etc/farside/virtual-session.conf), then this account's root-owned drop-in.
     QMap<QString, QString> globalValues;

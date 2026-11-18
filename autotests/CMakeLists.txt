@@ -103,6 +103,11 @@ target_compile_definitions(VirtualSessionServicePlanTest PRIVATE KRDP_SESSION_CL
 target_compile_definitions(VirtualSessionServicePlanTest PRIVATE KRDP_PAM_KEEPER="$<TARGET_FILE:krdp-virtual-pam-keeper>")
 add_test(NAME VirtualSessionServicePlanTest COMMAND VirtualSessionServicePlanTest)
 
+add_executable(BrokerStartupChecksTest BrokerStartupChecksTest.cpp ${CMAKE_SOURCE_DIR}/server/VirtualHostTls.cpp)
+target_include_directories(BrokerStartupChecksTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
+target_link_libraries(BrokerStartupChecksTest PRIVATE Qt6::Test Qt6::Network OpenSSL::Crypto)
+add_test(NAME BrokerStartupChecksTest COMMAND BrokerStartupChecksTest)
+
 add_executable(VirtualDeviceEntryTest VirtualDeviceEntryTest.cpp)
 target_link_libraries(VirtualDeviceEntryTest PRIVATE Qt6::Test Qt6::Core)
 target_compile_definitions(VirtualDeviceEntryTest PRIVATE KRDP_DEVICE_ENTRY="$<TARGET_FILE:krdp-virtual-device-entry>")
@@ -294,8 +299,7 @@ target_link_libraries(ClientDisplayInfoTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME ClientDisplayInfoTest COMMAND ClientDisplayInfoTest)
 
 add_executable(OutputSnapshotTest OutputSnapshotTest.cpp)
-# ${CMAKE_BINARY_DIR}/src for krdp_export.h: OutputSnapshot.h now includes LayoutControl.h
-# (hostMonitorsFrom); header-only use, nothing from libKRdp is linked.
+# Header-only use (ClientDisplayInfo.h); nothing from libKRdp is linked.
 target_include_directories(OutputSnapshotTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_BINARY_DIR}/src)
 target_link_libraries(OutputSnapshotTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME OutputSnapshotTest COMMAND OutputSnapshotTest)
@@ -832,8 +836,7 @@ add_test(NAME OutputRestoreJournalTest COMMAND OutputRestoreJournalTest)
 add_executable(ConsoleOutputJournalTest ConsoleOutputJournalTest.cpp
     ${CMAKE_SOURCE_DIR}/server/OutputRestoreJournal.cpp
     ${CMAKE_SOURCE_DIR}/server/ConsoleResizeExecutor.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleResizeSession.cpp
-    ${CMAKE_SOURCE_DIR}/server/PhysicalOutputGuard.cpp)
+    ${CMAKE_SOURCE_DIR}/server/ConsoleResizeSession.cpp)
 target_include_directories(ConsoleOutputJournalTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
 target_link_libraries(ConsoleOutputJournalTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
 add_test(NAME ConsoleOutputJournalTest COMMAND ConsoleOutputJournalTest)

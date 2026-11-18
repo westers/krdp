@@ -3,7 +3,6 @@
 #include "VirtualStockClient.h"
 #include "VirtualInitialLayout.h"
 #include "VirtualResize.h"
-#include "UserConfiguration.h"
 
 #include <QFile>
 #include <freerdp/error.h>
@@ -27,43 +26,6 @@ std::optional<Policy> parsePolicy(const QString &value)
     if (trimmed == QLatin1String("attach-or-create")) return Policy::AttachOrCreate;
     if (trimmed == QLatin1String("refuse")) return Policy::Refuse;
     return std::nullopt;
-}
-
-Policy policyFromConfig(const QByteArray &contents)
-{
-    // The subset of KConfig syntax a KCM-written krdpserverrc uses: [Group]
-    // headers and key=value lines; a key may carry [$...] or [locale] suffixes.
-    std::optional<Policy> found;
-    bool general = false;
-    for (const QByteArray &raw : contents.split('\n')) {
-        const QByteArray line = raw.trimmed();
-        if (line.isEmpty() || line.startsWith('#')) continue;
-        if (line.startsWith('[')) {
-            general = line == "[General]";
-            continue;
-        }
-        if (!general) continue;
-        const qsizetype equals = line.indexOf('=');
-        if (equals <= 0) continue;
-        QByteArray key = line.left(equals).trimmed();
-        if (const qsizetype bracket = key.indexOf('['); bracket > 0) key = key.left(bracket).trimmed();
-        if (key != "VirtualStockClientPolicy") continue;
-        // KConfig: the last assignment in the file wins.
-        found = parsePolicy(QString::fromUtf8(line.mid(equals + 1)));
-    }
-    return found.value_or(Policy::AttachOrCreate);
-}
-
-Policy readPolicyFile(const QString &path, quint32 uid)
-{
-    const auto data = UserConfiguration::readFile(path, uid);
-    return data ? policyFromConfig(*data) : Policy::AttachOrCreate;
-}
-
-Policy readUserPolicy(quint32 uid)
-{
-    const auto data = UserConfiguration::readUser(uid);
-    return data ? policyFromConfig(*data) : Policy::AttachOrCreate;
 }
 
 quint32 errorInfo(Refusal refusal)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "VirtualSessionStorage.h"
+#include "Fd.h"
 #include "VirtualSessionLaunchPlan.h"
 #include <QFile>
 #include <cerrno>
@@ -12,13 +13,6 @@ namespace KRdp
 {
 namespace
 {
-struct Fd {
-    int value = -1;
-    explicit Fd(int value = -1) : value(value) {}
-    ~Fd() { if (value >= 0) ::close(value); }
-    Fd(const Fd &) = delete;
-    Fd &operator=(const Fd &) = delete;
-};
 bool directory(int fd, quint32 uid, bool privateOnly)
 {
     struct stat info{};

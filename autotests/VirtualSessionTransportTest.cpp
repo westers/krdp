@@ -198,6 +198,35 @@ class VirtualSessionTransportTest : public QObject
         return records;
     }
 private Q_SLOTS:
+    // OPT-084 (wire 24): the worker's encoder gave up for good: a KRDPCTL client is told why before the close; a stock client is not sent a record.
+    void encoderFailureTellsAKrdpctlClientWhy_data()
+    {
+        QTest::addColumn<bool>("krdpctl");
+        QTest::newRow("KRDPCTL client") << true;
+        QTest::newRow("stock client") << false;
+    }
+    void encoderFailureTellsAKrdpctlClientWhy()
+    {
+        QFETCH(bool, krdpctl);
+        microphoneFixture([&](auto &t, auto &, auto &, auto &worker) {
+            QList<QJsonObject> pushed;
+            t.m_recordPushed = [&pushed](const QJsonObject &record) { pushed.append(record); };
+            t.m_capabilitiesSent = krdpctl;
+            worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, QByteArrayLiteral("encoder-failed: av1 encoder stopped")));
+            QVERIFY(worker.waitForBytesWritten(1000));
+            QTRY_VERIFY(t.m_encoderEnded);
+            if (!krdpctl) {
+                QVERIFY(pushed.isEmpty());
+                return;
+            }
+            QCOMPARE(pushed.size(), 1);
+            QCOMPARE(pushed.first().value(u"type"_s).toString(), u"session-end"_s);
+            QCOMPARE(pushed.first().value(u"reason"_s).toString(), u"encoder-failed"_s);
+            QCOMPARE(pushed.first().value(u"errorInfo"_s).toInteger(), qint64(0));
+            QVERIFY(!pushed.first().contains(u"requestId"_s));
+        });
+    }
+
     void perUserDefaultsApplyOnceAndRejectInvalidTransactions()
     {
         microphoneFixture([&](auto &t, auto &, auto &, auto &) {
@@ -281,179 +310,6 @@ private Q_SLOTS:
                 }
             }
             QVERIFY(restored);
-        });
-    }
-
-    void mixedCreateBindsNewOutputAndWholeLayoutToOneCapturedCommit() {
-        microphoneFixture([&](auto &t, auto &, auto &, auto &worker) {
-            workerRecords(worker);
-            RemoteTopologyCatalog catalog;
-            const auto initial = catalog.observe({
-                {.backendKey = u"Virtual-0"_s, .name = u"Virtual-0"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(0, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = true, .physical = false, .owner = t.m_handle->id},
-                {.backendKey = u"Virtual-1"_s, .name = u"Virtual-1"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(1280, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = false, .physical = false, .owner = t.m_handle->id},
-            });
-            QVERIFY(initial);
-            auto current = *initial;
-            t.setTopologyResolver([&current](const auto &) { return std::optional(current); });
-            const QString temporary = u"new:client-screen"_s;
-            const QJsonArray operations{
-                QJsonObject{{u"op"_s, u"resize"_s}, {u"output"_s, current.outputs[0].id},
-                    {u"pixels"_s, QJsonObject{{u"width"_s, 1600}, {u"height"_s, 900}}}, {u"scale"_s, 1.0}},
-                QJsonObject{{u"op"_s, u"move"_s}, {u"output"_s, current.outputs[1].id},
-                    {u"position"_s, QJsonObject{{u"x"_s, 1600}, {u"y"_s, 0}}}},
-                QJsonObject{{u"op"_s, u"add"_s}, {u"output"_s, temporary},
-                    {u"position"_s, QJsonObject{{u"x"_s, 2880}, {u"y"_s, 0}}},
-                    {u"pixels"_s, QJsonObject{{u"width"_s, 960}, {u"height"_s, 540}}}, {u"scale"_s, 1.0}},
-                QJsonObject{{u"op"_s, u"primary"_s}, {u"output"_s, temporary}},
-            };
-            QJsonObject preview{{u"type"_s, u"topology-preview"_s}, {u"v"_s, 1},
-                {u"id"_s, u"mixed-create-1"_s}, {u"generation"_s, current.generation},
-                {u"expectedRevision"_s, double(current.revision)}, {u"allowRemoval"_s, false},
-                {u"allowPhysicalChange"_s, false}, {u"operations"_s, operations}};
-            QCOMPARE(t.request(preview, 1000).value(u"code"_s).toString(), u"unsupported"_s);
-            t.m_experimentalMixed = true;
-            auto simple = preview;
-            simple[u"id"_s] = u"mixed-create-simple"_s;
-            simple[u"operations"_s] = QJsonArray{operations[1], operations[2]}; // Move, then Add.
-            QCOMPARE(t.request(simple, 1000).value(u"type"_s).toString(), u"topology-preview"_s);
-            QVERIFY(RemoteTopologyProtocol::retainedReadOnly(u"cap"_s, current, false, false, true)
-                .value(u"capabilities"_s).toObject().value(u"mixed"_s).toBool());
-            t.m_experimentalMultiResize = true;
-            t.m_experimentalPrimary = true;
-            const auto proposed = t.request(preview, 1000);
-            QCOMPARE(proposed.value(u"type"_s).toString(), u"topology-preview"_s);
-            QCOMPARE(proposed.value(u"after"_s).toArray().size(), 3);
-            QCOMPARE(proposed.value(u"after"_s).toArray().last().toObject().value(u"id"_s).toString(), temporary);
-            QCOMPARE(t.request(preview, 1000).value(u"token"_s).toString(), proposed.value(u"token"_s).toString());
-            QJsonObject commit{{u"type"_s, u"topology-commit"_s}, {u"v"_s, 1},
-                {u"id"_s, u"mixed-create-1"_s}, {u"token"_s, proposed.value(u"token"_s)},
-                {u"generation"_s, current.generation}, {u"expectedRevision"_s, double(current.revision)}};
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            std::optional<ConsoleWorkerWire::MixedCreate> command;
-            for (const auto &record : workerRecords(worker))
-                if (const auto parsed = ConsoleWorkerWire::mixedCreate(record)) command = parsed;
-            QVERIFY(command);
-            QCOMPARE(command->newOutput, t.m_topologyResizeBackendKey);
-            QCOMPARE(command->pixels, QSize(960, 540));
-            QCOMPARE(command->globalLogical, QPoint(2880, 0));
-            QCOMPARE(command->changes.size(), 3);
-            QCOMPARE(command->changes[2].output, command->newOutput);
-            QCOMPARE(command->changes[2].kind, ConsoleWorkerWire::MixedOperation::Kind::Primary);
-            QCOMPARE(t.topologyResizeResult({command->requestId, command->generation, {}}, 1000)
-                .value(u"code"_s).toString(), u"partial"_s); // Worker metadata alone is insufficient.
-            preview[u"id"_s] = u"mixed-create-2"_s;
-            const auto second = t.request(preview, 1000);
-            QCOMPARE(second.value(u"type"_s).toString(), u"topology-preview"_s);
-            commit[u"id"_s] = u"mixed-create-2"_s;
-            commit[u"token"_s] = second.value(u"token"_s);
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            const auto workerId = t.m_topologyResizeWorkerId;
-            const auto newKey = t.m_topologyResizeBackendKey;
-            auto first = initial->outputs[0].output;
-            first.nativePixels = QSize(1600, 900);
-            first.logicalGeometry.setSize(QSize(1600, 900));
-            first.primary = false;
-            auto secondOutput = initial->outputs[1].output;
-            secondOutput.logicalGeometry.moveLeft(1600);
-            RemoteTopologyCatalog::Output created{
-                .backendKey = newKey, .name = newKey, .nativePixels = QSize(960, 540),
-                .logicalGeometry = QRect(2880, 0, 960, 540), .scale = 1, .enabled = true,
-                .primary = true, .physical = false, .owner = t.m_handle->id,
-            };
-            const auto updated = catalog.observe({first, secondOutput, created});
-            QVERIFY(updated);
-            current = *updated;
-            const auto success = t.topologyResizeResult({workerId, t.m_controlGeneration, {}}, 1000);
-            QCOMPARE(success.value(u"type"_s).toString(), u"topology-result"_s);
-            QVERIFY(success.value(u"ok"_s).toBool());
-            QCOMPARE(success.value(u"topology"_s).toObject().value(u"revision"_s).toInt(), 2);
-            QCOMPARE(t.request(commit, 1000).value(u"code"_s).toString(), u"invalid"_s);
-        });
-    }
-
-    void mixedPreviewBindsWholeLayoutToOneWorkerCommit() {
-        microphoneFixture([&](auto &t, auto &, auto &, auto &worker) {
-            workerRecords(worker);
-            RemoteTopologyCatalog catalog;
-            const auto initial = catalog.observe({
-                {.backendKey = u"Virtual-0"_s, .name = u"Virtual-0"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(0, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = true, .physical = false, .owner = t.m_handle->id},
-                {.backendKey = u"Virtual-1"_s, .name = u"Virtual-1"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(1280, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = false, .physical = false, .owner = t.m_handle->id},
-            });
-            QVERIFY(initial);
-            auto current = *initial;
-            t.setTopologyResolver([&current](const auto &) { return std::optional(current); });
-            const QJsonArray operations{
-                QJsonObject{{u"op"_s, u"resize"_s}, {u"output"_s, current.outputs[0].id},
-                    {u"pixels"_s, QJsonObject{{u"width"_s, 1600}, {u"height"_s, 900}}}, {u"scale"_s, 1.0}},
-                QJsonObject{{u"op"_s, u"move"_s}, {u"output"_s, current.outputs[1].id},
-                    {u"position"_s, QJsonObject{{u"x"_s, 1600}, {u"y"_s, 0}}}},
-                QJsonObject{{u"op"_s, u"primary"_s}, {u"output"_s, current.outputs[1].id}},
-            };
-            QJsonObject preview{{u"type"_s, u"topology-preview"_s}, {u"v"_s, 1},
-                {u"id"_s, u"mixed-1"_s}, {u"generation"_s, current.generation},
-                {u"expectedRevision"_s, double(current.revision)}, {u"allowRemoval"_s, false},
-                {u"allowPhysicalChange"_s, false}, {u"operations"_s, operations}};
-            QCOMPARE(t.request(preview, 1000).value(u"code"_s).toString(), u"unsupported"_s);
-            t.m_experimentalMixed = true;
-            t.m_experimentalMultiResize = true;
-            t.m_experimentalPrimary = true;
-            QCOMPARE(t.request(preview, 1001).value(u"code"_s).toString(), u"not-owner"_s);
-            auto duplicate = preview;
-            duplicate[u"id"_s] = u"mixed-duplicate"_s;
-            auto repeated = operations;
-            repeated.append(operations[1]);
-            duplicate[u"operations"_s] = repeated;
-            QCOMPARE(t.request(duplicate, 1000).value(u"code"_s).toString(), u"unsupported"_s);
-            const auto proposed = t.request(preview, 1000);
-            QCOMPARE(proposed.value(u"type"_s).toString(), u"topology-preview"_s);
-            QCOMPARE(proposed.value(u"after"_s).toArray().size(), 2);
-            QCOMPARE(t.request(preview, 1000).value(u"token"_s).toString(), proposed.value(u"token"_s).toString());
-            QJsonObject commit{{u"type"_s, u"topology-commit"_s}, {u"v"_s, 1},
-                {u"id"_s, u"mixed-1"_s}, {u"token"_s, proposed.value(u"token"_s)},
-                {u"generation"_s, current.generation}, {u"expectedRevision"_s, double(current.revision)}};
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            std::optional<ConsoleWorkerWire::Mixed> command;
-            for (const auto &record : workerRecords(worker))
-                if (auto parsed = ConsoleWorkerWire::mixed(record)) command = parsed;
-            QVERIFY(command);
-            QCOMPARE(command->operations.size(), 3);
-            QCOMPARE(command->operations[0].output, u"Virtual-0"_s);
-            QCOMPARE(command->operations[1].globalLogical, QPoint(1600, 0));
-            QCOMPARE(command->operations[2].kind, ConsoleWorkerWire::MixedOperation::Kind::Primary);
-            QCOMPARE(t.topologyResizeResult({command->requestId, command->generation, {}}, 1000)
-                .value(u"code"_s).toString(), u"partial"_s); // No metadata-only success.
-            preview[u"id"_s] = u"mixed-2"_s;
-            const auto second = t.request(preview, 1000);
-            QCOMPARE(second.value(u"type"_s).toString(), u"topology-preview"_s);
-            commit[u"id"_s] = u"mixed-2"_s;
-            commit[u"token"_s] = second.value(u"token"_s);
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            const auto workerId = t.m_topologyResizeWorkerId;
-            auto first = initial->outputs[0].output;
-            first.nativePixels = QSize(1600, 900);
-            first.logicalGeometry.setSize(QSize(1600, 900));
-            first.primary = false;
-            auto secondOutput = initial->outputs[1].output;
-            secondOutput.logicalGeometry.moveLeft(1600);
-            secondOutput.primary = true;
-            const auto updated = catalog.observe({first, secondOutput});
-            QVERIFY(updated);
-            current = *updated;
-            const auto success = t.topologyResizeResult({workerId, t.m_controlGeneration, {}}, 1000);
-            QCOMPARE(success.value(u"type"_s).toString(), u"topology-result"_s);
-            QVERIFY(success.value(u"ok"_s).toBool());
-            QCOMPARE(success.value(u"topology"_s).toObject().value(u"revision"_s).toInt(), 2);
-            QCOMPARE(t.request(commit, 1000).value(u"code"_s).toString(), u"invalid"_s);
         });
     }
 
@@ -631,68 +487,6 @@ private Q_SLOTS:
             QCOMPARE(t.request(commit, 1000).value(u"code"_s).toString(), u"invalid"_s); // Token consumed.
         });
     }
-    void retainedPrimaryRequiresOneUsePreviewAndFullRecapture() {
-        microphoneFixture([&](auto &t, auto &, auto &, auto &worker) {
-            workerRecords(worker);
-            RemoteTopologyCatalog catalog;
-            const auto initial = catalog.observe({
-                {.backendKey = u"Virtual-0"_s, .name = u"Virtual-0"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(0, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = true, .physical = false, .owner = t.m_handle->id},
-                {.backendKey = u"Virtual-1"_s, .name = u"Virtual-1"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(1280, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = false, .physical = false, .owner = t.m_handle->id},
-            });
-            QVERIFY(initial);
-            auto current = *initial;
-            t.setTopologyResolver([&current](const auto &) { return std::optional(current); });
-            QJsonObject preview{{u"type"_s, u"topology-preview"_s}, {u"v"_s, 1},
-                {u"id"_s, u"primary-1"_s}, {u"generation"_s, current.generation},
-                {u"expectedRevision"_s, double(current.revision)}, {u"allowRemoval"_s, false},
-                {u"allowPhysicalChange"_s, false}, {u"operations"_s, QJsonArray{
-                    QJsonObject{{u"op"_s, u"primary"_s}, {u"output"_s, current.outputs[1].id}}}}};
-            QCOMPARE(t.request(preview, 1000).value(u"code"_s).toString(), u"unsupported"_s);
-            t.m_experimentalPrimary = true;
-            QCOMPARE(t.request(preview, 1001).value(u"code"_s).toString(), u"not-owner"_s);
-            const auto answer = t.request(preview, 1000);
-            QCOMPARE(answer.value(u"type"_s).toString(), u"topology-preview"_s);
-            QCOMPARE(answer.value(u"after"_s).toArray()[1].toObject().value(u"primary"_s).toBool(), true);
-            QJsonObject commit{{u"type"_s, u"topology-commit"_s}, {u"v"_s, 1},
-                {u"id"_s, u"primary-1"_s}, {u"token"_s, answer.value(u"token"_s)},
-                {u"generation"_s, current.generation}, {u"expectedRevision"_s, double(current.revision)}};
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            std::optional<ConsoleWorkerWire::Primary> command;
-            for (const auto &record : workerRecords(worker))
-                if (auto parsed = ConsoleWorkerWire::primary(record)) command = parsed;
-            QVERIFY(command);
-            QCOMPARE(command->output, u"Virtual-1"_s);
-            QCOMPARE(t.topologyResizeResult({command->requestId, command->generation, {}}, 1000)
-                .value(u"code"_s).toString(), u"partial"_s); // Metadata-only cannot succeed.
-
-            preview[u"id"_s] = u"primary-2"_s;
-            const auto second = t.request(preview, 1000);
-            QCOMPARE(second.value(u"type"_s).toString(), u"topology-preview"_s);
-            commit[u"id"_s] = u"primary-2"_s;
-            commit[u"token"_s] = second.value(u"token"_s);
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            const auto workerId = t.m_topologyResizeWorkerId;
-            auto before = initial->outputs[0].output;
-            auto selected = initial->outputs[1].output;
-            before.primary = false;
-            selected.primary = true;
-            const auto observed = catalog.observe({before, selected});
-            QVERIFY(observed);
-            current = *observed;
-            const auto result = t.topologyResizeResult({workerId, t.m_controlGeneration, {}}, 1000);
-            QCOMPARE(result.value(u"type"_s).toString(), u"topology-result"_s);
-            QVERIFY(result.value(u"ok"_s).toBool());
-            QCOMPARE(result.value(u"topology"_s).toObject().value(u"revision"_s).toInt(), 2);
-            QCOMPARE(result.value(u"topology"_s).toObject().value(u"capabilities"_s).toObject()
-                .value(u"primary"_s).toBool(), true);
-            QCOMPARE(t.request(commit, 1000).value(u"code"_s).toString(), u"invalid"_s);
-        });
-    }
     void retainedPositionBatchRequiresOneUsePreviewAndExactCatalog() {
         microphoneFixture([&](auto &t, auto &, auto &, auto &worker) {
             workerRecords(worker);
@@ -785,162 +579,6 @@ private Q_SLOTS:
             QCOMPARE(success.value(u"type"_s).toString(), u"topology-result"_s);
             QVERIFY(success.value(u"ok"_s).toBool());
             QCOMPARE(success.value(u"topology"_s).toObject().value(u"revision"_s).toInt(), 2);
-            QCOMPARE(t.request(commit, 1000).value(u"code"_s).toString(), u"invalid"_s);
-        });
-    }
-    void experimentalRetainedResizeRequiresOneUseCommitAndExactCatalog() {
-        microphoneFixture([&](auto &t, auto &, auto &, auto &worker) {
-            workerRecords(worker);
-            RemoteTopologyCatalog catalog;
-            const auto initial = catalog.observe({
-                {.backendKey = u"Virtual-0"_s, .name = u"Virtual-0"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(0, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = true, .physical = false, .owner = t.m_handle->id},
-                {.backendKey = u"Virtual-1"_s, .name = u"Virtual-1"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(1280, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = false, .physical = false, .owner = t.m_handle->id},
-            });
-            QVERIFY(initial);
-            auto current = *initial;
-            t.setTopologyResolver([&current](const auto &) { return std::optional(current); });
-            const QString targetId = current.outputs[1].id;
-            QJsonObject preview{{u"type"_s, u"topology-preview"_s}, {u"v"_s, 1},
-                {u"id"_s, u"resize-1"_s}, {u"generation"_s, current.generation},
-                {u"expectedRevision"_s, double(current.revision)}, {u"allowRemoval"_s, false},
-                {u"allowPhysicalChange"_s, false}, {u"operations"_s, QJsonArray{
-                    QJsonObject{{u"op"_s, u"resize"_s}, {u"output"_s, targetId},
-                        {u"pixels"_s, QJsonObject{{u"width"_s, 1920}, {u"height"_s, 1080}}},
-                        {u"scale"_s, 1.5}}}}};
-            t.m_experimentalMultiResize = false;
-            QCOMPARE(t.request(preview, 1000).value(u"code"_s).toString(), u"unsupported"_s);
-            t.m_experimentalMultiResize = true; // Only the private source probe opts in.
-            QCOMPARE(t.request(preview, 1001).value(u"code"_s).toString(), u"not-owner"_s);
-            auto collision = preview;
-            collision[u"id"_s] = u"resize-collision"_s;
-            auto collisionOp = collision.value(u"operations"_s).toArray().first().toObject();
-            collisionOp[u"output"_s] = current.outputs[0].id;
-            collisionOp[u"scale"_s] = 1.0;
-            collision[u"operations"_s] = QJsonArray{collisionOp};
-            QCOMPARE(t.request(collision, 1000).value(u"code"_s).toString(), u"overlap"_s);
-            auto odd = preview;
-            odd[u"id"_s] = u"resize-odd"_s;
-            auto oddOp = odd.value(u"operations"_s).toArray().first().toObject();
-            oddOp[u"pixels"_s] = QJsonObject{{u"width"_s, 1601}, {u"height"_s, 900}};
-            odd[u"operations"_s] = QJsonArray{oddOp};
-            QCOMPARE(t.request(odd, 1000).value(u"code"_s).toString(), u"unsupported"_s);
-            const auto first = t.request(preview, 1000);
-            QCOMPARE(first.value(u"type"_s).toString(), u"topology-preview"_s);
-            QCOMPARE(first.value(u"after"_s).toArray()[1].toObject().value(u"pixels"_s).toObject().value(u"width"_s).toInt(), 1920);
-            QCOMPARE(first.value(u"after"_s).toArray()[1].toObject().value(u"logical"_s).toObject().value(u"width"_s).toInt(), 1280);
-            const QString token = first.value(u"token"_s).toString();
-            QVERIFY(!token.isEmpty());
-            QJsonObject commit{{u"type"_s, u"topology-commit"_s}, {u"v"_s, 1},
-                {u"id"_s, u"resize-1"_s}, {u"token"_s, token},
-                {u"generation"_s, current.generation}, {u"expectedRevision"_s, double(current.revision)}};
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            std::optional<ConsoleWorkerWire::Resize> command;
-            for (const auto &record : workerRecords(worker))
-                if (auto parsed = ConsoleWorkerWire::resize(record)) command = parsed;
-            QVERIFY(command);
-            QCOMPARE(command->output, u"Virtual-1"_s);
-            QCOMPARE(command->pixels, QSize(1920, 1080));
-            QCOMPARE(command->scale, 1.5);
-            QCOMPARE(command->generation, t.m_controlGeneration);
-            QCOMPARE(t.topologyResizeResult({command->requestId, command->generation, {}}, 1000)
-                .value(u"code"_s).toString(), u"partial"_s); // No metadata-only success.
-            QVERIFY(t.m_topologyResizeId.isEmpty());
-
-            preview[u"id"_s] = u"resize-2"_s;
-            const auto second = t.request(preview, 1000);
-            QCOMPARE(second.value(u"type"_s).toString(), u"topology-preview"_s);
-            commit[u"id"_s] = u"resize-2"_s;
-            commit[u"token"_s] = second.value(u"token"_s);
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            const auto workerId = t.m_topologyResizeWorkerId;
-            auto after = initial->outputs[1].output;
-            after.nativePixels = QSize(1920, 1080);
-            after.scale = 1.5;
-            const auto updated = catalog.observe({initial->outputs[0].output, after});
-            QVERIFY(updated);
-            current = *updated;
-            QCOMPARE(current.revision, initial->revision + 1);
-            const auto success = t.topologyResizeResult({workerId, t.m_controlGeneration, {}}, 1000);
-            QCOMPARE(success.value(u"type"_s).toString(), u"topology-result"_s);
-            QVERIFY(success.value(u"ok"_s).toBool());
-            const auto topology = success.value(u"topology"_s).toObject();
-            QCOMPARE(topology.value(u"revision"_s).toInt(), 2);
-            QVERIFY(topology.value(u"capabilities"_s).toObject().value(u"resize"_s).toBool());
-            QVERIFY(topology.value(u"capabilities"_s).toObject().value(u"scale"_s).toBool());
-            QCOMPARE(t.request(commit, 1000).value(u"code"_s).toString(), u"invalid"_s);
-            QCOMPARE(t.request(preview, 1000).value(u"code"_s).toString(), u"stale-revision"_s);
-        });
-    }
-    void managedFitPreviewBindsDependentReflowAndFullReadback() {
-        microphoneFixture([&](auto &t, auto &, auto &, auto &worker) {
-            workerRecords(worker);
-            RemoteTopologyCatalog catalog;
-            const auto initial = catalog.observe({
-                {.backendKey = u"Virtual-0"_s, .name = u"Virtual-0"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(0, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = true, .physical = false, .owner = t.m_handle->id},
-                {.backendKey = u"Virtual-1"_s, .name = u"Virtual-1"_s,
-                    .nativePixels = QSize(1280, 720), .logicalGeometry = QRect(1280, 0, 1280, 720),
-                    .scale = 1, .enabled = true, .primary = false, .physical = false, .owner = t.m_handle->id},
-            });
-            QVERIFY(initial);
-            auto current = *initial;
-            t.setTopologyResolver([&current](const auto &) { return std::optional(current); });
-            QJsonObject preview{{u"type"_s, u"topology-fit-preview"_s}, {u"v"_s, 1},
-                {u"id"_s, u"fit-1"_s}, {u"generation"_s, current.generation},
-                {u"expectedRevision"_s, double(current.revision)}, {u"output"_s, current.outputs[0].id},
-                {u"pixels"_s, QJsonObject{{u"width"_s, 1600}, {u"height"_s, 900}}},
-                {u"scale"_s, 1.0}, {u"relations"_s, QJsonArray{
-                    QJsonObject{{u"parent"_s, current.outputs[0].id}, {u"child"_s, current.outputs[1].id},
-                        {u"edge"_s, u"right"_s}, {u"offset"_s, 0}}}}};
-            t.m_experimentalMultiResize = false;
-            QCOMPARE(t.request(preview, 1000).value(u"code"_s).toString(), u"unsupported"_s);
-            t.m_experimentalMultiResize = true;
-            QCOMPARE(t.request(preview, 1001).value(u"code"_s).toString(), u"not-owner"_s);
-            auto malformed = preview;
-            malformed[u"owner"_s] = u"forged"_s;
-            QCOMPARE(t.request(malformed, 1000).value(u"code"_s).toString(), u"invalid"_s);
-            const auto answer = t.request(preview, 1000);
-            QCOMPARE(answer.value(u"type"_s).toString(), u"topology-preview"_s);
-            QCOMPARE(answer.value(u"after"_s).toArray()[1].toObject().value(u"logical"_s).toObject().value(u"x"_s).toInt(), 1600);
-            const auto token = answer.value(u"token"_s).toString();
-            QVERIFY(!token.isEmpty());
-            QJsonObject commit{{u"type"_s, u"topology-commit"_s}, {u"v"_s, 1},
-                {u"id"_s, u"fit-1"_s}, {u"token"_s, token},
-                {u"generation"_s, current.generation}, {u"expectedRevision"_s, double(current.revision)}};
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            std::optional<ConsoleWorkerWire::ManagedFit> command;
-            for (const auto &record : workerRecords(worker))
-                if (auto parsed = ConsoleWorkerWire::managedFit(record)) command = parsed;
-            QVERIFY(command);
-            QCOMPARE(command->output, u"Virtual-0"_s);
-            QCOMPARE(command->pixels, QSize(1600, 900));
-            QCOMPARE(command->relations.size(), 1);
-            QCOMPARE(command->relations[0].child, u"Virtual-1"_s);
-            QCOMPARE(t.topologyResizeResult({command->requestId, command->generation, {}}, 1000)
-                .value(u"code"_s).toString(), u"partial"_s); // No metadata-only success.
-            preview[u"id"_s] = u"fit-2"_s;
-            const auto second = t.request(preview, 1000);
-            commit[u"id"_s] = u"fit-2"_s;
-            commit[u"token"_s] = second.value(u"token"_s);
-            QVERIFY(t.request(commit, 1000).isEmpty());
-            const auto workerId = t.m_topologyResizeWorkerId;
-            auto firstOutput = initial->outputs[0].output;
-            firstOutput.nativePixels = QSize(1600, 900);
-            firstOutput.logicalGeometry.setSize(QSize(1600, 900));
-            auto secondOutput = initial->outputs[1].output;
-            secondOutput.logicalGeometry.moveLeft(1600);
-            const auto updated = catalog.observe({firstOutput, secondOutput});
-            QVERIFY(updated);
-            current = *updated;
-            const auto success = t.topologyResizeResult({workerId, t.m_controlGeneration, {}}, 1000);
-            QCOMPARE(success.value(u"type"_s).toString(), u"topology-result"_s);
-            QVERIFY(success.value(u"ok"_s).toBool());
             QCOMPARE(t.request(commit, 1000).value(u"code"_s).toString(), u"invalid"_s);
         });
     }

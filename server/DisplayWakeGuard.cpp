@@ -108,11 +108,6 @@ void DisplayWakeGuard::release()
     }
 }
 
-void DisplayWakeGuard::wakeNow()
-{
-    wakeDisplay();
-}
-
 void DisplayWakeGuard::wakeDisplay()
 {
     const auto serial = ++m_wakeSerial;
@@ -127,7 +122,6 @@ void DisplayWakeGuard::wakeDisplay()
             return;
         }
         qInfo() << "Woke the display for the remote desktop session";
-        Q_EMIT displayWakeRequested(true);
     });
 }
 
@@ -141,11 +135,9 @@ void DisplayWakeGuard::simulateUserActivity()
         QDBusPendingReply<> reply = *watcher;
         if (reply.isError()) {
             qWarning() << "ScreenSaver.SimulateUserActivity failed:" << reply.error().message();
-            Q_EMIT displayWakeRequested(false);
             return;
         }
         qInfo() << "Simulated user activity to wake the display for the remote desktop session";
-        Q_EMIT displayWakeRequested(true);
     });
 }
 

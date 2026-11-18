@@ -167,11 +167,6 @@ void ConsoleWorkerLauncher::setEnvironmentProbe(EnvironmentProbe probe)
     m_environmentProbe = std::move(probe);
 }
 
-void ConsoleWorkerLauncher::setSocketProbe(SocketProbe probe)
-{
-    m_socketProbe = std::move(probe);
-}
-
 void ConsoleWorkerLauncher::setStarter(Starter starter)
 {
     m_starter = std::move(starter);
@@ -320,7 +315,7 @@ bool ConsoleWorkerLauncher::startProcess(const ConsoleHandoff::Target &target, c
     }
     // Keep the per-launch socket path out of argv (world-readable /proc).
     environment.insert(QString::fromLatin1(ConsoleWorkerWire::SocketEnvironment), socketName);
-    // AUD-FIX8 B3: the host's VaapiDriverMode, resolved by the worker like krdpserver does.
+    // AUD-FIX8 B3: the host's VaapiDriverMode, resolved by the worker.
     VaapiDriverMode::apply(environment, m_vaapiDriverMode);
 
     // All name-service lookups happen here, before fork: getpwuid() and

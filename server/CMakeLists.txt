@@ -84,7 +84,7 @@ file(REMOVE_RECURSE ${CMAKE_CURRENT_BINARY_DIR}/virtual-session-support/defaults
 file(COPY ${CMAKE_SOURCE_DIR}/scripts/virtual-probe-config/ DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/virtual-session-support/defaults)
 file(COPY ${CMAKE_SOURCE_DIR}/scripts/virtual-session-locked-config/ DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/virtual-session-support/locked-config)
 pkg_check_modules(Udev REQUIRED IMPORTED_TARGET libudev)
-add_executable(krdp-console-host PhysicalInputWatcher.cpp consolehost.cpp ConsoleSeat.cpp ConsoleWorkerEndpoint.cpp ConsoleWorkerSession.cpp WorkerCodecBridge.cpp ConsoleHostController.cpp ConsoleWorkerLauncher.cpp)
+add_executable(krdp-console-host PhysicalInputWatcher.cpp VirtualHostTls.cpp consolehost.cpp ConsoleSeat.cpp ConsoleWorkerEndpoint.cpp ConsoleWorkerSession.cpp WorkerCodecBridge.cpp ConsoleHostController.cpp ConsoleWorkerLauncher.cpp)
 target_link_libraries(krdp-console-host PRIVATE KRdpBrokerAuthentication KRdpBrokerHostPublicSnapshot PkgConfig::Udev)
 add_executable(krdp-console-probe consoleprobe.cpp ConsoleSeat.cpp)
 add_executable(krdp-greeter-probe greeterprobe.cpp)
@@ -111,8 +111,6 @@ if (BUILD_PLASMA_SESSION)
     target_include_directories(krdp-console-worker PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     target_link_libraries(krdp-console-worker PRIVATE PkgConfig::WaylandClient)
     target_link_libraries(krdp-console-worker PRIVATE PkgConfig::AVCodec KRdpGuardianClient)
-    add_executable(krdp-virtual-session-probe virtualsessionprobe.cpp VirtualSessionSupervisor.cpp VirtualSessionControl.cpp ConsoleWorkerEndpoint.cpp)
-    target_link_libraries(krdp-virtual-session-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Network KRdp KRdpGuardianClient)
     add_executable(krdp-virtual-rdp-host-probe virtualrdphostprobe.cpp VirtualSessionHostController.cpp
         VirtualSessionTransport.cpp VirtualStockClient.cpp VirtualSessionControl.cpp VirtualSessionSupervisor.cpp ConsoleWorkerEndpoint.cpp ConsoleWorkerSession.cpp WorkerCodecBridge.cpp VirtualResize.cpp)
     target_link_libraries(krdp-virtual-rdp-host-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus KRdp KRdpGuardianClient)
@@ -121,7 +119,7 @@ endif()
 
 target_include_directories(krdp-audio-route-probe PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
-target_link_libraries(krdp-console-host PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus KRdp KRdpServerCertificate)
+target_link_libraries(krdp-console-host PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus OpenSSL::Crypto KRdp KRdpServerCertificate)
 target_link_libraries(krdp-console-probe PRIVATE Qt6::Core Qt6::DBus)
 target_link_libraries(krdp-greeter-probe PRIVATE Qt6::Core Qt6::Gui)
 target_link_libraries(krdp-audio-route-probe PRIVATE Qt6::Core PkgConfig::PipeWire)
@@ -196,7 +194,7 @@ if (BUILD_PLASMA_SESSION)
         COMPONENT KRdpVirtualSessionTest EXCLUDE_FROM_ALL)
 endif()
 
-# The krdp system deb (scripts/package-krdp.sh): the retained-desktop broker,
+# The farside system deb (scripts/package-farside.sh): the retained-desktop broker,
 # its per-desktop helpers and real system units. Both brokers stay disabled
 # (00-krdp-system.preset); an administrator enables them after providing TLS
 # material in /etc/krdp. The worker is shared with the Console host above.

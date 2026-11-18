@@ -36,12 +36,10 @@ public:
     /** Cached logind data (ConsoleSeatWatcher); the launcher never blocks on the system bus. */
     void setSessionLookup(SessionLookup lookup);
     void setEnvironmentProbe(EnvironmentProbe probe);
-    void setSocketProbe(SocketProbe probe);
     void setStarter(Starter starter);
     void setWaitBudgetMs(int budgetMs) { m_waitBudgetMs = budgetMs; }
     /** AUD-FIX8: the host's VaapiDriverMode (VaapiDriverMode::normalize()) for every worker. */
     void setVaapiDriverMode(const QString &mode) { m_vaapiDriverMode = mode; }
-    QString vaapiDriverMode() const { return m_vaapiDriverMode; }
     /**
      * Start a worker for @p target. When the session is not ready yet (AUD-FIX
      * F6: not Active, no Wayland environment, or its socket not accepting

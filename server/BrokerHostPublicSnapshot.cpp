@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "BrokerHostPublicSnapshot.h"
 #include "BrokerHostAdmin.h"
+#include "Fd.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -13,13 +14,6 @@ using namespace Qt::StringLiterals;
 using Scope = KRdp::BrokerHostSettings::Scope;
 namespace KRdp::BrokerHostPublicSnapshot {
 namespace {
-struct Fd {
-    int value = -1;
-    explicit Fd(int descriptor = -1) : value(descriptor) {}
-    ~Fd() { if (value >= 0) ::close(value); }
-    Fd(const Fd &) = delete;
-    Fd &operator=(const Fd &) = delete;
-};
 QJsonObject withoutHidden(const QJsonObject &map)
 {
     QJsonObject result;

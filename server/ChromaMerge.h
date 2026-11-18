@@ -9,7 +9,7 @@
 
 /**
  * A connection's AVC444 chroma timing (OPT-045b): starts as the server's configured default
- * (krdpserverrc, SessionController::setChromaPolicyDefaults()) and changes only when that
+ * (the host's configured chroma policy) and changes only when that
  * connection's client sends a `chroma` record - which, KRDPCTL having no pre-login records,
  * can only happen after it authenticated, typically while it is already streaming. Whether
  * AVC444 is used at all is the standard RDPGFX caps negotiation; only this timing is ours, so

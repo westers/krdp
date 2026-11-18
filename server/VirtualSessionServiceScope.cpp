@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "VirtualSessionServiceScope.h"
+#include "Fd.h"
 #include <QFile>
 #include <QSet>
 #include <QUuid>
@@ -16,13 +17,6 @@
 
 namespace KRdp {
 namespace {
-struct Fd {
-    int value;
-    explicit Fd(int fd) : value(fd) {}
-    ~Fd() { if (value >= 0) close(value); }
-    Fd(const Fd &) = delete;
-    Fd &operator=(const Fd &) = delete;
-};
 QByteArray processMembership(pid_t pid)
 {
     QFile file(QStringLiteral("/proc/%1/cgroup").arg(pid));

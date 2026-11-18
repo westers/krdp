@@ -27,6 +27,8 @@ private Q_SLOTS:
     void clipboardCrossesOnlyAfterReadyAndOnlyWhenAllowed();
     void clipboardIdsAreEndpointWideAndForgottenWithTheWorker();
     void clipboardRecordBeforeReadyFailsTheWorker();
+    void encoderFailureIsReportedBeforeTheWorkerIsDropped();
+    void aWorkerThatSendsInputIsRejected();
     void clipboardImagesCrossWithTheirKindAndLimits();
     void clipboardHtmlCrossesWithItsKindAndLimits();
     void fileRecordsCrossOnlyWhenTheFilePolicyAllowsAndAreBounded();
@@ -576,6 +578,45 @@ void ConsoleWorkerEndpointTest::clipboardIdsAreEndpointWideAndForgottenWithTheWo
     QVERIFY(next > first + 7);
 }
 
+// OPT-084 (wire 24): an Error record tagged encoder-failed says why the capture ended; any other Error stays a plain failure.
+void ConsoleWorkerEndpointTest::encoderFailureIsReportedBeforeTheWorkerIsDropped()
+{
+    for (const bool tagged : {true, false}) {
+        ClipboardWorker w;
+        w.start(true);
+        QVERIFY(w.ok);
+        QStringList order;
+        QStringList reasons;
+        connect(&w.endpoint, &ConsoleWorkerEndpoint::encoderFailed, this, [&](const QString &reason) { order << QStringLiteral("encoder"); reasons << reason; });
+        connect(&w.endpoint, &ConsoleWorkerEndpoint::protocolError, this, [&](const QString &) { order << QStringLiteral("error"); });
+        w.worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error,
+                                                tagged ? QByteArrayLiteral("encoder-failed: av1 encoder stopped") : QByteArrayLiteral("screencast failed")));
+        w.worker.flush();
+        QTRY_VERIFY(order.contains(QStringLiteral("error")));
+        QCOMPARE(order, tagged ? QStringList({QStringLiteral("encoder"), QStringLiteral("error")}) : QStringList({QStringLiteral("error")}));
+        if (tagged) QCOMPARE(reasons, QStringList{QStringLiteral("av1 encoder stopped")});
+        QVERIFY(!w.endpoint.ready());
+    }
+}
+
+// OPT-084 (wire 24): the worker never sends Input (only receives it); one that does is a protocol error, not an ignored record.
+void ConsoleWorkerEndpointTest::aWorkerThatSendsInputIsRejected()
+{
+    ClipboardWorker w;
+    w.start(true);
+    QVERIFY(w.ok);
+    int errors = 0;
+    connect(&w.endpoint, &ConsoleWorkerEndpoint::protocolError, this, [&errors](const QString &) { ++errors; });
+    ConsoleWorkerWire::Input input;
+    input.type = ConsoleWorkerWire::Input::Type::Mouse;
+    input.eventType = QEvent::MouseMove;
+    input.position = QPointF(1, 2);
+    w.worker.write(ConsoleWorkerWire::frame(input));
+    w.worker.flush();
+    QTRY_COMPARE(errors, 1);
+    QVERIFY(!w.endpoint.ready());
+}
+
 void ConsoleWorkerEndpointTest::clipboardRecordBeforeReadyFailsTheWorker()
 {
     ClipboardWorker w;
@@ -674,10 +715,8 @@ void ConsoleWorkerEndpointTest::fileRecordsCrossOnlyWhenTheFilePolicyAllowsAndAr
     QVERIFY(w.ok);
     QList<ClipboardData> data;
     QList<FileReadResult> reads;
-    QList<FileProgress> progress;
     connect(&w.endpoint, &ConsoleWorkerEndpoint::clipboardDataReceived, this, [&data](const auto &answer) { data.append(answer); });
     connect(&w.endpoint, &ConsoleWorkerEndpoint::fileReadFinished, this, [&reads](const auto &result) { reads.append(result); });
-    connect(&w.endpoint, &ConsoleWorkerEndpoint::fileProgressed, this, [&progress](const auto &p) { progress.append(p); });
     // Without the file flag nothing is asked or locked, whatever the clipboard policy says.
     QVERIFY(w.endpoint.setClipboardPolicy(1, true, true, false, false));
     w.drain();
@@ -737,9 +776,8 @@ void ConsoleWorkerEndpointTest::fileRecordsCrossOnlyWhenTheFilePolicyAllowsAndAr
 
     // An answer reaches the broker only for a read it issued and did not cancel; the cancel above dropped both.
     w.worker.write(frame(FileReadResult{first, FileReadStatus::Ok, QByteArray(256 * 1024, 'x')}));
-    w.worker.write(frame(FileProgress{4, 100, 1000, FileProgressState::Reading}));
     w.worker.flush();
-    QTRY_COMPARE(progress.size(), 1);
+    QTest::qWait(50);
     QCOMPARE(reads.size(), 0);
     const auto third = w.endpoint.readFile(4, 0, 0, 100);
     QVERIFY(third);
@@ -757,16 +795,12 @@ void ConsoleWorkerEndpointTest::fileRecordsCrossOnlyWhenTheFilePolicyAllowsAndAr
     QCOMPARE(w.endpoint.readFile(4, 0, 0, 1), quint64(0));
     QVERIFY(w.endpoint.cancelFiles(0));
     QVERIFY(w.endpoint.readFile(4, 0, 0, 1));
-    // The policy turning files off stops everything again, and progress is no longer passed on.
+    // The policy turning files off stops everything again.
     QVERIFY(w.endpoint.setClipboardPolicy(1, true, true, false, false, false, false));
     w.drain();
     QCOMPARE(w.endpoint.readFile(4, 0, 0, 1), quint64(0));
     QVERIFY(!w.endpoint.lockFiles(4, 78));
     QCOMPARE(w.endpoint.requestClipboardFiles(false), quint64(0));
-    w.worker.write(frame(FileProgress{4, 1, 2, FileProgressState::Reading}));
-    w.worker.flush();
-    QTest::qWait(50);
-    QCOMPARE(progress.size(), 1);
     // A malformed file record is a protocol error, not a shrug.
     QSignalSpy errors(&w.endpoint, &ConsoleWorkerEndpoint::protocolError);
     w.worker.write(frame(Kind::FileRead, QByteArray(5, 'x')));

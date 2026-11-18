@@ -621,6 +621,12 @@ bool ConsoleWorkerEndpoint::processRecords()
         }
         if (record->kind == ConsoleWorkerWire::Kind::Error) {
             const QString reason = QString::fromUtf8(record->payload.left(256)).trimmed();
+            if (reason.startsWith(ConsoleWorkerWire::EncoderFailedError)) {
+                QString detail = reason.mid(ConsoleWorkerWire::EncoderFailedError.size());
+                if (detail.startsWith(QLatin1Char(':'))) detail.remove(0, 1);
+                Q_EMIT encoderFailed(detail.trimmed());
+                if (!m_worker) return false; // a listener closed or replaced the worker
+            }
             const QString context = m_ready ? QStringLiteral("worker capture failed")
                                            : QStringLiteral("worker failed before confirming capture");
             fail(reason.isEmpty() ? context : QStringLiteral("%1: %2").arg(context, reason));
@@ -675,8 +681,6 @@ bool ConsoleWorkerEndpoint::processRecords()
             }
         } else if (const auto frame = ConsoleWorkerWire::videoFrame(*record)) {
             Q_EMIT frameReceived(*frame);
-        } else if (const auto input = ConsoleWorkerWire::input(*record)) {
-            Q_EMIT inputReceived(*input);
         } else if (const auto audio = ConsoleWorkerWire::audio(*record)) {
             Q_EMIT audioReceived(*audio);
         } else if (const auto outputs = ConsoleWorkerWire::outputs(*record)) {
@@ -719,8 +723,6 @@ bool ConsoleWorkerEndpoint::processRecords()
         } else if (const auto result = ConsoleWorkerWire::fileReadResult(*record)) {
             // Only an answer to a read this endpoint issued (and has not cancelled) is passed on.
             if (m_fileReads.remove(result->readId)) Q_EMIT fileReadFinished(*result);
-        } else if (const auto progress = ConsoleWorkerWire::fileProgress(*record)) {
-            if (m_clipboardPolicy && m_clipboardPolicy->filesHostToClient) Q_EMIT fileProgressed(*progress);
         } else if (const auto reply = ConsoleWorkerWire::filePushReply(*record)) {
             // Only the first answer to a transfer this endpoint started; a refusal ends it.
             if (const auto offer = m_pushOffers.find(reply->seq); offer != m_pushOffers.end() && !offer.value()) {
