@@ -35,15 +35,11 @@ public:
     bool initialize();
     void close();
 
-    bool enabled();
-
-    void setServerData(const QMimeData *data);
-
     // ---- OPT-067: the Console and Virtual bridge (delayed rendering) ----
     // The host's clipboard lives in a worker process, not here. The host side announces that text
     // exists (announceHostText), the client's paste raises hostTextRequested, and the text is
     // handed back with provideHostText; nothing of the host's clipboard is held in between. All
-    // of this runs on the main thread. The in-process route above (setServerData) is unchanged.
+    // of this runs on the main thread.
 
     /** Which directions the planner allows now. Going from allowed to denied resets that side. */
     void setDirections(bool hostToClient, bool clientToHost);

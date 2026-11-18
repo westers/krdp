@@ -14,13 +14,13 @@ namespace KRdp::ClipboardFileStaging
 {
 /**
  * OPT-078 (spec 3.2): the PLANNING half of staging, pure. The file-system half (openat/O_EXCL/unlinkat
- * relative to a dirfd, the janitor that executes a SweepPlan, statvfs) arrives with the phase 3
- * transport and its link-wrap failure tests; this decides what to do, from a listing the caller read.
+ * relative to a dirfd, the janitor that executes a SweepPlan, statvfs) is server/HostFileStaging.h;
+ * this decides what to do, from a listing the caller read.
  *
  * Layout: `<cache>/krdp-clip/<connection-id>/<seq>/<relative path>`; a file is written to a temporary file named by its
  * plan index in a sibling directory, `<connection-id>/<seq>.parts/<index>`, and renamed to its final name when complete,
  * so a reader never sees a half file as final and the temporary name can never collide with, or lengthen, a client's name
- * (see server/HostFileStaging.h). partNameFor()/isPartName() below name the OLD `name.part` scheme; staging no longer uses them.
+ * (see server/HostFileStaging.h).
  *
  * This file started as a copy of the client's src/core/ClipboardFileStaging.h and is NO LONGER kept in step with it:
  * since 2026-11-12 the planning part diverged by design. The client's copy adds `LockState`, `RootEntry.lock`,
@@ -29,7 +29,6 @@ namespace KRdp::ClipboardFileStaging
  * scripts/check-shared-headers.sh therefore does not compare the two (docs/shared-headers.md).
  */
 constexpr qint64 MaxAgeSeconds = 24 * 60 * 60;
-inline const QString PartSuffix = QStringLiteral(".part");
 
 /// A connection directory name: `c-` and 1-32 lowercase hex digits (what staging creates; anything else is not ours).
 inline bool isConnectionDirName(const QString &name)
@@ -46,15 +45,6 @@ inline bool isConnectionDirName(const QString &name)
     return true;
 }
 
-inline QString partNameFor(const QString &finalName)
-{
-    return finalName + PartSuffix;
-}
-inline bool isPartName(const QString &name)
-{
-    return name.size() > PartSuffix.size() && name.endsWith(PartSuffix);
-}
-
 /// One entry of the staging root as listed (lstat, never following links).
 struct RootEntry {
     QString name;
@@ -64,12 +54,12 @@ struct RootEntry {
 };
 
 enum class SweepAction {
-    Keep, ///< a live connection's directory, or young enough
+    Keep, ///< a live connection's directory, and not too old
     RemoveTree, ///< stale: delete below the root with unlinkat (never following links)
     UnlinkOnly, ///< a symlink (or other non-directory) in the root: remove the entry itself, never what it points to
     LeaveAlone, ///< not ours (name does not match what staging creates)
 };
-enum class SweepReason { Live, Young, UnknownConnection, TooOld, NotOurs, Symlink, NotADirectory };
+enum class SweepReason { Live, UnknownConnection, TooOld, NotOurs, Symlink, NotADirectory };
 
 struct SweepItem {
     QString name;
@@ -82,7 +72,7 @@ struct SweepItem {
  * What the worker's start-up sweep does with \a entries: (a) removes directories whose connection id is not live
  * (the connection ended or the worker crashed), (b) removes anything older than 24 h even when its connection id is
  * live (a connection that outlived a day), (c) unlinks symlinks without following them, (d) leaves names it did not create.
- * A directory of a live connection that is young enough stays.
+ * A directory of a live connection that is not too old stays.
  */
 inline QList<SweepItem> planSweep(const QList<RootEntry> &entries, const QSet<QString> &liveConnectionIds, qint64 nowSeconds, qint64 maxAgeSeconds = MaxAgeSeconds)
 {
