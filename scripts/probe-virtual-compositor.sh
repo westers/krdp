@@ -13,7 +13,7 @@ if [[ "${1:-}" != --inside-private-bus ]]; then
     if [[ "$probe_host" == buzz && "$probe_mode" == --supervised-mixed-worker-intel ]]; then
         [[ $# == 3 ]]
     else
-        [[ $# == 0 || ( $# == 3 && ( "$1" == --supervised-worker-nvidia || "$1" == --supervised-multi-worker-nvidia || "$1" == --supervised-mixed-worker-nvidia ) ) || ( $# == 1 && ( "$1" == --plasma || "$1" == --plasma-nvidia || "$1" == --plasma-rdp-nvidia || "$1" == --plasma-retention-nvidia || "$1" == --plasma-audio-nvidia || "$1" == --plasma-worker-nvidia || "$1" == --plasma-multi-worker-nvidia || "$1" == --plasma-mixed-worker-nvidia || "$1" == --plasma-multi-create-nvidia || "$1" == --plasma-multi-add-nvidia || "$1" == --plasma-multi-mixed-create-nvidia || "$1" == --plasma-multi-remove-nvidia || "$1" == --plasma-multi-resize-nvidia || "$1" == --plasma-multi-fit-nvidia || "$1" == --kscreen-multi-fit-software || "$1" == --plasma-multi-primary-nvidia || "$1" == --plasma-negative-worker-nvidia || "$1" == --plasma-multi-window-nvidia || "$1" == --plasma-multi-input-nvidia || "$1" == --plasma-multi-drag-nvidia || "$1" == --plasma-multi-reposition-nvidia || "$1" == --plasma-multi-mixed-create-intel ) ) ]]
+        [[ $# == 0 || ( $# == 3 && ( "$1" == --supervised-worker-nvidia || "$1" == --supervised-multi-worker-nvidia || "$1" == --supervised-mixed-worker-nvidia ) ) || ( $# == 1 && ( "$1" == --plasma || "$1" == --plasma-nvidia || "$1" == --plasma-worker-nvidia || "$1" == --plasma-multi-worker-nvidia || "$1" == --plasma-mixed-worker-nvidia || "$1" == --plasma-multi-create-nvidia || "$1" == --plasma-multi-add-nvidia || "$1" == --plasma-multi-mixed-create-nvidia || "$1" == --plasma-multi-remove-nvidia || "$1" == --plasma-multi-resize-nvidia || "$1" == --plasma-multi-fit-nvidia || "$1" == --kscreen-multi-fit-software || "$1" == --plasma-multi-primary-nvidia || "$1" == --plasma-negative-worker-nvidia || "$1" == --plasma-multi-window-nvidia || "$1" == --plasma-multi-input-nvidia || "$1" == --plasma-multi-drag-nvidia || "$1" == --plasma-multi-reposition-nvidia || "$1" == --plasma-multi-mixed-create-intel ) ) ]]
     fi
     if [[ "$probe_host" == buzz ]]; then
         [[ "$probe_mode" == --plasma-multi-mixed-create-intel || "$probe_mode" == --supervised-mixed-worker-intel ]]
@@ -65,24 +65,6 @@ if [[ "${1:-}" != --inside-private-bus ]]; then
         # This does not claim working screencast (KWin may select QPainter).
         probe_output_count=2
         probe_timeout=60
-    fi
-    if [[ "$probe_mode" == --plasma-rdp-nvidia || "$probe_mode" == --plasma-retention-nvidia || "$probe_mode" == --plasma-audio-nvidia ]]; then
-        # Disposable acceptance listener, never the installed console service.
-        if ss -H -ltn 'sport = :3394' | grep -q .; then
-            echo 'Test port3394 already occupied; refusing probe.' >&2
-            exit 1
-        fi
-        rdp_mode=--rdp
-        probe_timeout=150
-        if [[ "$probe_mode" == --plasma-retention-nvidia ]]; then
-            rdp_mode=--retention
-            probe_timeout=240
-        fi
-        if [[ "$probe_mode" == --plasma-audio-nvidia ]]; then
-            rdp_mode=--audio
-            probe_timeout=240
-        fi
-        probe_mode=--plasma-nvidia
     fi
     render_bindings=()
     render_environment=(LIBGL_ALWAYS_SOFTWARE=1
@@ -137,13 +119,6 @@ if [[ "${1:-}" != --inside-private-bus ]]; then
         if [[ "$rdp_mode" == --multi-create ]]; then
             cp "$repo_path/build/server/org.kde.krdpvirtualmonitorprobe.desktop" "$probe_runtime/data/applications/"
         fi
-    elif [[ -n "$rdp_mode" ]]; then
-        mkdir -p "$probe_runtime/data/applications"
-        cp "$repo_path/scripts/virtual-probe-rdp.desktop" "$probe_runtime/data/applications/org.kde.krdpserver.desktop"
-        (umask 077; openssl rand -hex 24 >"$probe_runtime/rdp-password")
-        (umask 077; openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
-            -subj /CN=krdp-private-probe -keyout "$probe_runtime/rdp.key" \
-            -out "$probe_runtime/rdp.crt" >"$probe_runtime/tls.log" 2>&1)
     fi
     mkdir "$probe_runtime/config-defaults"
     ln -s /etc/xdg/menus "$probe_runtime/config-defaults/menus"
@@ -194,12 +169,7 @@ kbuildsycoca6 --noincremental >"$XDG_RUNTIME_DIR/service-cache.log" 2>&1
 wrapper_pid=
 graph_pid=
 policy_pid=
-rdp_pid=
 cleanup() {
-    if [[ -n "$rdp_pid" ]]; then
-        kill "$rdp_pid" 2>/dev/null || true
-        wait "$rdp_pid" 2>/dev/null || true
-    fi
     if [[ -n "$wrapper_pid" ]]; then
         # KWinWrapper's destructor terminates/waits for its own KWin child.
         kill "$wrapper_pid" 2>/dev/null || true
@@ -451,63 +421,4 @@ if [[ "${3:-}" == --worker || "${3:-}" == --multi-worker || "${3:-}" == --multi-
     else
         jq -e 'all(.outputs[]; .enabled == true and .size.width == 1280 and .size.height == 720)' "$XDG_RUNTIME_DIR/outputs-after-worker.json"
     fi
-fi
-if [[ "${3:-}" == --rdp || "${3:-}" == --retention || "${3:-}" == --audio ]]; then
-    acceptance_seconds=90
-    if [[ "${3:-}" == --audio ]]; then
-        acceptance_seconds=180
-        ffmpeg -nostdin -hide_banner -loglevel error -f lavfi \
-            -i sine=frequency=997:sample_rate=48000:duration=10 -ac 2 "$XDG_RUNTIME_DIR/tone.wav"
-        audio_sent=false
-    fi
-    if [[ "${3:-}" == --retention ]]; then
-        # stdin creates an unnamed, unsaved document in the private desktop.
-        # This fixture must outlive individual RDP transports, not the bounded
-        # probe itself. Never launch against the physical session's bus.
-        env WAYLAND_DISPLAY=wayland-0 QT_QPA_PLATFORM=wayland \
-            kate --startanon --stdin >"$XDG_RUNTIME_DIR/retention-app.log" 2>&1 <<EOF &
-KRDP unsaved reconnect acceptance
-Private desktop identity: ${XDG_RUNTIME_DIR##*/}
-This document has never been saved.
-EOF
-        retention_pid=$!
-        acceptance_seconds=180
-        printf '%s\n' "$retention_pid" >"$XDG_RUNTIME_DIR/retention-app.pid"
-        cat "/proc/$retention_pid/stat" >"$XDG_RUNTIME_DIR/retention-app-start.stat"
-    fi
-    env WAYLAND_DISPLAY=wayland-0 QT_QPA_PLATFORM=wayland \
-        LD_LIBRARY_PATH=/opt/krdp-console/lib/x86_64-linux-gnu \
-        /opt/krdp-console/bin/krdpserver --plasma --monitor 0 --quality 80 \
-        --address "${KRDP_PROBE_ADDRESS:-192.168.48.57}" --port 3394 -u krdptest \
-        --certificate "$XDG_RUNTIME_DIR/rdp.crt" --certificate-key "$XDG_RUNTIME_DIR/rdp.key" \
-        -p "$(<"$XDG_RUNTIME_DIR/rdp-password")" \
-        >"$XDG_RUNTIME_DIR/rdp.log" 2>&1 &
-    rdp_pid=$!
-    for attempt in {1..100}; do
-        kill -0 "$rdp_pid"
-        if ss -H -ltn 'sport = :3394' | grep -q .; then break; fi
-        sleep 0.1
-    done
-    ss -H -ltn 'sport = :3394' | grep -q .
-    echo "Private desktop RDP listener ready on Sol3394 for $acceptance_seconds seconds"
-    for ((attempt=1; attempt<=acceptance_seconds; ++attempt)); do
-        kill -0 "$rdp_pid"
-        kill -0 "$policy_pid"
-        if [[ "${audio_sent:-true}" == false ]] && grep -q 'RDPSND channel initialized after explicit media consent' "$XDG_RUNTIME_DIR/rdp.log"; then
-            # Ordinary Pulse playback must route to the private graph default,
-            # including a client-requested silent-host sink. No physical target.
-            sleep 3
-            pactl get-default-sink >"$XDG_RUNTIME_DIR/tone-default-sink.txt"
-            timeout 15 paplay "$XDG_RUNTIME_DIR/tone.wav" >"$XDG_RUNTIME_DIR/tone-playback.log" 2>&1
-            audio_sent=true
-        fi
-        if (( attempt % 10 == 0 )); then
-            timeout 5 pw-dump >"$XDG_RUNTIME_DIR/rdp-graph-$attempt.json"
-            if [[ -n "${retention_pid:-}" ]]; then
-                kill -0 "$retention_pid"
-                cat "/proc/$retention_pid/stat" >"$XDG_RUNTIME_DIR/retention-app-$attempt.stat"
-            fi
-        fi
-        sleep 1
-    done
 fi
