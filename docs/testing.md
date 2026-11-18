@@ -1,8 +1,8 @@
 # Running the test suite
 
 The autotests are QtTest/ECM executables registered by name in `autotests/CMakeLists.txt`
-(201 tests registered on the `review-fixes` tree, 2026-11-12; the 199 and the Sol measurements below
-were taken on `master` 30801020 plus the REVIEW-T1 test changes). This page says how to run them on a
+(197 tests registered on the `audit-cleanup` tree, 2026-11-17, after the OPT-084 cleanup; the 199 and the Sol measurements below
+were taken on `master` 30801020 plus the REVIEW-T1 test changes and are not re-measured). This page says how to run them on a
 development host and on Sol, which tests need which tools, which cases are expected failures, and
 which cases skip on Sol and why. Measured on `master` 30801020 plus the REVIEW-T1 test changes.
 
@@ -22,20 +22,20 @@ one test at a time (`-j1`): several tests start private daemons or listen on soc
 
 ## Labels
 
-| Label | Meaning | Tests (`review-fixes`, 2026-11-12) |
+| Label | Meaning | Tests (`audit-cleanup`, 2026-11-17) |
 |---|---|---|
-| `unit` | No daemon, no D-Bus connection, no GPU/device node, no listening TCP socket. May spawn our own short-lived helpers or `sleep`, use private sockets under `TMPDIR`, fake tools on `PATH`. Safe on a work desktop. | 165 |
+| `unit` | No daemon, no D-Bus connection, no GPU/device node, no listening TCP socket. May spawn our own short-lived helpers or `sleep`, use private sockets under `TMPDIR`, fake tools on `PATH`. Safe on a work desktop. | 161 |
 | `loopback` | Listens on 127.0.0.0/8 or runs `krdpctl-probe`/`openssl` against a test server, and starts no daemon and opens no device node. A test that also needs a daemon or a GPU node carries only that stricter label, so `-L loopback` is daemon-free like `-L unit`. | 14 |
 | `daemon` | Starts or talks to a daemon: private PipeWire/WirePlumber/dbus-daemon/KWin, the session or system bus, bwrap sandboxes. Never on Hal. | 19 |
 | `gpu` | Opens `/dev/dri` or `/dev/nvidia*` (encoder probes, DMA-BUF, VAAPI/NVENC). | 7 |
 | `root` | Would need root. No registered test does (cases with a root-only path skip as root). | 0 |
-| `gui`, `non-hal`, `pure` | Older labels set next to their tests: offscreen QML page tests, "not on Hal", pure data. Kept. | 4, 4, 1 |
+| `gui`, `non-hal`, `pure` | Older labels set next to their tests: offscreen QML page tests, "not on Hal", pure data. Kept (`pure` is empty since OPT-084). | 4, 4, 0 |
 
 The `unit` list is explicit (`autotests/TestLabels.cmake`), so a new test is not `unit` until someone
 has checked what it starts and added it. Every registered test has at least one of `unit`,
 `loopback`, `daemon`, `gpu`; `unit` and `loopback` never overlap with another label. Four tests carry
 both `daemon` and `gpu` (`DeviceToggleLoopTest`, `RenderAccessTest`, `SoftwareEncodeSessionTest`,
-`WorkerEndToEndTest`), so the four counts add up to 205 for 201 tests. `appstreamtest` is
+`WorkerEndToEndTest`), so the four counts add up to 201 for 197 tests. `appstreamtest` is
 registered by ECM at the top level and labelled `unit` in the root `CMakeLists.txt`. List tests with no label:
 
 ```bash
@@ -146,9 +146,9 @@ environment cannot run them.
 
 ## Expected failures
 
-None on the `review-fixes` tree. The two product defects that REVIEW-T1 first marked with `QEXPECT_FAIL`
-(`LegacySettingsMigrationTest`: `ClientQualityMax` not classified; `VirtualSessionTransportTest::
-finalAudioOffRestoresWithoutFrameOrPriorityRequest`: restore order) are fixed and the markers removed.
+None on the `audit-cleanup` tree. The two product defects that REVIEW-T1 first marked with `QEXPECT_FAIL`
+(`ClientQualityMax` not classified by the legacy settings migration, whose test was removed with it in OPT-084;
+`VirtualSessionTransportTest::finalAudioOffRestoresWithoutFrameOrPriorityRequest`: restore order) are fixed and the markers removed.
 A new product defect found by a test gets a `QEXPECT_FAIL` at the exact assertion, with the reason; it
 XPASSes (fails loudly) once fixed, and the marker is then deleted.
 
@@ -178,5 +178,5 @@ still does not fit.
 | after, run C | REVIEW-T1 (same) | 199 | 199 | 0 | 0 |
 | after, run D (final tree) | REVIEW-T1 + guardian-socket fix | 199 | 199 | 0 | 0 |
 
-`ctest -L unit`: 161 tests, 190 s on `master` plus REVIEW-T1 (165 on the `review-fixes` tree). Counts include tests that pass with skipped cases (ctest does not
+`ctest -L unit`: 161 tests, 190 s on `master` plus REVIEW-T1 (161 on the `audit-cleanup` tree). Counts include tests that pass with skipped cases (ctest does not
 count a QtTest `SKIP` as skipped; only exit 77 does).
