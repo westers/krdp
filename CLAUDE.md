@@ -31,13 +31,13 @@ files in shape) and §8 "Log" (newest first = latest state). `AGENTS.md` just po
 ## Build
 
 Dependencies (see `CMakeLists.txt`): Qt >= 6.9.2 (Core Quick Gui Network DBus WaylandClient Qml, plus
-GuiPrivate on Qt >= 6.10), KF6 >= 6.22 (Config DBusAddons KCMUtils I18n CoreAddons StatusNotifierItem
-Crash GuiAddons GlobalAccel), ECM, FreeRDP/WinPR/FreeRDP-Server >= 3.1, KPipeWire, XKB, Qt6Keychain,
+GuiPrivate on Qt >= 6.10), KF6 >= 6.22 (Config KCMUtils I18n CoreAddons GuiAddons
+GlobalAccel), ECM, FreeRDP/WinPR/FreeRDP-Server >= 3.1, KPipeWire, XKB, Qt6Keychain,
 PAM, libpipewire-0.3, libavcodec/libavutil, and PlasmaWaylandProtocols (for `BUILD_PLASMA_SESSION`).
 Systemd is optional. C++20.
 
 ```bash
-cmake --build ~/dev/krdp/build -j16          # main dev tree: Debug, BUILD_TESTING=ON, Unix Makefiles
+cmake --build ~/dev/krdp/build -j16          # main dev tree: Debug, BUILD_TESTING=ON, Unix Makefiles (removed 2026-11-14: configure it again first)
 ~/dev/krdp/scripts/build-kpipewire.sh        # rebuild private KPipeWire (~/dev/kpipewire) into .deps/, reconfigure+relink build/
 ~/dev/krdp/scripts/check-kpipewire-link.sh   # verify krdp-console-worker resolves libKPipeWire* from .deps/kpipewire
 ~/dev/krdp/scripts/check-stock-build.sh      # verify krdpplasmastreamer still builds against system KPipeWire
@@ -46,25 +46,26 @@ cmake --build ~/dev/krdp/build -j16          # main dev tree: Debug, BUILD_TESTI
 - `build/` points `KPipeWire_DIR`/`CMAKE_PREFIX_PATH` at `.deps/kpipewire` (exact flags in
   `build-kpipewire.sh`; back to system lib: `-UKPipeWire_DIR -DCMAKE_PREFIX_PATH=`). That script
   installs over the library the live service maps (see imported rules).
-- Options: `BUILD_EXAMPLES`, `BUILD_PLASMA_SESSION` (ON); `INSTALL_DIAGNOSTIC_PROBES` (OFF: probes built, not installed); `KRDP_BUILD_{CONSOLE,VIRTUAL}_TEST_PACKAGE`
-  (OFF, set only by packaging scripts). KDE clang-format is enforced by the `.git/hooks` pre-commit.
+- Options: `BUILD_EXAMPLES`, `BUILD_PLASMA_SESSION` (ON); `INSTALL_DIAGNOSTIC_PROBES` (OFF: probes built, not installed);
+  `KRDP_BUILD_SYSTEM_PACKAGE` (OFF, set only by `scripts/package-farside.sh`). KDE clang-format is enforced by the `.git/hooks` pre-commit.
 
 ## Tests
 
 The autotests are QtTest/ECM executables registered by name with `add_test` in
-`autotests/CMakeLists.txt`. There are no labels. The main `build/` is an older 69-test configuration;
-the 2026-09-29 release build ran 94 selected tests, while earlier full builds reached 120. Use the
-test list of the specific build tree under review.
+`autotests/CMakeLists.txt` (about 200 tests; use the list of the build tree under review). Labels in
+`autotests/TestLabels.cmake`: `unit` (daemon-free, safe on Hal), `loopback` (127.0.0.0/8 only, also safe on Hal),
+`daemon` and `gpu` (Sol only). `docs/testing.md` has the label rules, the Sol recipe and the eight
+manual Sol-only executables. `~/dev/krdp/build` was removed 2026-11-14; configure it again first.
 
 ```bash
-ctest --test-dir ~/dev/krdp/build --output-on-failure                  # all
+ctest --test-dir ~/dev/krdp/build -L unit --output-on-failure          # daemon-free set (also -L loopback)
 ctest --test-dir ~/dev/krdp/build -R '^VirtualSessionControlTest$' --output-on-failure   # one test
 ctest --test-dir ~/dev/krdp/build -R 'Console' -N                      # list by regex
 ~/dev/krdp/build/bin/VirtualSessionControlTest <testFunction>           # one QtTest function directly
 ```
 
-- Many tests link with `-Wl,--wrap=` (fsync, write, renameat, flock, execv, read, WTS*) to inject
-  failures. Several have explicit TIMEOUTs.
+- Many tests link with `-Wl,--wrap=` (fsync, pread, pwrite, fstatvfs, openat, renameat2, fchmod, unlinkat, WTS*,
+  freerdp_peer_context_free) to inject failures. Several have explicit TIMEOUTs.
 - `VirtualSessionBusTest` and the PipeWire/audio tests (`PipeWireMicrophone*`, `VirtualSessionAudio*`)
   are only registered when their tools (dbus-run-session, pipewire, pw-dump, jq, wireplumber, ffmpeg,
   pactl…) are found; the audio shell tests exit 77 (skip) when the environment can't run them.
@@ -87,22 +88,14 @@ ctest --test-dir ~/dev/krdp/build -R 'Console' -N                      # list by
 
 ## Packaging
 
-```bash
-scripts/package-console-test.sh   # build-console-package/, Ninja, prefix /opt/krdp-console, paired krdp-console-host+worker
-scripts/package-virtual-test.sh   # build-virtual-package/, prefix /opt/krdp-virtual-service-test, paired broker/worker/helpers
-```
-
-- Both bundle the private KPipeWire and stamp the git short revision into the version
-  (`6.6.80-git.<sha>`). The units they ship are inactive drafts.
 - The production `farside-server` deb is built with `scripts/package-farside.sh` from a committed
   server tree. See `~/dev/rdp/HANDOFF-CODEX.md` §7 and
   `~/dev/rdp/evidence/2026-09-29-farside-rollout/SUMMARY.md` for the current release and Hal
   rollout rules.
   Packaging commands do not themselves install packages.
 - Never install only the broker or only the worker, because the internal worker wire version is paired.
-- `docs/virtual-session-test-staging.md` covers `DESTDIR` staging (choose the prefix before building;
-  draft units embed `CMAKE_INSTALL_PREFIX`). `scripts/check-virtual-session-install.sh` is a
-  read-only diagnostic.
+- The isolated `/opt` test-package scripts (`package-console-test.sh`, `package-virtual-test.sh`) and their
+  CMake options were removed (OPT-084); the git history has them.
 
 ## Architecture
 
@@ -150,8 +143,9 @@ scripts/package-virtual-test.sh   # build-virtual-package/, prefix /opt/krdp-vir
 
 **Other directories**: `docs/` has feature notes; `docs/superpowers/{specs,plans}` has the binding
 designs (start with `2026-09-21-console-and-session-hosting-design.md` and
-`2026-09-22-remote-monitor-layout-design.md`). `patches/kpipewire/` holds one unused legacy patch; the
-live KPipeWire patches are in `~/dev/rdp/kpipewire-vaapi-fix/patches-6.6.4/`. `po/` is translations.
+`2026-09-22-remote-monitor-layout-design.md`). the live KPipeWire patches are in
+`~/dev/rdp/kpipewire-vaapi-fix/patches-6.6.4/` (the unused legacy `patches/kpipewire/` patch and the `po/` catalogs of
+the removed `krdpserver`/`kcm_krdpserver` domains were deleted, OPT-084; the product currently ships no translations).
 
 ## Repo-specific gotchas
 
