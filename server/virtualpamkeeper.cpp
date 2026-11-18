@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 // Independent service child, not an authentication endpoint or setuid helper.
+#include "Fd.h"
 #include "VirtualSessionJournal.h"
 #include "VirtualSessionLogin.h"
 #include "VirtualSessionPam.h"
@@ -22,10 +23,7 @@
 #include <unistd.h>
 
 namespace {
-struct Fd {
-    int value;
-    ~Fd() { if (value >= 0) close(value); }
-};
+using KRdp::Fd;
 bool trustedPolicy()
 {
     // Refuse a missing service instead of allowing PAM's fallback to "other".
