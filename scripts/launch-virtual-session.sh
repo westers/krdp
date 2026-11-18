@@ -145,7 +145,7 @@ for pci in "${allowed_pci[@]}"; do
 done
 [[ -n $selected ]] || { echo 'No permitted render GPU is accessible; no fallback to physical DRM.' >&2; exit 1; }
 # AUD-FIX8 B3: the worker's encoder probe tries the granted node first, and gets the
-# administrator's VaapiDriverMode (KRDP_VIRTUAL_VAAPI_DRIVER) the way krdpserver applies it.
+# administrator's VaapiDriverMode (KRDP_VIRTUAL_VAAPI_DRIVER) (resolved in the worker, as the Console worker does).
 [[ $vaapi_driver =~ ^(auto|off|radeonsi|iHD|i965)$ ]]
 render_environment+=(FARSIDE_RENDER_NODE="$render_node")
 case $vaapi_driver in
