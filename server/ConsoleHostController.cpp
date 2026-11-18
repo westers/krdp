@@ -1467,7 +1467,7 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
     {
         // StandardClientMedia is for clients that do not speak KRDPCTL: a
         // `device` record, or any other record this host knows (not
-        // audio-priority, which never closes krdpserver's gate either).
+        // audio-priority, which never closes the gate either).
         static const QSet<QString> known{u"topology-preview"_s, u"topology-commit"_s, u"topology-query"_s, u"console-resize"_s, u"console-screens-restore"_s, u"console-screens-request"_s, u"console-screens-view"_s,
                                          u"pointer-capture"_s, u"console-control"_s, u"query"_s, u"attach"_s, u"apply"_s, u"codec"_s, u"stats"_s, u"chroma"_s, u"desk-activity-subscribe"_s};
         for (const auto &client : m_clients) {
@@ -1519,7 +1519,7 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
         return;
     }
     if (type == u"codec"_s) {
-        // AUD-FIX7: the connection's codec preference (CodecRequest, as krdpserver). It runs
+        // AUD-FIX7: the connection's codec preference (CodecRequest). It runs
         // while this client controls the console alone (syncCodecPolicy()); otherwise the answer
         // is AVC and a `codec` push follows when that changes.
         QString problem;
@@ -1561,7 +1561,7 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
         return;
     }
     if (type == u"stats"_s) {
-        // KRDPCTL stats (StatsRequest, as krdpserver): this connection's own stream. A viewer may
+        // KRDPCTL stats (StatsRequest): this connection's own stream. A viewer may
         // subscribe too; its samples describe what it receives.
         const auto parsed = StatsRequest::parse(record);
         if (!parsed) {

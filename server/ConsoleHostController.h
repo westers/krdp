@@ -306,7 +306,7 @@ private:
     void applyStandardMedia(ConsoleControl::Id id);
     /** The standard microphone of the controlling client, once the logged-in desktop is ready. */
     void startStandardMicrophone(Client &client);
-    /// KRDPCTL's first-record gate (as krdpserver's): a channel client that said nothing known by then is a stock client.
+    /// KRDPCTL's first-record gate: a channel client that said nothing known by then is a stock client.
     int m_standardGateMs = 3000;
     /** M-3: how long a block-armed Replace waits for the client's v2 request (spec 3.3; a test seam). */
     int m_screensGraceMs = 2000;

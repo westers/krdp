@@ -22,7 +22,7 @@ class VideoStream;
 /**
  * AUD-FIX7: the codec policy of a connection whose encoder runs in a console or virtual worker.
  *
- * The policy stays where krdpserver has it: in the connection's VideoStream in the broker, which
+ * The policy stays in the connection's VideoStream in the broker, which
  * has the link measurements (goodput, RTT, the in-flight window) the slow-link rule and the
  * delivery throttle need, and the KRDPCTL channel for `codec` replies and pushes. The worker is
  * the encoder:
@@ -32,7 +32,7 @@ class VideoStream;
  * - the stream's codec, encoder settings and frame rate go to it (EncoderConfig) for the control
  *   generation this bridge is bound with;
  * - its encoder events (EncoderReport) come back as the proxy session's AbstractSession signals,
- *   connected to the stream exactly as krdpserver connects a local session's;
+ *   connected to the stream exactly as a local session's would be;
  * - its process CPU time (EncoderLoad) is the CPU guard's input;
  * - while the connection's KRDPCTL client is subscribed to stats, EncoderConfig asks for
  *   EncoderStats (STATS-S6), which feed the stream's `stats-sample` records.

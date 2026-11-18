@@ -41,10 +41,10 @@ FARSIDE_CONSOLE_CERTIFICATE_KEY=/etc/farside/console.key
 # 0 (default) means 5% of the filesystem, at least 2 GiB and at most 8 GiB. A copy that would not leave that much is refused up front.
 #FARSIDE_CONSOLE_CLIPBOARD_FILE_MIN_FREE=0
 
-# VA-API driver for the capture workers, like krdpserver's VaapiDriverMode: auto (default; a
+# VA-API driver for the capture workers (VaapiDriverMode): auto (default; a
 # LIBVA_DRIVER_NAME set in the desktop session is respected), off, radeonsi, iHD or i965.
 #FARSIDE_CONSOLE_VAAPI_DRIVER=auto
 
-# Keep Console separate from the stock KRDP or legacy Farside user server on :3389.
+# Console listens on its own port (3391); Virtual uses 3395. There is no :3389 route.
 FARSIDE_CONSOLE_ADDRESS=0.0.0.0
 FARSIDE_CONSOLE_PORT=3391

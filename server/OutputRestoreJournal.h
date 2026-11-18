@@ -17,7 +17,7 @@ namespace KRdp
 /**
  * The one on-disk record of physical output changes that have to be undone
  * (AUD-C-3). Console Fit resize, the physical Console topology lease and
- * krdpserver's PhysicalOutputGuard all write here *before* they mutate a
+ * the Console worker's PhysicalOutputGuard all write here *before* they mutate a
  * physical output, and remove their entry once the original state is back.
  * Whatever process finds an entry whose owner has died replays it: the next
  * console worker before it reports Ready (so broker start and worker exit

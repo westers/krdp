@@ -202,7 +202,7 @@ if (BUILD_PLASMA_SESSION)
         COMPONENT KRdpVirtualSessionTest EXCLUDE_FROM_ALL)
 endif()
 
-# The krdp system deb (scripts/package-krdp.sh): the retained-desktop broker,
+# The farside system deb (scripts/package-farside.sh): the retained-desktop broker,
 # its per-desktop helpers and real system units. Both brokers stay disabled
 # (00-krdp-system.preset); an administrator enables them after providing TLS
 # material in /etc/krdp. The worker is shared with the Console host above.

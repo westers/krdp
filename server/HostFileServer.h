@@ -64,12 +64,6 @@ public:
         m_control = control;
         releaseIfNotAllowed();
     }
-    /// Test seam: the walk's clock and budget.
-    void setWalkClock(std::function<qint64()> nowMs, qint64 budgetMs)
-    {
-        m_walkClock = std::move(nowMs);
-        m_walkBudgetMs = budgetMs;
-    }
 
     /// The host copied \a paths as offer \a seq (a file copy). An empty list makes \a seq the current offer without files (a text copy).
     void registerOffer(quint64 seq, const QList<QByteArray> &paths)
@@ -106,8 +100,6 @@ public:
         HostFiles::WalkOptions options;
         options.hugeFiles = request.hugeFiles;
         if (!m_refusedRoots.isEmpty()) options.refusedRoots = m_refusedRoots;
-        options.budgetMs = m_walkBudgetMs;
-        options.nowMs = m_walkClock;
         const quint64 epoch = offer.epoch;
         post([this, paths, options, seq, epoch, answer]() mutable {
             auto result = std::make_shared<HostFiles::WalkResult>(HostFiles::walk(paths, options));
@@ -243,7 +235,6 @@ public:
         quint64 readsFailed = 0;
     };
     Counters counters() const { return m_counters; }
-    int offerCount() const { return int(m_offers.size()); }
     bool hasSnapshot(quint64 seq) const
     {
         const auto it = m_offers.find(seq);
@@ -328,8 +319,6 @@ private:
     std::map<quint64, Offer> m_offers;
     QHash<quint32, quint64> m_locks; ///< clipDataId -> offer seq
     quint64 m_current = 0;
-    std::function<qint64()> m_walkClock;
-    qint64 m_walkBudgetMs = ClipboardFileLimits::WalkBudgetMs;
     QList<QByteArray> m_refusedRoots; ///< empty = the walk's defaults
     Counters m_counters;
 };

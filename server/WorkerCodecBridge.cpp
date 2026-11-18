@@ -25,8 +25,7 @@ WorkerCodecBridge::WorkerCodecBridge(VideoStream *stream, ConsoleWorkerSession *
     connect(stream, &VideoStream::requestedChromaChanged, this, [this] { send(false); }, Qt::QueuedConnection);
     // STATS-S6: the worker reports EncoderStats only while this connection's client is subscribed.
     connect(stream, &VideoStream::statsSubscriptionChanged, this, [this] { send(false); });
-    // The worker's encoder events, re-emitted by the proxy session, go where krdpserver sends a
-    // local session's (SessionController::setSessions()).
+    // The worker's encoder events, re-emitted by the proxy session, go to the stream as a local session's would.
     connect(session, &AbstractSession::encoderUnavailable, stream, &VideoStream::privateCodecUnavailable);
     connect(session, &AbstractSession::encoderBackendReported, stream, &VideoStream::encoderBackendReported);
     connect(session, &AbstractSession::chromaCapabilityChanged, stream, &VideoStream::setChromaCapable);
