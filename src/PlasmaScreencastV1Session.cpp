@@ -78,7 +78,7 @@ public:
     {
         // AUD-P2: the session owns this object. AUD-FIX F1: the destructor
         // request is since="5" in fake-input.xml; sending it on an older bind
-        // is a protocol error that makes KWin disconnect krdpserver. On an
+        // is a protocol error that makes KWin disconnect this client. On an
         // older bind just free the client-side proxy (the caller has already
         // sent the key/button releases and flushed).
         switch (WaylandRequestVersion::teardownFor(boundVersion(), ORG_KDE_KWIN_FAKE_INPUT_DESTROY_SINCE_VERSION)) {
@@ -164,14 +164,6 @@ constexpr int VirtualScreenTimeoutMs = 5000;
 // KWin names the output it creates for a virtual monitor stream after the
 // requested name, with this prefix (verified: "Virtual-1280x720@1").
 const QLatin1String VirtualOutputPrefix("Virtual-");
-
-QRegion fullFrameDamage(const QSize &size)
-{
-    if (size.isEmpty()) {
-        return {};
-    }
-    return QRegion(QRect(QPoint(0, 0), size));
-}
 
 // A snapshot of Qt's screen list for ScreencastTarget::resolve(), plus the
 // QScreen pointers at the same indices.
@@ -315,8 +307,6 @@ public:
         Workspace,
         Virtual,
     };
-
-    Server *server = nullptr;
 
     Screencasting m_screencasting;
     ScreencastingStream *request = nullptr;
@@ -1310,7 +1300,6 @@ void PlasmaScreencastV1Session::onPacketReceived(const PipeWireEncodedStream::Pa
     frameData.codec = EncoderSelection::producedCodec(stream(), videoCodec());
     frameData.monitors = d->monitorLayout;
     frameData.monitorIndex = monitorIndex();
-    frameData.damage = fullFrameDamage(frameData.size);
 
     if (frameData.monitors.isEmpty() && !frameData.size.isEmpty()) {
         frameData.monitors.push_back(VideoMonitor{
@@ -1395,7 +1384,6 @@ void PlasmaScreencastV1Session::pollEncoderWatchdog()
         qCWarning(KRDP) << "Monitor" << monitorIndex() << ": the encoder answered no keyframe request within"
                         << std::chrono::duration_cast<std::chrono::milliseconds>(EncoderWatchdog::RestartAfter).count()
                         << "ms; restarting its encoder (restart" << d->watchdogRestarts << "of this session)";
-        Q_EMIT encoderWatchdogRestarted();
         d->forceTeardown = true;
         d->forcedSecondStop = false;
         restartEncodedStream(nodeId);

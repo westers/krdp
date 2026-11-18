@@ -28,7 +28,7 @@ namespace KRdp
 /**
  * The KRDPCTL `stats` records (STATS-PANEL-DESIGN.md §5, KRDPCTL-V2-CONTRACT.md (g)): what a
  * `stats-sample` and a `stats-event` carry, and the pure functions that build them. Shared by
- * krdpserver and both brokers (each runs a VideoStream per connection, which owns the reporter).
+ * both brokers (each runs a VideoStream per connection, which owns the reporter).
  */
 namespace Stats
 {

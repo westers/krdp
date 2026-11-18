@@ -54,17 +54,6 @@ private Q_SLOTS:
         p.reset();
         QCOMPARE(p.onFailure(at(2s), false, true), Action::Restart);
     }
-    void idleRestartDecider()
-    {
-        QVERIFY(!IdleRestartPolicy::shouldArm(0, 0));
-        QVERIFY(!IdleRestartPolicy::shouldArm(1, 1));
-        QVERIFY(IdleRestartPolicy::shouldArm(0, 1));
-        QVERIFY(IdleRestartPolicy::shouldExit(0, 3));
-        QVERIFY(!IdleRestartPolicy::shouldExit(1, 3)); // a client came back inside the delay
-        QVERIFY(!IdleRestartPolicy::shouldExit(0, 0));
-        QCOMPARE(IdleRestartPolicy::ExitCode, 70);
-        QCOMPARE(IdleRestartPolicy::Delay.count(), 10);
-    }
 };
 
 QTEST_GUILESS_MAIN(EncoderFailurePolicyTest)

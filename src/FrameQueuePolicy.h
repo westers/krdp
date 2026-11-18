@@ -140,7 +140,7 @@ constexpr auto BackoffQuietReset = std::chrono::seconds(10);
  * up, the P-frames behind it waited, more than MaxHeldFramesPerMonitor of them
  * were dropped and another keyframe was requested - which was again 265 KB, so
  * the stock client got one keyframe a second and nothing else. A 4K or
- * multi-monitor krdpserver stream (keyframes of 1 MB and more) and our own
+ * multi-monitor stream (keyframes of 1 MB and more) and our own
  * client would do the same. So:
  * - the byte budget is at least KeyFrameBudgetFactor times the largest
  *   keyframe of the last KeyFrameSizeHorizon (the one waiting to go included),
@@ -255,24 +255,6 @@ inline int keyFrameHoldFrames(int frameRate)
 {
     const double frames = std::ceil(std::max(1, frameRate) * std::chrono::duration<double>(KeyFrameHold).count());
     return std::clamp(int(frames), MaxHeldFramesPerMonitor, MaxKeyFrameHoldFrames);
-}
-
-/**
- * AUD-FIX6 F2: whether a monitor is (still) working off frames that piled up
- * behind its keyframe, given whether it was (\a wasBacklog), whether its
- * keyframe is unacknowledged (\a keyFrameInFlight) and how many of its frames
- * are queued (\a queued). Such a monitor may hold keyFrameHoldFrames() frames:
- * the backlog behind a big keyframe starts to drain only once the keyframe is
- * acknowledged, and coalescing it then would drop exactly the frames the hold
- * kept and ask for another keyframe. It ends once the monitor is back at
- * MaxHeldFramesPerMonitor or fewer.
- */
-inline bool keyFrameBacklog(bool wasBacklog, bool keyFrameInFlight, int queued)
-{
-    if (keyFrameInFlight) {
-        return true;
-    }
-    return wasBacklog && queued > MaxHeldFramesPerMonitor;
 }
 
 /**
@@ -419,10 +401,6 @@ public:
     int forced() const
     {
         return m_forced;
-    }
-    Clock::time_point silentSince() const
-    {
-        return m_since;
     }
 
 private:

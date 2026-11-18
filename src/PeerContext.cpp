@@ -8,16 +8,6 @@
 
 #include "krdp_logging.h"
 
-namespace KRdp
-{
-
-PeerContext *contextForPeer(freerdp_peer *peer)
-{
-    return reinterpret_cast<PeerContext *>(peer->context);
-}
-
-}
-
 BOOL newPeerContext(freerdp_peer *peer, rdpContext *context)
 {
     auto peerContext = reinterpret_cast<KRdp::PeerContext *>(context);

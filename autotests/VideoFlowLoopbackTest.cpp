@@ -218,7 +218,6 @@ private Q_SLOTS:
             frame.isKeyFrame = keyFrame;
             // ~2.9 Mbit/s of P-frames at 30 fps; a keyframe is four times as big.
             frame.data = frameData(++seq, keyFrame ? 48000 : 12000);
-            frame.presentationTimeStamp = std::chrono::system_clock::now();
             connection->videoStream()->queueFrame(frame);
             sinceKeyFrame = keyFrame ? 0 : sinceKeyFrame + 1;
         };
@@ -405,7 +404,6 @@ private Q_SLOTS:
             frame.size = QSize(640, 480);
             frame.isKeyFrame = keyFrame;
             frame.data = frameData(++seq, keyFrame ? 48000 : 12000);
-            frame.presentationTimeStamp = std::chrono::system_clock::now();
             connection->videoStream()->queueFrame(frame);
             if (keyFrame) keyFrameSeqs.append(seq);
         };
@@ -552,7 +550,6 @@ private Q_SLOTS:
             frame.isKeyFrame = step.keyFrame;
             frame.codec = step.codec;
             frame.data = step.data + frameData(quint64(next), 16);
-            frame.presentationTimeStamp = std::chrono::system_clock::now();
             connection->videoStream()->queueFrame(frame);
         };
         connect(&server, &Server::newConnectionCreated, this, [&](RdpConnection *c) {
@@ -633,7 +630,6 @@ private Q_SLOTS:
             frame.isKeyFrame = keyFrame;
             // A 4K IDR of a busy desktop, then 8 kB P-frames (about 2 Mbit/s at 30 fps).
             frame.data = frameData(++seq, keyFrame ? 1000 * 1000 : 8000);
-            frame.presentationTimeStamp = std::chrono::system_clock::now();
             connection->videoStream()->queueFrame(frame);
             keyFramesFed += keyFrame ? 1 : 0;
         };
@@ -795,7 +791,6 @@ private Q_SLOTS:
             frame.size = QSize(1920, 1080);
             frame.isKeyFrame = keyFrame;
             frame.data = frameData(++seq, keyFrame ? 130000 : 64 * 1024);
-            frame.presentationTimeStamp = std::chrono::system_clock::now();
             connection->videoStream()->queueFrame(frame);
             sinceKeyFrame = keyFrame ? 0 : sinceKeyFrame + 1;
         };

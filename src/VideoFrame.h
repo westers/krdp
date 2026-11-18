@@ -21,9 +21,7 @@ namespace KRdp
 /**
  * A frame of compressed video data.
  *
- * This is the single definition; VideoStream.h includes it. It used to be
- * duplicated there, which quietly gave PortalSession.cpp (the only direct
- * includer of this header) a VideoFrame without monitorIndex.
+ * This is the single definition; VideoStream.h includes it.
  */
 struct VideoFrame {
     /**
@@ -42,11 +40,6 @@ struct VideoFrame {
      * Informational (the aux is the next picture of the same H.264 stream; `isKeyFrame` is the one that matters).
      */
     bool auxIsKeyFrame = false;
-    /**
-     * Area of the frame that was actually damaged.
-     * TODO: Actually use this information.
-     */
-    QRegion damage;
     /**
      * Whether the packet contains all the information
      */
@@ -67,10 +60,6 @@ struct VideoFrame {
      * encoder runs in another process (the console/virtual worker).
      */
     std::optional<VideoCodec> codec;
-    /**
-     * When was this frame presented.
-     */
-    std::chrono::system_clock::time_point presentationTimeStamp;
     /**
      * OPT-078 phase 0: when VideoStream::queueFrame() accepted this frame (steady clock; default = not queued).
      * Only the frame-delay statistic reads it.

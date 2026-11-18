@@ -43,7 +43,7 @@ struct DeviceStatus {
  * The KRDPCTL `device` record (KRDPCTL-V2-CONTRACT.md §d): the client asks the
  * host to switch one device on, off, re-select it (camera) or report it; the
  * host answers, and later pushes changes, with a `device` state record.
- * Pure: every KRDPCTL endpoint (krdpserver, the console and virtual brokers)
+ * Pure: every KRDPCTL endpoint (the console and virtual brokers)
  * parses and answers through these.
  */
 namespace DeviceControl

@@ -393,19 +393,9 @@ void Server::setPort(quint16 newPort)
     d->port = newPort;
 }
 
-QList<User> KRdp::Server::users() const
-{
-    return d->users;
-}
-
 void KRdp::Server::setUsers(const QList<User> &users)
 {
     d->users = users;
-}
-
-void KRdp::Server::addUser(const User &user)
-{
-    d->users.append(user);
 }
 
 bool KRdp::Server::matchesConfiguredUser(const QString &name, const QString &password) const

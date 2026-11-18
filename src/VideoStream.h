@@ -226,7 +226,6 @@ public:
     void setAv1TilesSetting(int tiles);
     int av1TilesSetting() const;
     void setClientDecode(const CodecPolicy::ClientDecode &decode);
-    CodecPolicy::ClientDecode clientDecode() const;
     /// The AV1 tile count the encoders are told (EncoderSettings::av1Tiles).
     int av1Tiles() const;
     /**
@@ -373,16 +372,15 @@ public:
     Q_SIGNAL void graphicsDelivered();
 
     /**
-     * Emitted when the adaptive-quality chroma rung requests the chroma stream be shed or restored
-     * (S3). Stubbed out here (unemitted) so SessionController's connect compiles before S3 lands.
+     * Emitted when the adaptive-quality chroma rung requests the chroma stream be shed or restored.
      */
     Q_SIGNAL void requestedChromaChanged(bool enabled);
     /** Current adaptive chroma demand, readable from any thread. */
     bool requestedChroma() const;
     /**
      * Whether the running encoder actually produces the chroma stream, as reported by the session(s)
-     * (AbstractSession::chromaCapabilityChanged). Stub: stores nothing until S3 uses it to AND the
-     * chroma rung out of the adaptive ladder when the encoder cannot deliver it.
+     * (AbstractSession::chromaCapabilityChanged). Takes the chroma rung out of the adaptive ladder
+     * when the encoder cannot deliver the chroma stream.
      */
     void setChromaCapable(bool capable);
 

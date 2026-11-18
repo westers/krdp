@@ -15,7 +15,7 @@ namespace KRdp
  * at version N or later. Sending it on an older bind is a protocol error, and
  * the compositor then disconnects the whole client: on Sol, sending
  * org_kde_kwin_fake_input.destroy (since 5) on a v4 bind made KWin raise
- * "invalid method 11 (since 4 < 5)" and krdpserver exited 255 on every
+ * "invalid method 11 (since 4 < 5)" and the process exited 255 on every
  * disconnect.
  *
  * Callers pass the generated `<IFACE>_<REQUEST>_SINCE_VERSION` constant, never

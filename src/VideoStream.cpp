@@ -54,7 +54,6 @@ namespace KRdp
 
 namespace clk = std::chrono;
 
-constexpr uint16_t MaxRdpCoordinate = std::numeric_limits<uint16_t>::max();
 constexpr int MaxMonitorLayoutCount = 16;
 constexpr auto KeyFrameRequestMinInterval = clk::seconds(2);
 constexpr auto QualityUpdateInterval = clk::milliseconds(1500);
@@ -79,28 +78,6 @@ void bumpAtomicMin(std::atomic<int> &value, int candidate)
     int current = value.load(std::memory_order_relaxed);
     while (candidate < current && !value.compare_exchange_weak(current, candidate, std::memory_order_relaxed)) {
     }
-}
-
-RECTANGLE_16 toRdpRect(const QRect &rect)
-{
-    auto left = std::clamp(rect.x(), 0, int(MaxRdpCoordinate));
-    auto top = std::clamp(rect.y(), 0, int(MaxRdpCoordinate));
-    auto right = std::clamp(rect.x() + rect.width(), 0, int(MaxRdpCoordinate));
-    auto bottom = std::clamp(rect.y() + rect.height(), 0, int(MaxRdpCoordinate));
-
-    if (right <= left) {
-        right = std::min(left + 1, int(MaxRdpCoordinate));
-    }
-    if (bottom <= top) {
-        bottom = std::min(top + 1, int(MaxRdpCoordinate));
-    }
-
-    RECTANGLE_16 region;
-    region.left = static_cast<UINT16>(left);
-    region.top = static_cast<UINT16>(top);
-    region.right = static_cast<UINT16>(right);
-    region.bottom = static_cast<UINT16>(bottom);
-    return region;
 }
 
 QVector<VideoMonitor> monitorLayoutForReset(const VideoFrame &frame)
@@ -427,7 +404,7 @@ public:
     // delivered frame rate. framesEncoded counts queueFrame() calls.
     std::atomic<int> framesEncoded = 0;
     // AUD-FIX7: where the CPU guard reads the encoder's CPU time (ns, monotonic; -1 = unknown).
-    // Empty: this process (krdpserver encodes in-process). A broker sets the worker's report.
+    // Empty: this process. A broker sets the worker's report.
     std::function<qint64()> cpuTimeSource;
     // AUD-FIX7: the codec family whose frames queueFrame() last dropped as not matching the
     // connection's codec (-1 = none), so the drop is logged once per switch, not per frame.
@@ -568,6 +545,27 @@ public:
                                               clk::microseconds(windowAckLatencyUs.load()),
                                               averageFrameBytes.load(),
                                               windowLinkClear.load());
+    }
+
+    /// Expires frames the client never acknowledged (they stop counting as in flight); warns once. Call with pendingFramesMutex held.
+    void expireUnacknowledged(clk::steady_clock::time_point now, const FrameQueuePolicy::WindowLimits &limits)
+    {
+        if (const int timedOut = pendingFrames.expire(now, limits); timedOut > 0 && !loggedAckTimeout) {
+            loggedAckTimeout = true;
+            qCWarning(KRDP) << "The client left" << timedOut << "frame(s) unacknowledged for"
+                            << clk::duration_cast<clk::seconds>(FrameQueuePolicy::AckTimeout).count() << "s; no longer counting them as in flight";
+        }
+    }
+
+    /// Whether a keyframe may be requested for \a monitorIndex now (at most one per KeyFrameRequestMinInterval); true records the request.
+    bool keyFrameRequestDue(int monitorIndex, clk::steady_clock::time_point now)
+    {
+        auto &lastRequest = lastKeyFrameRequest[monitorIndex];
+        if (lastRequest != clk::steady_clock::time_point{} && (now - lastRequest) < KeyFrameRequestMinInterval) {
+            return false;
+        }
+        lastRequest = now;
+        return true;
     }
     // Call with frameQueueMutex held.
     void ensureMonitor(int monitorIndex)
@@ -1033,10 +1031,9 @@ void VideoStream::applyQualityPlan(bool hostChange, bool fromTimer)
     const quint8 next = (d->adaptiveQuality.load() || d->session->audioPriorityActive()) ? std::min(current, cap) : cap;
     d->quality = next;
     // Always emit, even when next == current: this is the only path that
-    // tells a brand-new session its quality (SessionController no longer
-    // calls session->setVideoQuality() directly while adaptive quality is on,
-    // to avoid desyncing the encoder from d->quality - see SessionController::
-    // setQuality()/onNewConnection()), and a fresh session needs that push
+    // tells a brand-new session its quality (nobody else sets the session's
+    // video quality while adaptive quality is on, to avoid desyncing the
+    // encoder from d->quality), and a fresh session needs that push
     // even when the computed value happens to match VideoStream's default.
     // The session/KPipeWire chain already no-ops on an unchanged value, so
     // this costs nothing when it really is a no-op.
@@ -1306,11 +1303,6 @@ void VideoStream::setClientDecode(const CodecPolicy::ClientDecode &decode)
     if (d->encoderSettings) {
         applyEncoderSettings(*d->encoderSettings);
     }
-}
-
-CodecPolicy::ClientDecode VideoStream::clientDecode() const
-{
-    return d->clientDecode;
 }
 
 int VideoStream::av1Tiles() const
@@ -2302,11 +2294,7 @@ bool VideoStream::windowOpen(clk::steady_clock::time_point now)
     d->statWindowFrames = limits.frames;
     d->statWindowBytes = limits.bytes;
     std::lock_guard lock(d->pendingFramesMutex);
-    if (const int timedOut = d->pendingFrames.expire(now, limits); timedOut > 0 && !d->loggedAckTimeout) {
-        d->loggedAckTimeout = true;
-        qCWarning(KRDP) << "The client left" << timedOut << "frame(s) unacknowledged for"
-                        << clk::duration_cast<clk::seconds>(FrameQueuePolicy::AckTimeout).count() << "s; no longer counting them as in flight";
-    }
+    d->expireUnacknowledged(now, limits);
     d->statInFlight = d->pendingFrames.inFlightFrames();
     d->statSuspended = d->pendingFrames.suspended();
     return d->pendingFrames.canSend(limits, d->pendingFrames.suspended() ? socketQueued : -1);
@@ -2393,11 +2381,7 @@ void VideoStream::requestStarvedKeyFrames(clk::steady_clock::time_point now)
         // request back for good instead of for AckTimeout.
         const auto limits = d->windowLimits();
         std::lock_guard lock(d->pendingFramesMutex);
-        if (const int timedOut = d->pendingFrames.expire(now, limits); timedOut > 0 && !d->loggedAckTimeout) {
-            d->loggedAckTimeout = true;
-            qCWarning(KRDP) << "The client left" << timedOut << "frame(s) unacknowledged for"
-                            << clk::duration_cast<clk::seconds>(FrameQueuePolicy::AckTimeout).count() << "s; no longer counting them as in flight";
-        }
+        d->expireUnacknowledged(now, limits);
         for (size_t monitor = 0; monitor < keyFrameInFlight.size(); ++monitor) {
             keyFrameInFlight[monitor] = d->pendingFrames.keyFrameInFlight(int(monitor));
         }
@@ -2562,10 +2546,7 @@ bool VideoStream::sendFrame(const VideoFrame &frame)
             // reset's one request slot on a frame that was going to be dropped anyway, leaving no
             // other path to ever ask for a keyframe on this surface.
             if (!frame.isKeyFrame || auxOnly) {
-                const auto now = clk::steady_clock::now();
-                auto &lastRequest = d->lastKeyFrameRequest[frame.monitorIndex];
-                if (lastRequest == clk::steady_clock::time_point{} || (now - lastRequest) >= KeyFrameRequestMinInterval) {
-                    lastRequest = now;
+                if (d->keyFrameRequestDue(frame.monitorIndex, clk::steady_clock::now())) {
                     requestKeyFrame = true;
                 }
             }
@@ -2619,10 +2600,7 @@ bool VideoStream::sendFrame(const VideoFrame &frame)
                 }
                 d->statDropped.fetch_add(1, std::memory_order_relaxed);
                 d->countSurfaceCoalesced(frame.monitorIndex);
-                const auto now = clk::steady_clock::now();
-                auto &lastRequest = d->lastKeyFrameRequest[frame.monitorIndex];
-                if (lastRequest == clk::steady_clock::time_point{} || (now - lastRequest) >= KeyFrameRequestMinInterval) {
-                    lastRequest = now;
+                if (d->keyFrameRequestDue(frame.monitorIndex, clk::steady_clock::now())) {
                     requestKeyFrame = true;
                 }
                 send = false;

@@ -61,25 +61,4 @@ private:
     std::deque<Clock::time_point> m_restarts;
 };
 
-/**
- * K4.4: when the user server restarts itself after a KPipeWire producer thread
- * was abandoned (it still holds its encoder and a GPU device until the process
- * ends). Only while nobody is connected, after Delay of idleness.
- */
-struct IdleRestartPolicy {
-    static constexpr std::chrono::seconds Delay{10};
-    static constexpr int ExitCode = 70; // not 75 (RestartPreventExitStatus), so Restart=on-failure restarts the service
-
-    /// Whether to arm the idle timer: a connection just closed (or the process just became idle).
-    static bool shouldArm(std::size_t connections, int abandonedProducers)
-    {
-        return connections == 0 && abandonedProducers > 0;
-    }
-    /// Whether the exit is still due when the timer fires.
-    static bool shouldExit(std::size_t connections, int abandonedProducers)
-    {
-        return shouldArm(connections, abandonedProducers);
-    }
-};
-
 }

@@ -18,7 +18,6 @@ public:
     ScreencastingStream(QObject *parent);
     ~ScreencastingStream() override;
 
-    quint32 nodeId() const;
     QSize size() const;
 
 Q_SIGNALS:
@@ -39,11 +38,8 @@ public:
     ~Screencasting() override;
 
     enum CursorMode {
-        Hidden = 1,
-        Embedded = 2,
         Metadata = 4,
     };
-    Q_ENUM(CursorMode)
 
     ScreencastingStream *createOutputStream(QScreen *screen, CursorMode mode);
     ScreencastingStream *createWorkspaceStream(CursorMode mode);
@@ -52,13 +48,6 @@ public:
 
     /// False when the compositor withheld zkde_screencast_unstable_v1 (every create*Stream returns nullptr).
     bool isAvailable() const;
-
-    void destroy();
-
-Q_SIGNALS:
-    void initialized();
-    void removed();
-    void sourcesChanged();
 
 private:
     std::unique_ptr<ScreencastingPrivate> d;

@@ -120,7 +120,6 @@ constexpr auto RecoverWindowFull = std::chrono::milliseconds(13400);
 constexpr double RecoverKnownShare = 0.5;
 constexpr auto History = std::chrono::seconds(20);
 
-constexpr quint64 RetransmitsPerInterval = 2; ///< corroboration only
 constexpr double RttInflationFactor = 2.0; ///< corroboration only
 constexpr auto RttInflationMin = std::chrono::milliseconds(20);
 constexpr qint64 SendQueueBackedUp = 64 * 1024; ///< FrameQueuePolicy::LinkClearBytes

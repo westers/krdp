@@ -19,7 +19,6 @@ class QMimeData;
 namespace KRdp
 {
 struct VideoFrame;
-class Server;
 
 struct VirtualMonitor {
     QString name;
@@ -39,7 +38,6 @@ public:
      */
     virtual void start() = 0;
 
-    bool streamingEnabled() const;
     /**
      * Whether this session's encoded stream is actually running.
      *
@@ -119,12 +117,6 @@ public:
      */
     Q_SIGNAL void captureUnavailable(const QString &reason);
     /**
-     * KPipeWire producer threads abandoned in this process that have not ended (each still holds its
-     * encoder and a GPU device until the process restarts); 0 with a KPipeWire that cannot abandon.
-     */
-    static int abandonedProducerCount();
-
-    /**
      * Re-create the capture stream after the display topology changed.
      *
      * The default implementation does nothing; sessions that can retarget an
@@ -154,7 +146,7 @@ public:
     virtual void setClipboardData(std::unique_ptr<QMimeData> data) = 0;
 
     /**
-     * Send a new event to the portal.
+     * Send a new input event to the compositor.
      *
      * \param event The new event to send.
      */
@@ -179,8 +171,6 @@ public:
      * Stamped into every emitted VideoFrame so the video stream knows which
      * surface a frame belongs to. Always 0 unless MonitorMode is `multi`.
      *
-     * Not to be confused with SessionController::setMonitorIndex(), which
-     * picks which monitor to capture in `specific` mode.
      */
     void setMonitorIndex(int index);
     int monitorIndex() const;
@@ -250,8 +240,8 @@ Q_SIGNALS:
     /**
      * Emitted whenever a new frame has been received.
      *
-     * Received in this case means that the portal has sent the data and it has
-     * been encoded by libav.
+     * Received in this case means that the compositor has sent the data and it has
+     * been encoded.
      */
     void frameReceived(const VideoFrame &frame);
 

@@ -28,7 +28,6 @@ namespace clk = std::chrono;
 
 constexpr auto rttUpdateInterval = clk::milliseconds(70);
 constexpr auto rttAverageInterval = clk::milliseconds(500);
-constexpr auto networkResultInterval = clk::seconds(1);
 constexpr double bandwidthSmoothingWeight = 0.5;
 // Goodput is measured over a scheduled window rather than bracketed around a
 // single frame send: a single frame is far too short a sample (a few hundred
@@ -76,8 +75,6 @@ public:
 
     uint32_t sequenceNumber = 0;
 
-    uint32_t lastBandwithMeasurement;
-
     double smoothedBandwidthBps = 0.0;
     bool hasSmoothedBandwidth = false;
     std::atomic<uint32_t> averageBandwidthBps{0};
@@ -89,15 +86,12 @@ public:
     clk::system_clock::time_point bandwidthMeasureStartTime;
     clk::system_clock::time_point lastBandwidthMeasureStart;
 
-    bool rttEnabled = false;
     clk::system_clock::time_point lastRttUpdate;
     QHash<uint32_t, clk::system_clock::time_point> rttRequests;
     std::vector<RTTMeasurement> rttMeasurements;
 
     clk::system_clock::duration minimumRtt;
     clk::system_clock::duration averageRtt;
-
-    clk::system_clock::time_point lastNetworkResult;
 };
 
 NetworkDetection::NetworkDetection(RdpConnection *session)
@@ -238,15 +232,11 @@ bool NetworkDetection::onBandwidthMeasureResults(uint32_t timeDelta, uint32_t by
     }
     d->averageBandwidthBps.store(static_cast<uint32_t>(d->smoothedBandwidthBps));
     d->validSamples.fetch_add(1);
-    Q_EMIT bandwidthChanged();
-
     qCDebug(KRDP) << "Bandwidth measurement:" << byteCount << "bytes in" << timeDelta << "ms ->" << bandwidth() << "kbit/s";
 
     if (d->rdpAutodetect->netCharBandwidth <= 0) {
         return true;
     }
-
-    d->lastBandwithMeasurement = d->rdpAutodetect->netCharBandwidth;
 
     updateAverageRtt();
 
@@ -273,18 +263,6 @@ void NetworkDetection::updateAverageRtt()
         sum = sum + measurement.roundTripTime;
     });
     d->averageRtt = sum / d->rttMeasurements.size();
-
-    Q_EMIT rttChanged();
-
-    if (d->lastBandwithMeasurement < 0) {
-        return;
-    }
-
-    if ((now - d->lastNetworkResult) < networkResultInterval) {
-        return;
-    }
-
-    d->lastNetworkResult = now;
 
     // The server has already obtained the RTT and goodput it needs locally.
     // Do not send a NetworkCharacteristicsResult back to the client: FreeRDP

@@ -269,7 +269,7 @@ target_link_libraries(FrameQueuePolicyTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME FrameQueuePolicyTest COMMAND FrameQueuePolicyTest)
 
 # AUD-FIX12: the encoder watchdog and the silent-surface rule (no surface silent > 2 s).
-# OPT-055 K4.1: what a session does on encoderFailed, and the idle self-restart decision.
+# OPT-055 K4.1: what a session does on encoderFailed.
 add_executable(EncoderFailurePolicyTest EncoderFailurePolicyTest.cpp)
 target_include_directories(EncoderFailurePolicyTest PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(EncoderFailurePolicyTest PRIVATE Qt6::Test Qt6::Core)
