@@ -123,7 +123,9 @@ endif()
 
 feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
 
-file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES *.cpp *.h)
+# Only the source trees: a bare *.cpp glob from here also walks .work/ (worktree copies of this tree), .deps/ and build*/.
+file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES
+    src/*.cpp src/*.h server/*.cpp server/*.h examples/*.cpp examples/*.h autotests/*.cpp autotests/*.h)
 kde_clang_format(${ALL_CLANG_FORMAT_SOURCE_FILES})
 
 kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
