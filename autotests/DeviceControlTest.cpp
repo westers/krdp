@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Steve Westers
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
-// AUD-D2: the KRDPCTL `device` record (KRDPCTL-V2-CONTRACT.md §d) as krdpserver
-// handles it (PhysicalDeviceControl, SessionController's glue), the `devices`
+// AUD-D2: the KRDPCTL `device` record (KRDPCTL-V2-CONTRACT.md §d) as a broker
+// handles it (the test stand-in PhysicalDeviceControl.h), the `devices`
 // capabilities group, DeviceConsent generations and StandardClientMedia.
 // Socket-free: a detached RdpConnection never runs a session loop.
 

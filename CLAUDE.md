@@ -138,8 +138,8 @@ ctest --test-dir ~/dev/krdp/build -R 'Console' -N                      # list by
   `VirtualSessionJournal`/`Registry`/`Supervisor`. `VirtualInitialLayout`/`VirtualInitialBootstrap`
   = selected-screen first layout (always on since AUD-INT; the flag is gone); `VirtualResize*` = Fit.
 - **Maintenance guard**: deleted 2026-09-27 (AUD-C1); the full stack is preserved under the git tag
-  `archive/maintenance-guard`. The generic create-admission hook (`VirtualSessionHostController::
-  CreateAdmission`, `Refusal::Maintenance`) remains but nothing in production sets it.
+  `archive/maintenance-guard`. The generic create-admission hook it used (`CreateAdmission`,
+  `Refusal::Maintenance`) was removed too (OPT-084).
 - Most `server/*.h` files are pure, unit-tested planners/parsers (often header-only); the
   executables wire them together.
 
