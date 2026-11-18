@@ -1,7 +1,7 @@
 # Running the test suite
 
 The autotests are QtTest/ECM executables registered by name in `autotests/CMakeLists.txt`
-(197 tests registered on the `audit-cleanup` tree, 2026-11-17, after the OPT-084 cleanup; the 199 and the Sol measurements below
+(199 tests registered on the `audit-cleanup` tree, 2026-11-17, after the OPT-084 cleanup; the older 199-test run and the Sol measurements below
 were taken on `master` 30801020 plus the REVIEW-T1 test changes and are not re-measured). This page says how to run them on a
 development host and on Sol, which tests need which tools, which cases are expected failures, and
 which cases skip on Sol and why. Measured on `master` 30801020 plus the REVIEW-T1 test changes.
@@ -24,7 +24,7 @@ one test at a time (`-j1`): several tests start private daemons or listen on soc
 
 | Label | Meaning | Tests (`audit-cleanup`, 2026-11-17) |
 |---|---|---|
-| `unit` | No daemon, no D-Bus connection, no GPU/device node, no listening TCP socket. May spawn our own short-lived helpers or `sleep`, use private sockets under `TMPDIR`, fake tools on `PATH`. Safe on a work desktop. | 161 |
+| `unit` | No daemon, no D-Bus connection, no GPU/device node, no listening TCP socket. May spawn our own short-lived helpers or `sleep`, use private sockets under `TMPDIR`, fake tools on `PATH`. Safe on a work desktop. | 163 |
 | `loopback` | Listens on 127.0.0.0/8 or runs `krdpctl-probe`/`openssl` against a test server, and starts no daemon and opens no device node. A test that also needs a daemon or a GPU node carries only that stricter label, so `-L loopback` is daemon-free like `-L unit`. | 14 |
 | `daemon` | Starts or talks to a daemon: private PipeWire/WirePlumber/dbus-daemon/KWin, the session or system bus, bwrap sandboxes. Never on Hal. | 19 |
 | `gpu` | Opens `/dev/dri` or `/dev/nvidia*` (encoder probes, DMA-BUF, VAAPI/NVENC). | 7 |
@@ -35,7 +35,7 @@ The `unit` list is explicit (`autotests/TestLabels.cmake`), so a new test is not
 has checked what it starts and added it. Every registered test has at least one of `unit`,
 `loopback`, `daemon`, `gpu`; `unit` and `loopback` never overlap with another label. Four tests carry
 both `daemon` and `gpu` (`DeviceToggleLoopTest`, `RenderAccessTest`, `SoftwareEncodeSessionTest`,
-`WorkerEndToEndTest`), so the four counts add up to 201 for 197 tests. `appstreamtest` is
+`WorkerEndToEndTest`), so the four counts add up to 203 for 199 tests. `appstreamtest` is
 registered by ECM at the top level and labelled `unit` in the root `CMakeLists.txt`. List tests with no label:
 
 ```bash
@@ -178,5 +178,5 @@ still does not fit.
 | after, run C | REVIEW-T1 (same) | 199 | 199 | 0 | 0 |
 | after, run D (final tree) | REVIEW-T1 + guardian-socket fix | 199 | 199 | 0 | 0 |
 
-`ctest -L unit`: 161 tests, 190 s on `master` plus REVIEW-T1 (161 on the `audit-cleanup` tree). Counts include tests that pass with skipped cases (ctest does not
+`ctest -L unit`: 161 tests, 190 s on `master` plus REVIEW-T1 (163 on the `audit-cleanup` tree). Counts include tests that pass with skipped cases (ctest does not
 count a QtTest `SKIP` as skipped; only exit 77 does).

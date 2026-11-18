@@ -5,6 +5,7 @@
 #include "VirtualSessionHostController.h"
 #include "VirtualSessionLaunchPlan.h"
 #include "BrokerAuthentication.h"
+#include "BrokerCommandLine.h"
 #include "BrokerStartupChecks.h"
 #include "HostCertificate.h"
 #include "VideoCodecHost.h"
@@ -47,58 +48,18 @@ int main(int argc, char **argv)
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Persistent virtual-desktop RDP broker; does not attach to the physical console."));
     parser.addHelpOption();
-    parser.addOption({QStringLiteral("authentication-policy"), QStringLiteral("Root-owned shared Console/Virtual authentication policy; restart to reload."), QStringLiteral("path"), QStringLiteral("/etc/farside/authentication.json")});
-    parser.addOption({QStringLiteral("certificate"), QStringLiteral("Absolute TLS certificate path."), QStringLiteral("path")});
-    parser.addOption({QStringLiteral("certificate-key"), QStringLiteral("Absolute TLS private-key path."), QStringLiteral("path")});
-    parser.addOption({QStringLiteral("address"), QStringLiteral("Numeric listen address."), QStringLiteral("address"), QStringLiteral("0.0.0.0")});
-    parser.addOption({QStringLiteral("port"), QStringLiteral("Listen port, independent of the physical-console listener."), QStringLiteral("port"), QStringLiteral("3395")});
-    parser.addOption({QStringLiteral("quality"), QStringLiteral("Maximum video quality, 0 to 100."), QStringLiteral("quality"), QStringLiteral("80")});
-    parser.addOption({QStringLiteral("client-quality-max"), QStringLiteral("Highest video quality a client may request, 0 to 100 (0 = same as --quality)."), QStringLiteral("quality"), QStringLiteral("0")});
-    parser.addOption({QStringLiteral("adaptive-quality"), QStringLiteral("Steer video quality under link congestion: true or false."), QStringLiteral("enabled"), QStringLiteral("false")});
-    parser.addOption({QStringLiteral("prefer-audio-quality"), QStringLiteral("Default to audio-first congestion steering for the attached client: true or false (live client overrides allowed)."), QStringLiteral("enabled"), QStringLiteral("false")});
-    parser.addOption({QStringLiteral("standard-client-media"), QStringLiteral("Enable standard RDP audio and camera consent: true or false."), QStringLiteral("enabled"), QStringLiteral("true")});
-    parser.addOption({QStringLiteral("camera-loopback-device"), QStringLiteral("V4L2 loopback path in the desktop worker, or none."), QStringLiteral("path"), QStringLiteral("none")});
-    parser.addOption({QStringLiteral("software-encoding"), QStringLiteral("SoftwareEncoding for private codecs: auto, never or prefer."), QStringLiteral("mode"), QStringLiteral("auto")});
-    parser.addOption({QStringLiteral("software-avc"), QStringLiteral("Software H.264 encoding: auto, allowed or last-resort (OPT-062)."), QStringLiteral("ceiling"), QStringLiteral("auto")});
-    parser.addOption({QStringLiteral("software-hevc"), QStringLiteral("Software HEVC encoding: auto, allowed or never (OPT-062)."), QStringLiteral("ceiling"), QStringLiteral("auto")});
-    parser.addOption({QStringLiteral("software-av1"), QStringLiteral("Software AV1 encoding: auto, allowed or never (OPT-062)."), QStringLiteral("ceiling"), QStringLiteral("auto")});
-    parser.addOption({QStringLiteral("av1-tiles"), QStringLiteral("AV1 tiles for the Farside client: auto, 1, 2, 4, 8 or 16."), QStringLiteral("tiles"), QStringLiteral("auto")});
-    parser.addOption({QStringLiteral("clipboard-direction"), QStringLiteral("Clipboard bridge (text, formatted text and images): both, host-to-client, client-to-host or off (OPT-067, OPT-072)."), QStringLiteral("direction"), QStringLiteral("both")});
-    parser.addOption({QStringLiteral("clipboard-files"), QStringLiteral("File copy between the client and the host desktop: both, host-to-client, client-to-host or off (OPT-078)."), QStringLiteral("direction"), QStringLiteral("both")});
-    parser.addOption({QStringLiteral("clipboard-file-max-rate"), QStringLiteral("The most a file transfer may take of the link: auto (no ceiling), balanced, or MB/s from 0.1 to 1000 (OPT-078)."), QStringLiteral("rate"), QStringLiteral("auto")});
-    parser.addOption({QStringLiteral("clipboard-file-min-free"), QStringLiteral("Free space that must remain on the host after a file copy from the client: bytes or a number with K, M, G or T; 0 = 5% of the filesystem, at least 2 GiB and at most 8 GiB (OPT-078)."), QStringLiteral("size"), QStringLiteral("0")});
+    KRdp::BrokerCommandLine::addCommonOptions(parser, KRdp::BrokerCommandLine::Route::Virtual);
     parser.process(application);
     if (getuid() || geteuid()) { qCritical("Virtual host requires an explicit root service invocation"); return 1; }
     const auto authentication = KRdp::BrokerAuthentication::readFile(parser.value(QStringLiteral("authentication-policy")), parser.isSet(QStringLiteral("authentication-policy")));
     if (!authentication.policy) { qCritical().noquote() << authentication.error; return 1; }
-    bool validPort = false;
-    const auto port = parser.value(QStringLiteral("port")).toUShort(&validPort);
-    bool validQuality = false;
-    const int quality = parser.value(QStringLiteral("quality")).toInt(&validQuality);
-    bool validClientQualityMax = false;
-    const int clientQualityMax = parser.value(QStringLiteral("client-quality-max")).toInt(&validClientQualityMax);
-    const auto adaptiveValue = parser.value(QStringLiteral("adaptive-quality"));
-    const auto audioPriorityValue = parser.value(QStringLiteral("prefer-audio-quality"));
-    const auto standardMediaValue = parser.value(QStringLiteral("standard-client-media"));
-    const auto cameraLoopback = parser.value(QStringLiteral("camera-loopback-device"));
-    const QString addressText = parser.value(QStringLiteral("address"));
-    const QHostAddress address(addressText);
-    const auto certificate = parser.value(QStringLiteral("certificate")), key = parser.value(QStringLiteral("certificate-key"));
-    const auto softwareEncoding = KRdp::parseHostSoftwareEncoding(parser.value(QStringLiteral("software-encoding")));
-    const auto ceilingAvc = KRdp::parseHostCeiling(parser.value(QStringLiteral("software-avc")), KRdp::CodecPolicy::Family::Avc);
-    const auto ceilingHevc = KRdp::parseHostCeiling(parser.value(QStringLiteral("software-hevc")), KRdp::CodecPolicy::Family::Hevc);
-    const auto ceilingAv1 = KRdp::parseHostCeiling(parser.value(QStringLiteral("software-av1")), KRdp::CodecPolicy::Family::Av1);
-    const auto clipboardDirection = KRdp::ConsoleClipboardPolicy::parseDirection(parser.value(QStringLiteral("clipboard-direction")));
-    const auto clipboardFiles = KRdp::ConsoleClipboardPolicy::parseDirection(parser.value(QStringLiteral("clipboard-files")));
-    const auto clipboardFileCeiling = KRdp::ClipboardTransfer::parseCeiling(parser.value(QStringLiteral("clipboard-file-max-rate")));
-    const auto clipboardFileMinFree = KRdp::ClipboardTransfer::parseMinFree(parser.value(QStringLiteral("clipboard-file-min-free")));
-    if (!parser.positionalArguments().isEmpty() || !validPort || !port || !validQuality || quality < 0 || quality > 100 || !validClientQualityMax || clientQualityMax < 0 || clientQualityMax > 100
-        || (adaptiveValue != QLatin1String("true") && adaptiveValue != QLatin1String("false")) || !KRdp::BrokerStartupChecks::validAddressAndTlsPaths(addressText, certificate, key) || !softwareEncoding || !ceilingAvc || !ceilingHevc || !ceilingAv1 || !clipboardDirection || !clipboardFiles || !clipboardFileCeiling || !clipboardFileMinFree
-        || (audioPriorityValue != QLatin1String("true") && audioPriorityValue != QLatin1String("false"))
-        || (standardMediaValue != QLatin1String("true") && standardMediaValue != QLatin1String("false"))
-        || (cameraLoopback != QLatin1String("none") && !cameraLoopback.startsWith(QLatin1String("/dev/")))) {
+    const auto common = KRdp::BrokerCommandLine::parseCommonOptions(parser);
+    if (!parser.positionalArguments().isEmpty() || !common || !KRdp::BrokerStartupChecks::validAddressAndTlsPaths(common->address, common->certificate, common->certificateKey)) {
         qCritical("%s", KRdp::BrokerStartupChecks::invalidOptionsMessage(true)); return 1;
     }
+    const QHostAddress address(common->address);
+    const auto &certificate = common->certificate;
+    const auto &key = common->certificateKey;
     // AUD-FIX7: the host keeps its own certificate valid (created when missing, renewed when
     // expired or within 30 days of it, a valid one kept) (AUD-K3).
     const KRdp::ServerCertificate::Paths certificatePaths{certificate, key};
@@ -118,31 +79,31 @@ int main(int argc, char **argv)
     if (!journal) { qCritical().noquote() << error; return 1; }
     // Destruction order: detach hosts/transports, then server, then journal lease.
     KRdp::Server server;
-    server.setAddress(address); server.setPort(port);
+    server.setAddress(address); server.setPort(common->port);
     server.setTlsCertificate(std::filesystem::path(certificate.toStdString()));
     server.setTlsCertificateKey(std::filesystem::path(key.toStdString()));
     if (!KRdp::BrokerAuthentication::apply(server, authentication.policy->route(KRdp::BrokerAuthentication::Desktop::Virtual))) return 1;
-    server.setStandardClientMedia(standardMediaValue == QLatin1String("true"));
-    if (cameraLoopback != QLatin1String("none")) server.setCameraLoopbackDevice(cameraLoopback);
+    server.setStandardClientMedia(common->standardClientMedia);
+    if (common->cameraLoopbackDevice != QLatin1String("none")) server.setCameraLoopbackDevice(common->cameraLoopbackDevice);
     KRdp::VirtualSessionHostController host(&server, {});
     host.setCameraLoopbackDevice(server.cameraLoopbackDevice());
-    host.setClipboardDirection(*clipboardDirection);
-    qInfo().noquote() << "Virtual host clipboard direction:" << KRdp::ConsoleClipboardPolicy::directionName(*clipboardDirection);
-    host.setClipboardFiles(*clipboardFiles, *clipboardFileCeiling);
-    host.setClipboardFileMinFreeBytes(*clipboardFileMinFree);
-    qInfo().noquote() << "Virtual host clipboard files:" << KRdp::ConsoleClipboardPolicy::directionName(*clipboardFiles) << "max rate" << parser.value(QStringLiteral("clipboard-file-max-rate"));
-    host.setVideoQualityPolicy(quint8(quality), adaptiveValue == QLatin1String("true"));
-    host.setAudioPriorityDefault(audioPriorityValue == QLatin1String("true"));
+    host.setClipboardDirection(common->clipboardDirection);
+    qInfo().noquote() << "Virtual host clipboard direction:" << KRdp::ConsoleClipboardPolicy::directionName(common->clipboardDirection);
+    host.setClipboardFiles(common->clipboardFiles, common->clipboardFileCeiling);
+    host.setClipboardFileMinFreeBytes(common->clipboardFileMinFree);
+    qInfo().noquote() << "Virtual host clipboard files:" << KRdp::ConsoleClipboardPolicy::directionName(common->clipboardFiles) << "max rate" << common->clipboardFileMaxRate;
+    host.setVideoQualityPolicy(quint8(common->quality), common->adaptiveQuality);
+    host.setAudioPriorityDefault(common->preferAudioQuality);
     host.setUserSettingsReader(KRdp::BrokerUserSettings::readUser);
     // User preferences (including this field) are one validated transaction.
     host.setStockClientPolicy([](quint32) { return KRdp::VirtualStockClient::Policy::AttachOrCreate; });
     // AUD-FIX7: what `capabilities.video` offers and each connection's codec policy starts from;
     // a desktop's worker probes its own encoders and replaces this estimate once it reports.
     KRdp::EncoderSupport::applyProcessOverrides();
-    KRdp::VideoCodecHost videoHost{KRdp::EncoderSupport::probe(), *softwareEncoding,
-                                   KRdp::parseHostAv1Tiles(parser.value(QStringLiteral("av1-tiles")), "farside-virtual-host")};
-    videoHost.ceiling = KRdp::resolveHostCeiling(*softwareEncoding, *ceilingAvc, *ceilingHevc, *ceilingAv1);
-    videoHost.clientQualityMax = clientQualityMax;
+    KRdp::VideoCodecHost videoHost{KRdp::EncoderSupport::probe(), common->softwareEncoding,
+                                   KRdp::parseHostAv1Tiles(common->av1Tiles, "farside-virtual-host")};
+    videoHost.ceiling = KRdp::resolveHostCeiling(common->softwareEncoding, common->ceilingAvc, common->ceilingHevc, common->ceilingAv1);
+    videoHost.clientQualityMax = common->clientQualityMax;
     qInfo().noquote() << "Virtual host video encoders:" << KRdp::EncoderSupport::describe(videoHost.probe) << "- SoftwareEncoding"
                       << KRdp::CodecPolicy::softwareEncodingName(videoHost.mode) << "- software ceilings avc"
                       << KRdp::CodecPolicy::allowanceName(KRdp::CodecPolicy::Family::Avc, videoHost.ceiling->avc) << "hevc"

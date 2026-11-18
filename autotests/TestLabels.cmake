@@ -55,7 +55,7 @@ set(KRDP_TEST_LABEL_unit
     WheelScaleTest DeskActivityTest ConnectionAdmissionTest PamConversationTest PasswordScrubTest
     SafeTreeRemovalTest SessionCloseGateTest SharedHeadersDriftCheck VirtualSessionDesktopSupervisionTest
     BrokerHostsPageTest BrokerMainPageTest
-    WorkerSocketBindingTest BrokerStartupChecksTest BrokerControlRecordsTest)
+    WorkerSocketBindingTest BrokerStartupChecksTest BrokerControlRecordsTest BrokerCommandLineTest)
 set(KRDP_TEST_LABEL_loopback
     BrokerAuthenticationTest ClipboardFileLargeLoopbackTest ClipboardFileLoopbackTest
     ClipboardFilePushLoopbackTest ClipboardStallLoopbackTest ConsoleRefusalLoopbackTest CursorLoopbackTest

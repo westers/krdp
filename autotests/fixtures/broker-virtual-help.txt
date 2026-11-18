@@ -1,0 +1,49 @@
+Persistent virtual-desktop RDP broker; does not attach to the physical console.
+
+Options:
+  -h, --help                         Displays help on commandline options.
+  --help-all                         Displays help, including generic Qt
+                                     options.
+  --authentication-policy <path>     Root-owned shared Console/Virtual
+                                     authentication policy; restart to reload.
+  --certificate <path>               Absolute TLS certificate path.
+  --certificate-key <path>           Absolute TLS private-key path.
+  --address <address>                Numeric listen address.
+  --port <port>                      Listen port, independent of the
+                                     physical-console listener.
+  --quality <quality>                Maximum video quality, 0 to 100.
+  --client-quality-max <quality>     Highest video quality a client may
+                                     request, 0 to 100 (0 = same as --quality).
+  --adaptive-quality <enabled>       Steer video quality under link congestion:
+                                     true or false.
+  --prefer-audio-quality <enabled>   Default to audio-first congestion steering
+                                     for the attached client: true or false
+                                     (live client overrides allowed).
+  --standard-client-media <enabled>  Enable standard RDP audio and camera
+                                     consent: true or false.
+  --camera-loopback-device <path>    V4L2 loopback path in the desktop worker,
+                                     or none.
+  --software-encoding <mode>         SoftwareEncoding for private codecs: auto,
+                                     never or prefer.
+  --software-avc <ceiling>           Software H.264 encoding: auto, allowed or
+                                     last-resort (OPT-062).
+  --software-hevc <ceiling>          Software HEVC encoding: auto, allowed or
+                                     never (OPT-062).
+  --software-av1 <ceiling>           Software AV1 encoding: auto, allowed or
+                                     never (OPT-062).
+  --av1-tiles <tiles>                AV1 tiles for the Farside client: auto, 1,
+                                     2, 4, 8 or 16.
+  --clipboard-direction <direction>  Clipboard bridge (text, formatted text and
+                                     images): both, host-to-client,
+                                     client-to-host or off (OPT-067, OPT-072).
+  --clipboard-files <direction>      File copy between the client and the host
+                                     desktop: both, host-to-client,
+                                     client-to-host or off (OPT-078).
+  --clipboard-file-max-rate <rate>   The most a file transfer may take of the
+                                     link: auto (no ceiling), balanced, or MB/s
+                                     from 0.1 to 1000 (OPT-078).
+  --clipboard-file-min-free <size>   Free space that must remain on the host
+                                     after a file copy from the client: bytes or
+                                     a number with K, M, G or T; 0 = 5% of the
+                                     filesystem, at least 2 GiB and at most 8
+                                     GiB (OPT-078).

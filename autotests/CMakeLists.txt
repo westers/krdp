@@ -116,6 +116,13 @@ target_include_directories(BrokerControlRecordsTest PRIVATE ${CMAKE_SOURCE_DIR}/
 target_link_libraries(BrokerControlRecordsTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
 add_test(NAME BrokerControlRecordsTest COMMAND BrokerControlRecordsTest)
 
+# OPT-084 X-A2: the options both brokers share, parsed from the units' own ExecStart lines; --help compared with the pre-refactor text.
+add_executable(BrokerCommandLineTest BrokerCommandLineTest.cpp)
+target_include_directories(BrokerCommandLineTest PRIVATE ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(BrokerCommandLineTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
+target_compile_definitions(BrokerCommandLineTest PRIVATE SERVER_SOURCE_DIR="${CMAKE_SOURCE_DIR}/server" FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+add_test(NAME BrokerCommandLineTest COMMAND BrokerCommandLineTest)
+
 add_executable(VirtualDeviceEntryTest VirtualDeviceEntryTest.cpp)
 target_link_libraries(VirtualDeviceEntryTest PRIVATE Qt6::Test Qt6::Core)
 target_compile_definitions(VirtualDeviceEntryTest PRIVATE KRDP_DEVICE_ENTRY="$<TARGET_FILE:krdp-virtual-device-entry>")
