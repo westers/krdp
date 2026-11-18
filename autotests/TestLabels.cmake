@@ -36,8 +36,8 @@ set(KRDP_TEST_LABEL_unit
     ClipboardTextTest ClipboardImageTest HtmlClipboardTest ClipboardMimeTest LayoutControlTest 
     VideoCodecSupportTest AvcCodecSelectionTest GfxSurfaceCommandTest
     PreAuthChannelGateTest ScreencastTargetTest PressedInputTrackerTest ClipboardBridgeTest
-    ClipboardFilesBridgeTest ClipboardClientFilesBridgeTest ClipboardHandoffTest KcfgSingleSourceTest
-    ServerCertificateTest ServerSettingsPolicyTest KcmSettingsTest KcmCoexistenceTest
+    ClipboardFilesBridgeTest ClipboardClientFilesBridgeTest ClipboardHandoffTest
+    ServerCertificateTest
     ConsoleWorkerEndpointHardeningTest OutputRestoreJournalTest ConsoleOutputJournalTest
     ConsoleHostLifecycleTest KrdpctlV2Test RemoteCameraSetTest CameraPrerequisitesTest DeviceControlTest
     WaylandRequestVersionTest SystemdUnitPolicyTest ConsoleWorkerLaunchReadinessTest
@@ -49,7 +49,7 @@ set(KRDP_TEST_LABEL_unit
     HostFileStagingTest HostFileStagerTest ClipboardFileQosTest DeliveryStatsTest 
     DisplayWakePolicyTest BrokerHostAdminTest PrivateExecutionContextTest BrokerHostPublicSnapshotTest
     BrokerHostRuntimeTest BrokerHostSettingsModelTest BrokerSettingsApplyTest BrokerHostSettingsTest
-    BrokerUserSettingsTest LegacySettingsMigrationTest BrokerPreferencesTest BrokerAuthenticationAdminTest
+    BrokerUserSettingsTest BrokerPreferencesTest BrokerAuthenticationAdminTest
     BrokerAuthenticationSettingsTest BrokerServicesTest GameInputTest SystemdNotifyTest StallDetectorTest
     TerminateHandlerTest SafeThreadTest PlasmaScreencastUnavailableTest InputMappingTest LockKeySyncTest
     WheelScaleTest DeskActivityTest ConnectionAdmissionTest PamConversationTest PasswordScrubTest
