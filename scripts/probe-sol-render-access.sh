@@ -5,7 +5,7 @@ set -euo pipefail
 # Overridable; the defaults are the original Sol values. The ACL below is for uid 1000.
 probe_user=${KRDP_PROBE_USER:-westers}
 krdp_src=${KRDP_SRC:-/home/westers/dev/krdp}
-[[ $# == 0 || ( $# == 1 && ( $1 == --multi-worker || $1 == --multi-mixed || $1 == --multi-create || $1 == --multi-add || $1 == --multi-mixed-create || $1 == --multi-remove || $1 == --multi-resize || $1 == --multi-negative || $1 == --multi-window || $1 == --multi-input || $1 == --multi-drag || $1 == --multi-reposition || $1 == --multi-rdp || $1 == --multi-mixed-rdp || $1 == --multi-resize-rdp || $1 == --layout-campaign ) ) ]]
+[[ $# == 0 || ( $# == 1 && ( $1 == --multi-worker || $1 == --multi-mixed || $1 == --multi-create || $1 == --multi-add || $1 == --multi-mixed-create || $1 == --multi-remove || $1 == --multi-resize || $1 == --multi-negative || $1 == --multi-window || $1 == --multi-input || $1 == --multi-drag || $1 == --multi-reposition || $1 == --multi-rdp || $1 == --multi-mixed-rdp || $1 == --layout-campaign ) ) ]]
 [[ $EUID == 0 && "$(hostname -s)" == sol ]] || {
     echo 'Run explicitly as root on Sol.' >&2
     exit 1
@@ -75,14 +75,11 @@ if [[ $# == 1 ]]; then
     [[ $1 != --multi-reposition ]] || probe_mode=--plasma-multi-reposition-nvidia
     probe_limit=150
 fi
-if [[ ${1:-} == --multi-rdp || ${1:-} == --multi-mixed-rdp || ${1:-} == --multi-resize-rdp ]]; then
+if [[ ${1:-} == --multi-rdp || ${1:-} == --multi-mixed-rdp ]]; then
     [[ -z $(ss -H -ltn 'sport = :3396') ]]
     host_mode=--multi
     [[ ${1:-} != --multi-mixed-rdp ]] || host_mode=--multi-mixed
-    host_environment=()
-    [[ ${1:-} != --multi-resize-rdp ]] || host_environment=(FARSIDE_EXPERIMENTAL_MULTI_RESIZE=1)
     timeout --kill-after=5 210 runuser -u "$probe_user" -- \
-        env "${host_environment[@]}" \
         "$krdp_src/build/bin/krdp-virtual-rdp-host-probe" "$host_mode" \
         "$krdp_src/scripts/probe-virtual-compositor.sh"
 else

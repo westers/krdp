@@ -29,8 +29,9 @@ destruction. Existing private-PipeWire tests cover the actual source. Live
 acceptance still requires a synthetic source sent from the native Buzz client
 into a disposable Sol desktop, source removal on disable/detach, and reconnect
 with fresh consent. No physical mic/camera capture is needed for that test.
-This work is independent of the parked maintenance guard; uncertain crashed
-sessions stay recorded for manual cleanup.
+The maintenance guard that was once planned was deleted (git tag
+`archive/maintenance-guard`); uncertain crashed sessions stay recorded for
+manual cleanup.
 
 Verification (2026-09-22): 55 non-maintenance CTests passed, including existing
 console microphone, private-graph PCM and virtual-session playback tests.

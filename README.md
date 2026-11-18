@@ -40,9 +40,8 @@ socket or the certificate actually loaded by a running broker.
 Each page has its own load/save/discard/reset actions and scope help. Opening the
 module does not migrate settings, edit credentials, start a server, grant portal
 permissions or probe encoders. There is no global Apply/Defaults. KDE Remote
-Desktop remains configured in its own module. The old route, config and secret
-storage remain migration inputs until T10/T13 acceptance; this UI cutover does
-not retire the installed legacy listener.
+Desktop remains configured in its own module. The legacy per-user listener was
+removed in 0.17.0 (git tag `archive/legacy-krdpserver`).
 
 Console camera redirection needs a configured server V4L2 loopback device for
 apps that enumerate `/dev/video*`. See [Console camera setup](docs/console-camera.md)
@@ -81,28 +80,13 @@ it seems to not enable it.
 
 # Known Issues and Limitations
 
-- Only video streaming and remote input is supported.
-- Only the NLA security type of RDP is supported.
-- Only one username and password combination is supported for login.
-- Only the "Graphics Pipeline" extension of the RDP protocol is
-implemented for video streaming. This extension allows using H.264 for video
-streaming, but it means only clients supporting that extension are supported.
-- H.264 encoding is done using hardware encoding if possible, but currently we
-only support using VAAPI for this. Most notably this means hardware encoding on
-NVidia hardware can not be used and software encoding will be used instead.
-Additionally, on certain hardware there are limits to what size of frame can be
-encoded by the hardware. In both cases, encoding will fall back to software
-encoding.
-- KDE's implementation of the Remote Desktop portal is rather limited as
-shipped with Plasma 5.27. Most notably it does not allow selecting which screen
-to stream, nor does it have an option to remember the setup and reuse it when
-the same application requests a new connection. As a workaround, the server
-will open a remote desktop session on startup and reuse that session for all
-RDP connections. Additionally, monitor selection can be done using the
-`--monitor` command line option.
-- Input on a high DPI screen may be offset incorrectly. This is due to a bug in
-the Remote Desktop Portal that has been fixed in the meantime. The fix will be 
-released with KDE Plasma 5.27.8.
+- Only video, audio, input, clipboard, microphone and camera redirection are
+implemented, and only over the RDP "Graphics Pipeline" extension (H.264, plus
+the fork's private HEVC/AV1 for its own client), so only clients supporting
+that extension are supported.
+- Video encoding uses VAAPI or NVENC hardware encoders when available and falls
+back to software encoding when the hardware is missing or the frame size
+exceeds what it can encode.
 
 ### Private KPipeWire
 
@@ -140,11 +124,13 @@ Console and Virtual also have a first HEVC NVENC implementation. Complete GPU
 selection, fallback, AVC and Ada AV1 support remain tracked in the
 [NVIDIA backend design](docs/superpowers/specs/2026-09-29-nvidia-video-backends-design.md).
 
-Manual environment override examples:
+Manual environment overrides (read from the service's own environment, for
+example a `systemctl edit farside-console-host` drop-in; the Host Settings
+`VaapiDriver` field is the supported route):
 
-```bash
-systemctl --user set-environment KRDP_AUTO_VAAPI_DRIVER=0
-systemctl --user set-environment KRDP_FORCE_VAAPI_DRIVER=radeonsi
+```
+FARSIDE_AUTO_VAAPI_DRIVER=0
+FARSIDE_FORCE_VAAPI_DRIVER=radeonsi
 ```
 
 ### Display Wake On Connect
@@ -165,16 +151,6 @@ The persisted config key is `General/WakeDisplayOnConnect`:
 
 The key is applied live like the other `General` settings; the startup summary
 line reports it as `wakeDisplay=1|0`.
-
-### KPipeWire Patch (Damage Metadata)
-
-`patches/kpipewire/0001-damage-metadata-encoded-stream.patch` remains in the
-tree for reference but is **no longer consumed** by KRDP: the damage-metadata
-pairing it fed was removed (KPipeWire does not pair damage 1:1 with encoded
-packets, so it mis-paired rects; see the 2026-09-15 clean-up). The encoded
-path now sends a full-surface update per frame, matching upstream. The patch
-would need to attach sequence/PTS-matched damage to `Packet` before it is worth
-re-wiring.
 
 ### Performance Notes
 

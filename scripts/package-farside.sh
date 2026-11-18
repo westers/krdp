@@ -73,13 +73,12 @@ if [[ -n $(git -C "$root" status --porcelain --untracked-files=no) && ${KRDP_PKG
 fi
 
 commit=$(git -C "$root" rev-parse HEAD)
-revision=${commit:0:7}
 kpw_commit=$(git -C "$kpw_src" rev-parse --verify "$kpw_ref^{commit}")
 # Reproducible: timestamps and the version come from the commit, not the clock.
 export SOURCE_DATE_EPOCH=$(git -C "$root" log -1 --format=%ct "$commit")
 project_version=$(sed -n 's/^set(PROJECT_VERSION "\([0-9.]*\)")/\1/p' "$root/CMakeLists.txt")
 # Real versions (OPT-068): epoch 1 sorts above the old "6.6.80+git<stamp>.<sha>-1" versions. The
-# git revision is build information (changelog, KRDP_BUILD_REVISION, candidate folder), not the version.
+# git revision is build information (changelog, candidate folder), not the version.
 version="1:$project_version-1"
 export TZ=UTC LC_ALL=C.UTF-8
 
@@ -116,7 +115,7 @@ cmake -S "$build/src" -B "$build/farside-build" -G Ninja \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DKDE_INSTALL_USE_QT_SYS_PATHS=ON \
     -DKDE_SKIP_RPATH_SETTINGS=TRUE -DCMAKE_INSTALL_RPATH="$privdir" \
-    -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DKRDP_BUILD_REVISION="$revision" \
+    -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
     -DINSTALL_DIAGNOSTIC_PROBES=OFF \
     -DKRDP_BUILD_SYSTEM_PACKAGE=ON \
     -DKPipeWire_DIR="$kpw_libdir/cmake/KPipeWire" \
@@ -162,9 +161,6 @@ done < <(find "$pkgroot" -type f -exec sh -c 'head -c4 "$1" | grep -q "^.ELF"' _
 doc="$pkgroot/usr/share/doc/farside-server"
 install -d "$doc"
 install -m 0644 "$root/packaging/farside/copyright" "$doc/copyright"
-if [[ -s "$root/packaging/farside/lintian-overrides" ]]; then
-    install -D -m 0644 "$root/packaging/farside/lintian-overrides" "$pkgroot/usr/share/lintian/overrides/farside-server"
-fi
 cat >"$work/debian/changelog" <<EOF
 farside ($version) resolute; urgency=medium
 
@@ -179,7 +175,7 @@ chmod 0644 "$doc/changelog.Debian.gz"
 cp "$root/packaging/farside/control" "$work/debian/control"
 
 install -d -m 0755 "$pkgroot/DEBIAN"
-for script in preinst postinst prerm postrm; do
+for script in postinst prerm postrm; do
     install -m 0755 "$root/packaging/farside/$script" "$pkgroot/DEBIAN/$script"
 done
 (cd "$pkgroot" && find etc -type f -printf '/%p\n' | sort) >"$pkgroot/DEBIAN/conffiles"

@@ -19,14 +19,9 @@ each pair's allow-list regex, is inside the script.
 Fix a drift by making the edit in BOTH repos (the server copy is the original, the client copy is the one
 with the provenance comment), not by widening the allow-list. Add a new copy by adding one row to the table.
 
-Not yet registered with CTest. The two lines for `autotests/CMakeLists.txt`:
-
-```cmake
-add_test(NAME SharedHeadersDriftCheck COMMAND ${CMAKE_SOURCE_DIR}/scripts/check-shared-headers.sh)
-set_tests_properties(SharedHeadersDriftCheck PROPERTIES SKIP_RETURN_CODE 77)
-```
-
-(set `KRDP_CLIENT_SRC` in the test environment if the client checkout is not at `../krdp-client`).
+Registered with CTest as `SharedHeadersDriftCheck` (`autotests/CMakeLists.txt`, `SKIP_RETURN_CODE 77`, labelled
+`unit`). Set `KRDP_CLIENT_SRC` in the test environment if the client checkout is not at `../krdp-client`;
+without a client repo the test skips.
 
 ## Checked pairs (server path -> client path)
 
