@@ -34,8 +34,6 @@ include(ECMDeprecationSettings)
 option(BUILD_EXAMPLES "Build example applications" ON)
 option(BUILD_PLASMA_SESSION "Build support for Plasma Screencasting extensions" ON)
 option(INSTALL_DIAGNOSTIC_PROBES "Install the krdp-*-probe diagnostic tools (they are always built)" OFF)
-option(KRDP_BUILD_CONSOLE_TEST_PACKAGE "Stage the paired isolated Console test deb" OFF)
-option(KRDP_BUILD_VIRTUAL_TEST_PACKAGE "Stage the paired isolated virtual-session test deb" OFF)
 option(KRDP_BUILD_SYSTEM_PACKAGE "Install layout of the farside-server system deb (set only by scripts/package-farside.sh)" OFF)
 
 find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED Core Quick Gui Network DBus WaylandClient Qml)
@@ -70,9 +68,8 @@ set_package_properties(Systemd PROPERTIES TYPE OPTIONAL PURPOSE "If available, u
 # libKPipeWire*.so.6 for other applications. Binaries reach them via RUNPATH.
 set(KRDP_LIBRARY_INSTALL_DIR "${KDE_INSTALL_LIBDIR}")
 if(KRDP_BUILD_SYSTEM_PACKAGE)
-    if(KRDP_BUILD_CONSOLE_TEST_PACKAGE OR KRDP_BUILD_VIRTUAL_TEST_PACKAGE OR NOT BUILD_PLASMA_SESSION
-        OR INSTALL_DIAGNOSTIC_PROBES OR NOT CMAKE_INSTALL_PREFIX STREQUAL "/usr")
-        message(FATAL_ERROR "The system package needs Plasma support, prefix /usr, no test packages and no diagnostic probes")
+    if(NOT BUILD_PLASMA_SESSION OR INSTALL_DIAGNOSTIC_PROBES OR NOT CMAKE_INSTALL_PREFIX STREQUAL "/usr")
+        message(FATAL_ERROR "The system package needs Plasma support, prefix /usr and no diagnostic probes")
     endif()
     if(NOT Systemd_FOUND)
         message(FATAL_ERROR "The system package needs libsystemd for the KCM's service integration")
@@ -130,54 +127,6 @@ file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES *.cpp *.h)
 kde_clang_format(${ALL_CLANG_FORMAT_SOURCE_FILES})
 
 kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
-
-if(KRDP_BUILD_CONSOLE_TEST_PACKAGE)
-    if(NOT BUILD_PLASMA_SESSION OR NOT CMAKE_INSTALL_PREFIX STREQUAL "/opt/krdp-console")
-        message(FATAL_ERROR "Console test package requires Plasma support and /opt/krdp-console prefix")
-    endif()
-    if(NOT IS_DIRECTORY "${KRDP_PRIVATE_KPIPEWIRE_LIBDIR}")
-        message(FATAL_ERROR "Set KRDP_PRIVATE_KPIPEWIRE_LIBDIR to the private KPipeWire multiarch lib directory")
-    endif()
-    string(LENGTH "${KRDP_CONSOLE_PACKAGE_REVISION}" console_revision_length)
-    if(NOT KRDP_CONSOLE_PACKAGE_REVISION MATCHES "^[0-9a-f]+$"
-        OR console_revision_length LESS 7 OR console_revision_length GREATER 40)
-        message(FATAL_ERROR "Set KRDP_CONSOLE_PACKAGE_REVISION to the tested source commit")
-    endif()
-    install(DIRECTORY "${KRDP_PRIVATE_KPIPEWIRE_LIBDIR}/"
-        DESTINATION lib/${CMAKE_LIBRARY_ARCHITECTURE}
-        COMPONENT KRdpConsoleTest
-        FILES_MATCHING PATTERN "libKPipeWire*.so*")
-    install(FILES server/org.kde.krdpconsoleworker-test.desktop
-        DESTINATION /usr/share/applications
-        RENAME org.kde.krdpconsoleworker.desktop
-        COMPONENT KRdpConsoleTest)
-    # Ship the unit as a draft. Packaging must not enable or restart a service;
-    # the existing isolated Sol unit still requires a deliberate paired rollout.
-    install(FILES server/krdp-console-host-test.service
-        DESTINATION share/krdp/console-test
-        COMPONENT KRdpConsoleTest)
-    include(cmake/ConsoleTestPackage.cmake)
-endif()
-
-if(KRDP_BUILD_VIRTUAL_TEST_PACKAGE)
-    if(KRDP_BUILD_CONSOLE_TEST_PACKAGE OR NOT BUILD_PLASMA_SESSION
-        OR NOT CMAKE_INSTALL_PREFIX STREQUAL "/opt/krdp-virtual-service-test")
-        message(FATAL_ERROR "Virtual test package requires Plasma support, no Console package, and /opt/krdp-virtual-service-test prefix")
-    endif()
-    if(NOT IS_DIRECTORY "${KRDP_PRIVATE_KPIPEWIRE_LIBDIR}")
-        message(FATAL_ERROR "Set KRDP_PRIVATE_KPIPEWIRE_LIBDIR to the private KPipeWire multiarch lib directory")
-    endif()
-    string(LENGTH "${KRDP_VIRTUAL_PACKAGE_REVISION}" virtual_revision_length)
-    if(NOT KRDP_VIRTUAL_PACKAGE_REVISION MATCHES "^[0-9a-f]+$"
-        OR virtual_revision_length LESS 7 OR virtual_revision_length GREATER 40)
-        message(FATAL_ERROR "Set KRDP_VIRTUAL_PACKAGE_REVISION to the tested source commit")
-    endif()
-    install(DIRECTORY "${KRDP_PRIVATE_KPIPEWIRE_LIBDIR}/"
-        DESTINATION lib/${CMAKE_LIBRARY_ARCHITECTURE}
-        COMPONENT KRdpVirtualSessionTest
-        FILES_MATCHING PATTERN "libKPipeWire*.so*")
-    include(cmake/VirtualTestPackage.cmake)
-endif()
 
 if(KRDP_BUILD_SYSTEM_PACKAGE)
     # Runtime libraries only: the unversioned libKPipeWire*.so links are for builds.
