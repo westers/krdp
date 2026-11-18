@@ -154,7 +154,7 @@ the removed `krdpserver`/`kcm_krdpserver` domains were deleted, OPT-084; the pro
 - The standing rule is **never** `kwriteconfig6 --notify` (README now shows the safe private-config procedure),
   because it makes every running krdpserver reload, including the live one. Never write
   `~/.config/krdpserverrc`. Test instances get their own port and `XDG_CONFIG_HOME`.
-- Hosts: Hal (hal9000, live :3389) is Steve's work desktop. Sol is the disposable test host
+- Hosts: Hal (hal9000; live Console :3391 and Virtual :3395, there is no :3389 route) is Steve's work desktop. Sol is the disposable test host
   (Console :3391, virtual broker :3395); Buzz is the client laptop. Steve authorized Hal package
   deployments when no one is connected to Hal's RDP server, but live testing stays on Sol/Buzz.
   Consult the current HANDOFF §7 and Log before any rollout.
