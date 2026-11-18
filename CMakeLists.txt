@@ -27,7 +27,6 @@ include(KDEGitCommitHooks)
 
 include(KDEClangFormat)
 include(ECMGenerateExportHeader)
-include(ECMSetupVersion)
 include(ECMQtDeclareLoggingCategory)
 include(ECMEnableSanitizers)
 include(ECMDeprecationSettings)
@@ -123,30 +122,6 @@ if(BUILD_TESTING)
     if(TEST appstreamtest)
         set_property(TEST appstreamtest APPEND PROPERTY LABELS unit)
     endif()
-endif()
-
-ecm_setup_version(
-    PROJECT
-    VARIABLE_PREFIX KRdp
-    VERSION_HEADER "${CMAKE_CURRENT_BINARY_DIR}/krdp_version.h"
-    PACKAGE_VERSION_FILE "${CMAKE_CURRENT_BINARY_DIR}/KRdpConfigVersion.cmake"
-    SOVERSION 1
-)
-
-configure_package_config_file(
-    "KRdpConfig.cmake.in"
-    "KRdpConfig.cmake"
-    INSTALL_DESTINATION ${KDE_INSTALL_CMAKEPACKAGEDIR}/KRdp
-)
-
-# libKRdp is private in the system package, so it ships no development files.
-if(NOT KRDP_BUILD_SYSTEM_PACKAGE)
-    install(FILES
-        "${CMAKE_CURRENT_BINARY_DIR}/KRdpConfig.cmake"
-        "${CMAKE_CURRENT_BINARY_DIR}/KRdpConfigVersion.cmake"
-        DESTINATION ${KDE_INSTALL_CMAKEPACKAGEDIR}/KRdp
-        COMPONENT Devel
-    )
 endif()
 
 feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)

@@ -20,7 +20,7 @@ Copyright: 2020-2023 Pascal Nowack
            2023 Arjen Hiemstra <ahiemstra@heimr.nl>
 License: GPL-2+
 
-Files: CMakeLists.txt */CMakeLists.txt KRdpConfig.cmake.in
+Files: CMakeLists.txt */CMakeLists.txt
 Copyright: 2023 Arjen Hiemstra <ahiemstra@heimr.nl>
            2024 Akseli Lahtinen <akselmo@akselmo.dev>
 License: BSD-2-clause
