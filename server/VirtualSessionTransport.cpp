@@ -1075,9 +1075,7 @@ void VirtualSessionTransport::stockResult(const VirtualSessionControl::StockResu
         return;
     case Kind::Refused:
         m_stockWait.stop();
-        refuseStockClient(result.reason == Reason::Limit ? VirtualStockClient::Refusal::NoFreeSlot
-                          : result.reason == Reason::Maintenance ? VirtualStockClient::Refusal::Policy
-                                                                 : VirtualStockClient::Refusal::StartFailed);
+        refuseStockClient(result.reason == Reason::Limit ? VirtualStockClient::Refusal::NoFreeSlot : VirtualStockClient::Refusal::StartFailed);
         return;
     }
 }

@@ -157,7 +157,7 @@ private Q_SLOTS:
         int selectedCalls = 0;
         control.setSelectedCreateHandler([&](quint32, const auto &) {
             ++selectedCalls;
-            return VirtualSessionControl::CreateResult(VirtualSessionControl::CreateResult::Refusal::Maintenance);
+            return VirtualSessionControl::CreateResult(VirtualSessionControl::CreateResult::Refusal::Ordinary);
         });
         control.setInitialLayoutPreviewCapabilities({.maxOutputs = 16, .maxOutputDimension = 4096,
             .maxAtlasDimension = 8192});
@@ -177,7 +177,7 @@ private Q_SLOTS:
         create.insert(QStringLiteral("screens"), screens);
         const auto refused = control.request(1000, 1, create);
         QVERIFY(!refused.value(QStringLiteral("ok")).toBool());
-        QCOMPARE(refused.value(QStringLiteral("message")).toString(), QStringLiteral("session creation unavailable during maintenance"));
+        QCOMPARE(refused.value(QStringLiteral("message")).toString(), QStringLiteral("session creation refused"));
         QCOMPARE(selectedCalls, 1);
         QVERIFY(supervisor.list(1000).isEmpty());
         QCOMPARE(control.request(1000, 1, create), refused); // Correlated retry preserves the refusal.
@@ -468,7 +468,7 @@ private Q_SLOTS:
         int refusedCreates = 0;
         control.setCreateHandler([&](quint32) {
             ++refusedCreates;
-            return VirtualSessionControl::CreateResult(VirtualSessionControl::CreateResult::Refusal::Maintenance);
+            return VirtualSessionControl::CreateResult(VirtualSessionControl::CreateResult::Refusal::Ordinary);
         });
         QVERIFY(!control.request(1000, 1, command(QStringLiteral("maintenance"), QStringLiteral("create"))).value(QStringLiteral("ok")).toBool());
         const auto listed = control.request(1000, 1, command(QStringLiteral("maintenance-list"), QStringLiteral("list")));

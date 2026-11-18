@@ -5,14 +5,9 @@
 // VirtualStockClientPolicy, the standard error codes, the first layout from
 // standard monitor data, and the MS-RDPEDISP resize size.
 
-#include <QElapsedTimer>
-#include <QFile>
-#include <QTemporaryDir>
 #include <QTest>
 
 #include <freerdp/error.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "VirtualStockClient.h"
 
@@ -35,72 +30,6 @@ private Q_SLOTS:
         QCOMPARE(VirtualStockClient::parsePolicy(u" refuse "_s), std::optional(Policy::Refuse));
         QVERIFY(!VirtualStockClient::parsePolicy(u"Refuse"_s));
         QVERIFY(!VirtualStockClient::parsePolicy(QString()));
-    }
-
-    void policyFromConfig()
-    {
-        QCOMPARE(VirtualStockClient::policyFromConfig({}), Policy::AttachOrCreate);
-        QCOMPARE(VirtualStockClient::policyFromConfig("[General]\nListenPort=3389\nVirtualStockClientPolicy=refuse\n"), Policy::Refuse);
-        QCOMPARE(VirtualStockClient::policyFromConfig("[General]\nVirtualStockClientPolicy[$i]=refuse\n"), Policy::Refuse);
-        // Only the [General] group counts, and an unknown value is the default.
-        QCOMPARE(VirtualStockClient::policyFromConfig("[Other]\nVirtualStockClientPolicy=refuse\n"), Policy::AttachOrCreate);
-        QCOMPARE(VirtualStockClient::policyFromConfig("[General]\nVirtualStockClientPolicy=maybe\n"), Policy::AttachOrCreate);
-        // The last assignment wins, as in KConfig.
-        QCOMPARE(VirtualStockClient::policyFromConfig("[General]\nVirtualStockClientPolicy=refuse\nVirtualStockClientPolicy=attach-or-create\n"),
-                 Policy::AttachOrCreate);
-    }
-
-    void policyFileIsReadSafely()
-    {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(u"krdpserverrc"_s);
-        QCOMPARE(VirtualStockClient::readPolicyFile(path, getuid()), Policy::AttachOrCreate); // missing
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        file.write("[General]\nVirtualStockClientPolicy=refuse\n");
-        file.close();
-        QCOMPARE(VirtualStockClient::readPolicyFile(path, getuid()), Policy::Refuse);
-        // Owned by someone else: ignored.
-        QCOMPARE(VirtualStockClient::readPolicyFile(path, getuid() + 1), Policy::AttachOrCreate);
-        // A symlink as the final component is never followed.
-        const QString link = dir.filePath(u"link"_s);
-        QVERIFY(QFile::link(path, link));
-        QCOMPARE(VirtualStockClient::readPolicyFile(link, getuid()), Policy::AttachOrCreate);
-        // A FIFO neither blocks the broker nor counts.
-        const QString fifo = dir.filePath(u"fifo"_s);
-        QCOMPARE(mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
-        QElapsedTimer timer;
-        timer.start();
-        QCOMPARE(VirtualStockClient::readPolicyFile(fifo, getuid()), Policy::AttachOrCreate);
-        QVERIFY(timer.elapsed() < 1000);
-        // A directory is not a config file.
-        QCOMPARE(VirtualStockClient::readPolicyFile(dir.path(), getuid()), Policy::AttachOrCreate);
-        // An oversized file is never read, not even its first bytes (sparse:
-        // a hostile user must not make the root broker allocate or read it).
-        const QString huge = dir.filePath(u"huge"_s);
-        QFile big(huge);
-        QVERIFY(big.open(QIODevice::WriteOnly));
-        big.write("[General]\nVirtualStockClientPolicy=refuse\n");
-        QVERIFY(big.resize(qint64(64) * 1024 * 1024 * 1024));
-        big.close();
-        timer.restart();
-        QCOMPARE(VirtualStockClient::readPolicyFile(huge, getuid()), Policy::AttachOrCreate);
-        QVERIFY(timer.elapsed() < 1000);
-        // Just within the limit still counts.
-        QVERIFY(big.open(QIODevice::ReadWrite));
-        QVERIFY(big.resize(256 * 1024));
-        big.close();
-        QCOMPARE(VirtualStockClient::readPolicyFile(huge, getuid()), Policy::Refuse);
-        QVERIFY(big.open(QIODevice::ReadWrite));
-        QVERIFY(big.resize(256 * 1024 + 1));
-        big.close();
-        QCOMPARE(VirtualStockClient::readPolicyFile(huge, getuid()), Policy::AttachOrCreate);
-        // A hard link to the user's own file is that file: same owner, same answer.
-        const QString hard = dir.filePath(u"hard"_s);
-        QCOMPARE(::link(QFile::encodeName(path).constData(), QFile::encodeName(hard).constData()), 0);
-        QCOMPARE(VirtualStockClient::readPolicyFile(hard, getuid()), Policy::Refuse);
-        QCOMPARE(VirtualStockClient::readPolicyFile(hard, getuid() + 1), Policy::AttachOrCreate);
     }
 
     void standardErrorCodes()

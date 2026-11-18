@@ -12,7 +12,7 @@ namespace KRdp
 /** Owns transport/registry/namespace integration. A trusted launcher prepares
  * the private runtime and token delivery; host listens before spawning it.
  * Preparation must derive account identity from uid, never client strings.
- * No production launch policy or capability advertisement is implied here.
+ * Capabilities are advertised by VirtualSessionTransport (sendCapabilities()).
  */
 class VirtualSessionHostController : public QObject
 {
@@ -30,12 +30,8 @@ public:
     bool recover(VirtualSessionJournal &journal, QString *error = nullptr);
     using StartService = std::function<bool(const QString &, const VirtualSessionRegistry::Handle &)>;
     // Journal must outlive host. Enable only after recovery and before clients.
-    enum class CreateAdmission { Permitted, Maintenance };
-    using AdmitCreate = std::function<CreateAdmission(quint32)>;
-    // Create-only preflight, not the keeper's mandatory held maintenance lease.
-    // Empty remains permitted for this unwired stage; no production enforcement.
-    bool enableIndependentCreates(VirtualSessionJournal &journal, StartService start = {}, AdmitCreate admission = {});
-    /** AUD-D4: VirtualStockClientPolicy for an authenticated uid (default: the user's own krdpserverrc). */
+    bool enableIndependentCreates(VirtualSessionJournal &journal, StartService start = {});
+    /** AUD-D4: VirtualStockClientPolicy for an authenticated uid (default: attach-or-create). */
     void setStockClientPolicy(VirtualSessionTransport::StockPolicy policy) { m_stockPolicy = std::move(policy); }
     /** AUD-FIX7: the codec policy every new connection offers (unset: AVC only). */
     void setVideoCodecHost(const VideoCodecHost &host) { m_videoHost = host; }
@@ -54,7 +50,7 @@ public:
         m_clipboardFileCeiling = ceiling;
     }
     /**
-     * AUD-FIX8: whether a desktop's session unit (krdp-virtual-session@<id>.service) is still
+     * AUD-FIX8: whether a desktop's session unit (farside-virtual-session@<id>.service) is still
      * running: true, false, or nullopt when that cannot be told (treated as running). A recovered
      * record whose desktop is still running is adopted again, never retired. Default: systemd.
      */
@@ -102,7 +98,7 @@ private:
     void removeClient(quint64 id);
 
     Prepare m_prepare;
-    VirtualSessionTransport::StockPolicy m_stockPolicy = VirtualStockClient::readUserPolicy;
+    VirtualSessionTransport::StockPolicy m_stockPolicy = [](quint32) { return VirtualStockClient::Policy::AttachOrCreate; };
     BrokerUserSettings::Reader m_userSettingsReader;
     std::optional<VideoCodecHost> m_videoHost;
     quint8 m_qualityCap = 80;
@@ -122,7 +118,6 @@ private:
     QString m_recoveryBoot;
     QTimer m_reconcileTimer;
     StartService m_startService;
-    AdmitCreate m_admitCreate;
     std::function<bool(const VirtualSessionJournal::Record &)> m_commitIntent;
     bool m_creationBlocked = false;
     std::map<QString, VirtualSessionJournal::Record> m_newIntents;

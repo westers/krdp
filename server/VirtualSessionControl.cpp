@@ -179,8 +179,7 @@ QJsonObject VirtualSessionControl::dispatch(quint32 uid, quint64 client, const s
             handle = create ? create(uid) : CreateResult(supervisor->create(uid));
         }
         if (!valid()) return uncertain();
-        if (!handle) return reply(record, false, handle.refusal == CreateResult::Refusal::Maintenance
-            ? QStringLiteral("session creation unavailable during maintenance") : QStringLiteral("session creation refused"));
+        if (!handle) return reply(record, false, QStringLiteral("session creation refused"));
         noteUsed(handle->id);
         response.insert(QStringLiteral("session"), handle->id);
         // Accepted is not ready: failed launch/first-frame readiness is exposed
@@ -272,11 +271,6 @@ void VirtualSessionControl::release(quint64 client, const std::shared_ptr<Transp
     if (supervisor && handle) supervisor->disconnect(*handle, client);
 }
 
-void VirtualSessionControl::disconnected(quint64 client)
-{
-    disconnected(client, {});
-}
-
 void VirtualSessionControl::disconnected(quint64 client, std::function<void()> revoke)
 {
     const auto transport = m_transports.take(client);
@@ -363,7 +357,6 @@ VirtualSessionControl::StockResult VirtualSessionControl::attachStockClient(std:
     if (!created) {
         StockResult refused;
         if (created.refusal == CreateResult::Refusal::Limit) refused.reason = StockResult::Reason::Limit;
-        else if (created.refusal == CreateResult::Refusal::Maintenance) refused.reason = StockResult::Reason::Maintenance;
         return refused;
     }
     noteUsed(created->id);

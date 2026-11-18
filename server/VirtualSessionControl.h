@@ -17,7 +17,6 @@ namespace KRdp
 /** Server-side virtual-session command dispatch. The broker supplies a unique
  * transport ID and RdpConnection::authenticatedUserUid(), never JSON identity.
  * Release must synchronously revoke that transport's input/media destination.
- * Not advertised until the broker wires capture, release and transport lifetime.
  */
 class VirtualSessionControl : public QObject
 {
@@ -27,14 +26,13 @@ public:
     explicit VirtualSessionControl(VirtualSessionSupervisor &supervisor, Release release)
         : m_supervisor(&supervisor), m_release(std::move(release)) {}
     QJsonObject request(std::optional<quint32> authenticatedUid, quint64 client, const QJsonObject &record);
-    void disconnected(quint64 client);
-    // Protect transport revocation signals with the same dispatch barrier as
+    // \a revoke protects transport revocation signals with the same dispatch barrier as
     // registry release. The callback runs even when no control record exists.
-    void disconnected(quint64 client, std::function<void()> revoke);
+    void disconnected(quint64 client, std::function<void()> revoke = {});
     std::optional<Handle> attachment(quint64 client) const;
     struct CreateResult {
         // Limit: the per-user or host desktop limit (a stock client is told so).
-        enum class Refusal { Ordinary, Maintenance, Limit };
+        enum class Refusal { Ordinary, Limit };
         std::optional<Handle> handle;
         Refusal refusal = Refusal::Ordinary; // Relevant only without a handle.
         CreateResult() = default;
@@ -48,8 +46,7 @@ public:
     using InitialOutputs = QVector<VirtualSessionJournal::Record::InitialOutput>;
     void setSelectedCreateHandler(std::function<CreateResult(quint32, const InitialOutputs &)> create)
     { m_selectedCreate = std::move(create); ++m_initialRevision; }
-    // Default unavailable; the production host enables only with explicit
-    // experimental opt-in until native selected-layout acceptance is complete.
+    // Default unavailable; the host enables it (VirtualSessionHostController::enableIndependentCreates()).
     struct InitialLayoutPreviewCapabilities {
         int maxOutputs = 0;
         int maxOutputDimension = 0;
@@ -75,7 +72,7 @@ public:
      */
     struct StockResult {
         enum class Kind { Attached, Starting, Refused };
-        enum class Reason { Failed, Limit, Maintenance };
+        enum class Reason { Failed, Limit };
         Kind kind = Kind::Refused;
         Reason reason = Reason::Failed; // Refused only
         QString session;

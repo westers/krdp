@@ -26,7 +26,7 @@ namespace KRdp
  * a global monotonic worker-control sequence and endpoint resolution. Its
  * VirtualSessionControl release hook MUST call revoke() for the named client
  * before returning (including a stop requested by another owner transport).
- * Does not create desktops, advertise capabilities or install a listener.
+ * Does not create desktops or install a listener. It advertises KRDPCTL capabilities (sendCapabilities()).
  */
 class VirtualSessionTransport : public QObject
 {

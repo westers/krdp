@@ -38,7 +38,7 @@ public:
     ~VirtualSessionJournal();
     VirtualSessionJournal(const VirtualSessionJournal &) = delete;
     VirtualSessionJournal &operator=(const VirtualSessionJournal &) = delete;
-    // Installer supplies /var/lib/krdp/virtual-sessions, root:root 0700.
+    // Installer supplies /var/lib/farside/virtual-sessions, root:root 0700.
     // Exclusive nonblocking directory flock lasts until destruction.
     static std::unique_ptr<VirtualSessionJournal> open(QString *error = nullptr);
     // Independent root-service entry reads only its committed immutable intent,

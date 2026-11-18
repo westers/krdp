@@ -117,8 +117,6 @@ if (BUILD_PLASMA_SESSION)
     target_include_directories(krdp-console-worker PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     target_link_libraries(krdp-console-worker PRIVATE PkgConfig::WaylandClient)
     target_link_libraries(krdp-console-worker PRIVATE PkgConfig::AVCodec KRdpGuardianClient)
-    add_executable(krdp-virtual-session-probe virtualsessionprobe.cpp VirtualSessionSupervisor.cpp VirtualSessionControl.cpp ConsoleWorkerEndpoint.cpp)
-    target_link_libraries(krdp-virtual-session-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Network KRdp KRdpGuardianClient)
     add_executable(krdp-virtual-rdp-host-probe virtualrdphostprobe.cpp VirtualSessionHostController.cpp
         VirtualSessionTransport.cpp VirtualStockClient.cpp VirtualSessionControl.cpp VirtualSessionSupervisor.cpp ConsoleWorkerEndpoint.cpp ConsoleWorkerSession.cpp WorkerCodecBridge.cpp VirtualResize.cpp)
     target_link_libraries(krdp-virtual-rdp-host-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus KRdp KRdpGuardianClient)

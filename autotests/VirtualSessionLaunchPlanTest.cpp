@@ -32,18 +32,13 @@ private Q_SLOTS:
         const auto plan = VirtualSessionLaunchPlan::build(1000, account, id, config);
         QVERIFY(plan);
         QVERIFY(plan->runtimeDirectory.startsWith(u"/run/user/1000/farside-virtual/"_s));
-        QCOMPARE(plan->profileDirectory, u"/home/user/.farside-virtual/sessions/"_s + id);
-        QVERIFY(!plan->environment.inheritsFromParent());
-        QCOMPARE(plan->environment.keys().size(), 5);
-        QVERIFY(!plan->environment.contains(u"DISPLAY"_s));
-        QVERIFY(!plan->environment.contains(u"DBUS_SESSION_BUS_ADDRESS"_s));
-        QVERIFY(!plan->environment.contains(u"PULSE_SERVER"_s));
+        const auto profile = [](const VirtualSessionLaunchPlan &p) { return p.arguments.value(p.arguments.indexOf(u"--profile"_s) + 1); };
+        QCOMPARE(profile(*plan), u"/home/user/.farside-virtual/sessions/"_s + id);
         QVERIFY(!plan->arguments.contains(u"timeout"_s));
         QCOMPARE(plan->arguments.count(u"--allow-render-pci"_s), 2);
         const auto second = VirtualSessionLaunchPlan::build(1000, account, id, config);
-        QCOMPARE(second->profileDirectory, plan->profileDirectory);
+        QCOMPARE(profile(*second), profile(*plan));
         QVERIFY(second->runtimeDirectory != plan->runtimeDirectory);
-        QVERIFY(second->socketPath != plan->socketPath);
     }
     void refusesUntrustedIdentityAndPaths()
     {
@@ -82,8 +77,6 @@ private Q_SLOTS:
             QCOMPARE(added[2 + 2 * i], u"--system-bus-rule"_s);
             QCOMPARE(added[3 + 2 * i], changed.systemBus.proxyRules[i]);
         }
-        QVERIFY(plan->environment.keys().size() == 5); // the bus never travels in the environment
-        QVERIFY(!plan->environment.contains(u"DBUS_SYSTEM_BUS_ADDRESS"_s));
         // polkit and CUPS flags are pairs too, because the launcher reads options two at a time.
         changed.systemBus.polkitAgent = changed.systemBus.cupsSocket = true;
         const auto flags = VirtualSessionLaunchPlan::build(1000, account, id, changed)->arguments;

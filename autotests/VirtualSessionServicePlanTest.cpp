@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "VirtualSessionServicePlan.h"
 #include "VirtualHostTls.h"
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QTest>
 #include <QFile>
 #include <QTemporaryDir>
