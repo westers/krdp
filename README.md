@@ -174,7 +174,7 @@ the encoder's CQP. With the private KPipeWire, `Quality` maps to `h264_vaapi`
 CQP QP = 40 − 0.28·Quality (`100`→QP 12, `80`→QP 18, `50`→QP 26); with stock
 KPipeWire the old map applies (`Quality=100`→QP 1). ~80 is a good default.
 
-`AdaptiveQuality` (kcfg `General/AdaptiveQuality`, `Bool`, default `true`) turns
+`AdaptiveQuality` (key `AdaptiveQuality` in the `[General]` group of `~/.config/farsideserverrc`, or the host setting of the same name; `Bool`, host default `false`) turns
 `Quality` into a cap instead of a fixed value: while streaming, quality steps
 in +5/−10 increments (at most once every 1.5 s) from measured goodput and RTT
 (`KRdp::AdaptiveQuality::step()`, unit-tested in `AdaptiveQualityTest`). With
@@ -193,13 +193,10 @@ reaches the smoothing filter (`NetworkDetection::onBandwidthMeasureResults()`),
 and the adaptive loop itself waits for at least three accepted samples
 (`NetworkDetection::validBandwidthSamples()`) before it starts steering
 quality — a fresh connection stays at the `Quality` cap until the estimate is
-real. `AdaptiveQuality`/`Quality` changes made while a session is connected
-(for a test instance with its own `XDG_CONFIG_HOME`, `kwriteconfig6 --file
-krdpserverrc --group General --key AdaptiveQuality false`, then reload that
-instance only) take effect within a couple of seconds; a
-`Runtime config applied: ...` line in the journal confirms the reload ran.
+real. `AdaptiveQuality`/`Quality` are read from the user's `~/.config/farsideserverrc`
+(or the host setting) when a connection is admitted, so a change applies to the next connection.
 
-`Codec` (kcfg `General/Codec`, `String`, default `auto`) picks the RDPGFX video codec per
+`Codec` (key `Codec` in the `[General]` group of `~/.config/farsideserverrc`, `String`, default `auto`) picks the RDPGFX video codec per
 connection: `auto` negotiates AVC444v2 (caps ≥ 10.2), AVC444 (caps 10.0/10.1) or AVC420 from what
 the client advertises; `avc420` pins AVC420 (today's path, byte for byte); `avc444` is `auto` with
 a warning for every client that cannot do it. AVC444 carries full 4:4:4 chroma as two H.264 4:2:0
@@ -214,7 +211,7 @@ prints `avc444 timing: …` once a second; `krdpplasmastreamer --codec avc444v2`
 `krdpavc444probe` decodes such a run the way a FreeRDP client does and scores it against a
 `KPIPEWIRE_DUMP_RGBA` reference (see research.md OPT-045 for the numbers).
 
-`Avc444MotionGapMs`/`Avc444RestMs`/`Avc444MaxGapMs` (kcfg `General/…`, `Int`, defaults `100`/`150`/
+`Avc444MotionGapMs`/`Avc444RestMs`/`Avc444MaxGapMs` (keys in the `[General]` group of `~/.config/farsideserverrc`, `Int`, defaults `100`/`150`/
 `1500`) are the server-wide AVC444 aux-stream timing policy (OPT-045b, design §10): the quiet time
 before a frame carries the chroma picture, the delay after a luma-only frame before an aux-only
 refresh, and the longest a busy monitor ever goes without a chroma refresh (a perpetually-animating

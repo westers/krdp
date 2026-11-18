@@ -112,8 +112,10 @@ ctest --test-dir ~/dev/krdp/build -R 'Console' -N                      # list by
 - `InputHandler`, `Cursor`, `Clipboard`, and PipeWire audio playback, microphone and camera round out
   the session. `LayoutControl` is the private `KRDPCTL` static virtual channel that the own client
   (`~/dev/krdp-client`) uses (OPT-044).
-- `src/kcm/`: System Settings KCM. The `krdpserverrc` schema is `server/krdpserversettings.kcfg`
-  (the only copy; the KCM generates its settings class from it).
+- `src/kcm/`: System Settings KCM (host settings through the root admin helper, per-user preferences in
+  `~/.config/farsideserverrc`). There is no kcfg schema (removed OPT-084): key names, validation and defaults live in
+  `server/BrokerHostSettings.cpp` (host keys) and `server/BrokerUserSettings.cpp` (per-user keys); the KCM draws one
+  control per key from `src/kcm/brokerhostsettings.cpp` and `src/kcm/brokerpreferences.cpp`.
 
 **`server/` → the two system-service brokers, the capture worker and a family of helper daemons.**
 - The legacy `krdpserver` user daemon (`main.cpp`, `SessionController`, `HostLayoutExecutor`, `LayoutOwner`,
