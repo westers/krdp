@@ -103,6 +103,27 @@ A full run takes about 10 minutes (about 20 before `WorkerEndToEndTest` started 
 `pipewire|wireplumber|kwin_wayland|dbus-run-session` of yours, `coredumpctl list --since -1h`
 (`TerminateHandlerTest` shows SIGABRT entries with no stored core), and remove the stage folder.
 
+## Manual (unregistered) executables
+
+Eight executables are built with every test build (`BUILD_TESTING=ON`) but have no `add_test`: each needs
+Sol, a private bus or a sandbox, and each says so in its file header or a CMake comment. Never run them on
+Hal, and never against the installed services or a real user's configuration.
+
+| Executable | What it is and how it runs |
+|---|---|
+| `BrokerAuthenticationVirtualProbe` | Bounded real-RDP authentication gate on Sol (production Virtual controller and transport, empty private registry, no desktop launcher). Hard-codes the host name `sol` and Sol's address. |
+| `ConsoleOwnedRdpHost` | Native Console fixture: production PAM, seat, transport, controller and launcher against a private compositor chosen by the root-owned worker wrapper. Never install it; not physical-console acceptance. |
+| `BrokerHostRuntimeNativeTest` | Read-only inspection of the installed hosts plus a private bus, driven by `autotests/fixtures/host-runtime-native-sol.py` (root, Sol). |
+| `BrokerHostSettingsNativeProbe` | systemd `EnvironmentFile` agreement on six disposable user units, driven by `autotests/fixtures/host-settings-native-sol.py` (Sol). |
+| `BrokerPreferencesNativeTest` | Preferences against a private directory bound over the account's `.config` under `bwrap` (Sol). |
+| `BrokerServicesBusTest` | Talks to a fake system manager on a private bus: run it only under `dbus-run-session` on Sol, never on a real bus. |
+| `DisplayWakeGuardTest` | Daemon integration check, run inside a fresh private `dbus-run-session` on Sol (comment at `autotests/CMakeLists.txt` next to its target). |
+| `SystemdWatchdogProbe` | Minimal daemon wiring `SystemdNotify` and `StallDetector` like the brokers, for a transient systemd unit that shows the watchdog firing (`--block-after`, `--block-for`). |
+
+`autotests/fixtures/host-writer-native-sol.py` is a manual root filesystem fixture (the actual root is read-only inside each helper namespace); run it from
+a fresh upload directory that holds the sibling helper binary and its `SHA256SUMS`. The `krdp-*-probe` tools under `server/` are
+diagnostic binaries (installed only with `INSTALL_DIAGNOSTIC_PROBES=ON`); see `server/` for what each probes.
+
 ## Tools the conditional tests need
 
 A test is only registered when CMake finds its tools; the audio shell tests exit 77 (skip) when the

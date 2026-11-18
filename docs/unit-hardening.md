@@ -96,8 +96,8 @@ PAM keeper, setuid to the user, cgroup reads. It is **not** sandboxed here (sect
 | `SystemCallFilter=` | NOT ADDED | NOT ADDED | Needs a strace inventory of the broker, FreeRDP, PAM, libva and the worker on Sol first. | n/a |
 | `ProtectHome`, `ProtectProc`, `ProcSubset` | NOT ADDED | NOT ADDED | The launcher reads other users' `/proc/<pid>/environ` and `/proc/<pid>/cgroup` (`ConsoleWorkerLauncher.cpp:37,64`); the worker reads user files. | n/a |
 
-Not touched on purpose: `krdp-console-host-test.service` (isolated `/opt` test package, built only by the packaging script),
-`app-org.kde.krdpserver.service.in` (a user unit, not a root listener), the presets.
+Not touched on purpose: the presets. (The isolated `/opt` test-package unit `krdp-console-host-test.service` and the user unit
+`app-org.kde.krdpserver.service.in` named here earlier are retired.)
 
 ### Finding 2026-11-12: never set `User=root` in a hardened broker unit
 
