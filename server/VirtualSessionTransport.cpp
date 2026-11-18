@@ -28,6 +28,12 @@ namespace KRdp
 {
 namespace
 {
+// Managed Fit, Resize, SetPrimary and mixed batches are not offered on the Virtual route (the retired FARSIDE_EXPERIMENTAL_MULTI_* opt-ins are gone).
+QJsonObject readOnlyTopology(const QString &id, const RemoteTopologyCatalog::Snapshot &snapshot)
+{
+    return RemoteTopologyProtocol::retainedReadOnly(id, snapshot, false, false, false);
+}
+
 /** Device controls implemented by the Virtual broker and desktop worker. */
 const LayoutControl::DeviceCapabilities VirtualDeviceCapabilities = CameraAvailability::capabilities({
     .playbackToggle = true,
@@ -62,9 +68,6 @@ VirtualSessionTransport::VirtualSessionTransport(quint64 client, RdpConnection *
     Q_ASSERT(client && connection);
     // Source-only private-compositor switch. Never enabled by a client record
     // or by the installed service's default environment.
-    m_experimentalMultiResize = qEnvironmentVariable("FARSIDE_EXPERIMENTAL_MULTI_RESIZE") == u"1"_s;
-    m_experimentalPrimary = qEnvironmentVariable("FARSIDE_EXPERIMENTAL_MULTI_PRIMARY") == u"1"_s;
-    m_experimentalMixed = qEnvironmentVariable("FARSIDE_EXPERIMENTAL_MULTI_MIXED") == u"1"_s;
     connection->setAudioPriorityDefault(false);
     connection->clearAudioPriorityOverride();
     connection->videoStream()->setCodecPreference(CodecPreference::Avc420);
@@ -223,14 +226,6 @@ VirtualSessionTransport::VirtualSessionTransport(quint64 client, RdpConnection *
         if (m_removeId.isEmpty()) return;
         const QString id = m_removeId;
         clearRemove();
-        if (m_connection) sendReply(RemoteTopologyProtocol::error(id, u"capture-failed"_s));
-    });
-    m_topologyResizeDeadline.setSingleShot(true);
-    m_topologyResizeDeadline.setInterval(20000);
-    connect(&m_topologyResizeDeadline, &QTimer::timeout, this, [this] {
-        if (m_topologyResizeId.isEmpty()) return;
-        const QString id = m_topologyResizeId;
-        clearTopologyResize();
         if (m_connection) sendReply(RemoteTopologyProtocol::error(id, u"capture-failed"_s));
     });
     connect(&m_session, &AbstractSession::frameReceived, connection->videoStream(), &VideoStream::queueFrame);
@@ -565,7 +560,7 @@ bool VirtualSessionTransport::activateBinding(const VirtualSessionRegistry::Hand
     }));
     m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::resizeFinished, this, [this](const auto &result) {
         const auto uid = m_connection ? m_connection->authenticatedUserUid() : std::nullopt;
-        const auto response = m_topologyResizeId.isEmpty() ? resizeResult(result, uid) : topologyResizeResult(result, uid);
+        const auto response = resizeResult(result, uid);
         if (m_connection && !response.isEmpty()) sendReply(response);
     }));
     m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::positionFinished, this, [this](const auto &result) {
@@ -575,29 +570,6 @@ bool VirtualSessionTransport::activateBinding(const VirtualSessionRegistry::Hand
     m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::positionBatchFinished, this, [this](const auto &result) {
         const auto response = positionResult({result.requestId, result.generation, result.error},
             m_connection ? m_connection->authenticatedUserUid() : std::nullopt, true);
-        if (m_connection && !response.isEmpty()) sendReply(response);
-    }));
-    m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::managedFitFinished, this, [this](const auto &result) {
-        const auto response = topologyResizeResult({result.requestId, result.generation, result.error},
-            m_connection ? m_connection->authenticatedUserUid() : std::nullopt);
-        if (m_connection && !response.isEmpty()) sendReply(response);
-    }));
-    m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::primaryFinished, this, [this](const auto &result) {
-        if (!m_topologyPrimaryPending) return;
-        const auto response = topologyResizeResult({result.requestId, result.generation, result.error},
-            m_connection ? m_connection->authenticatedUserUid() : std::nullopt);
-        if (m_connection && !response.isEmpty()) sendReply(response);
-    }));
-    m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::mixedFinished, this, [this](const auto &result) {
-        if (!m_topologyMixedPending) return;
-        const auto response = topologyResizeResult({result.requestId, result.generation, result.error},
-            m_connection ? m_connection->authenticatedUserUid() : std::nullopt);
-        if (m_connection && !response.isEmpty()) sendReply(response);
-    }));
-    m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::mixedCreateFinished, this, [this](const auto &result) {
-        if (!m_topologyMixedCreatePending) return;
-        const auto response = topologyResizeResult({result.requestId, result.generation, result.error},
-            m_connection ? m_connection->authenticatedUserUid() : std::nullopt);
         if (m_connection && !response.isEmpty()) sendReply(response);
     }));
     m_workerConnections.append(connect(endpoint, &ConsoleWorkerEndpoint::addVirtualFinished, this, [this](const auto &result) {
@@ -690,7 +662,6 @@ void VirtualSessionTransport::revoke()
     clearPosition();
     clearAdd();
     clearRemove();
-    clearTopologyResize();
     m_preview.reset();
     resetClipboard();
     // Clear preference before any teardown signal can destroy this transport.
@@ -1153,7 +1124,7 @@ void VirtualSessionTransport::displayLayout(const QList<VideoMonitor> &monitors,
 void VirtualSessionTransport::applyDisplayLayout(std::optional<quint32> uid)
 {
     if (!m_displaySize || !authorized(uid) || !m_endpoint || !m_handle) return;
-    if (!m_resizeId.isEmpty() || !m_topologyResizeId.isEmpty()) return; // retried when that one finishes
+    if (!m_resizeId.isEmpty()) return; // retried when that one finishes
     double scale = 1.0;
     if (m_topologyResolve) {
         const QPointer<VirtualSessionTransport> alive(this);
@@ -1304,24 +1275,6 @@ void VirtualSessionTransport::clearRemove()
     m_removeExpectedAfter.clear();
 }
 
-void VirtualSessionTransport::clearTopologyResize()
-{
-    m_topologyResizeDeadline.stop();
-    m_topologyResizeDeadline.setInterval(20000);
-    m_topologyResizeId.clear();
-    m_topologyResizeWorkerId = 0;
-    m_topologyResizeBinding = 0;
-    m_topologyResizeGeneration.clear();
-    m_topologyResizeRevision = 0;
-    m_topologyResizeOutputId.clear();
-    m_topologyResizeBackendKey.clear();
-    m_topologyResizeExpectedAfter.clear();
-    m_topologyResizeExpectedChange = false;
-    m_topologyPrimaryPending = false;
-    m_topologyMixedPending = false;
-    m_topologyMixedCreatePending = false;
-}
-
 QJsonObject VirtualSessionTransport::topologyPreview(const QJsonObject &record, std::optional<quint32> uid)
 {
     const auto parsed = RemoteTopologyProtocol::previewRequest(record);
@@ -1330,7 +1283,7 @@ QJsonObject VirtualSessionTransport::topologyPreview(const QJsonObject &record, 
     if (!authorized(uid) || !m_handle) return RemoteTopologyProtocol::error(parsed->id, u"not-owner"_s);
     if (!m_topologyResolve || !m_endpoint) return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
     if (!m_positionId.isEmpty() || !m_addId.isEmpty() || !m_removeId.isEmpty()
-        || !m_topologyResizeId.isEmpty() || !m_resizeId.isEmpty())
+        || !m_resizeId.isEmpty())
         return RemoteTopologyProtocol::error(parsed->id, u"busy"_s);
     const auto snapshot = m_topologyResolve(*m_handle);
     if (!snapshot) return RemoteTopologyProtocol::error(parsed->id, u"capture-failed"_s);
@@ -1345,10 +1298,6 @@ QJsonObject VirtualSessionTransport::topologyPreview(const QJsonObject &record, 
             return candidate.kind == RemoteTopologyDraft::Operation::Kind::Move;
         });
     const bool mixed = multiple && !movingBatch;
-    const bool mixedCreate = mixed && std::any_of(parsed->draft.operations.cbegin(),
-        parsed->draft.operations.cend(), [](const auto &candidate) {
-            return candidate.kind == RemoteTopologyDraft::Operation::Kind::AddVirtual;
-        });
     const auto &operation = parsed->draft.operations.first();
     if (movingBatch) {
         if (parsed->draft.operations.size() > snapshot->outputs.size())
@@ -1361,76 +1310,19 @@ QJsonObject VirtualSessionTransport::topologyPreview(const QJsonObject &record, 
             ids.insert(move.id);
         }
     }
-    if (mixed) {
-        if (!m_experimentalMixed || parsed->draft.allowRemoval || parsed->draft.allowPhysicalChange)
-            return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-        if (mixedCreate && (snapshot->outputs.size() >= 16
-            || std::any_of(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [this](const auto &candidate) {
-                return candidate.output.physical || !m_handle || candidate.output.owner != m_handle->id;
-            }))) return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-        QSet<QString> operationKeys;
-        bool primarySeen = false;
-        QString temporaryId;
-        for (const auto &change : parsed->draft.operations) {
-            if (change.kind == RemoteTopologyDraft::Operation::Kind::AddVirtual) {
-                if (!mixedCreate || !temporaryId.isEmpty() || !change.id.startsWith(u"new:"_s)
-                    || !VirtualResize::validRequest(change.pixels, change.scale)
-                    || change.position.x() < 0 || change.position.y() < 0)
-                    return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-                temporaryId = change.id;
-                continue;
-            }
-            const bool newPrimary = mixedCreate && change.kind == RemoteTopologyDraft::Operation::Kind::SetPrimary
-                && change.id == temporaryId;
-            const auto target = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&change](const auto &candidate) {
-                return candidate.id == change.id;
-            });
-            if (!newPrimary && (target == snapshot->outputs.cend() || target->output.physical
-                || target->output.owner != m_handle->id || target->output.backendKey.isEmpty()))
-                return RemoteTopologyProtocol::error(parsed->id, u"stale-output"_s);
-            const QString key = QString::number(int(change.kind)) + u":"_s + change.id;
-            if (operationKeys.contains(key)) return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-            operationKeys.insert(key);
-            switch (change.kind) {
-            case RemoteTopologyDraft::Operation::Kind::Move:
-                if (change.position.x() < 0 || change.position.y() < 0)
-                    return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-                break;
-            case RemoteTopologyDraft::Operation::Kind::Resize:
-                if (!m_experimentalMultiResize || !VirtualResize::validRequest(change.pixels, change.scale))
-                    return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-                break;
-            case RemoteTopologyDraft::Operation::Kind::SetPrimary:
-                if (!m_experimentalPrimary || primarySeen)
-                    return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-                primarySeen = true;
-                break;
-            case RemoteTopologyDraft::Operation::Kind::AddVirtual:
-            case RemoteTopologyDraft::Operation::Kind::Remove:
-                return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-            }
-        }
-        if (mixedCreate && temporaryId.isEmpty()) return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-    }
+    if (mixed) return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s); // mixed batches are not offered
     const bool adding = operation.kind == RemoteTopologyDraft::Operation::Kind::AddVirtual;
     const bool removing = operation.kind == RemoteTopologyDraft::Operation::Kind::Remove;
-    const bool resizing = operation.kind == RemoteTopologyDraft::Operation::Kind::Resize;
-    const bool selectingPrimary = operation.kind == RemoteTopologyDraft::Operation::Kind::SetPrimary;
-    if (!adding && !removing && !resizing && !selectingPrimary
-        && operation.kind != RemoteTopologyDraft::Operation::Kind::Move)
-        return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-    if (selectingPrimary && (movingBatch || !m_experimentalPrimary))
-        return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-    if (resizing && (!m_experimentalMultiResize || !VirtualResize::validRequest(operation.pixels, operation.scale)))
-        return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
+    if (!adding && !removing && operation.kind != RemoteTopologyDraft::Operation::Kind::Move)
+        return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s); // Resize and SetPrimary are not offered
     // This KWin backend normalizes negative workspace origins. A preview may
     // not promise a literal negative position it cannot read back afterward.
-    if (!resizing && (operation.position.x() < 0 || operation.position.y() < 0))
+    if (operation.position.x() < 0 || operation.position.y() < 0)
         return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
     auto draft = parsed->draft;
     draft.owner = m_handle->id; // Never trust caller-provided ownership.
     const RemoteTopologyDraft::Capabilities caps{.addVirtual = true, .removeVirtual = true, .moveVirtual = true,
-        .resizeVirtual = m_experimentalMultiResize, .changePrimary = m_experimentalPrimary, .maxOutputs = 16,
+        .resizeVirtual = false, .changePrimary = false, .maxOutputs = 16,
         .maxOutputDimension = 4096, .maxAtlasDimension = 8192};
     const auto entry = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&operation](const auto &candidate) {
         return candidate.id == operation.id;
@@ -1445,9 +1337,6 @@ QJsonObject VirtualSessionTransport::topologyPreview(const QJsonObject &record, 
         return RemoteTopologyProtocol::error(parsed->id, u"limit"_s);
     if (!adding && (entry == snapshot->outputs.cend() || entry->output.backendKey.isEmpty()))
         return RemoteTopologyProtocol::error(parsed->id, u"stale-output"_s);
-    if (selectingPrimary && std::any_of(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [this](const auto &candidate) {
-        return candidate.output.physical || !m_handle || candidate.output.owner != m_handle->id;
-    })) return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
     if (m_preview && m_preview->id == parsed->id && m_preview->generation == snapshot->generation
         && m_preview->revision == snapshot->revision && m_preview->before == snapshot->outputs
         && m_preview->operations == parsed->draft.operations
@@ -1459,13 +1348,9 @@ QJsonObject VirtualSessionTransport::topologyPreview(const QJsonObject &record, 
     next.token = QUuid::createUuid().toString(QUuid::WithoutBraces);
     next.generation = snapshot->generation;
     next.revision = snapshot->revision;
-    const auto newOperation = mixedCreate
-        ? std::find_if(parsed->draft.operations.cbegin(), parsed->draft.operations.cend(), [](const auto &candidate) {
-            return candidate.kind == RemoteTopologyDraft::Operation::Kind::AddVirtual;
-        }) : parsed->draft.operations.cend();
-    const auto &selected = newOperation == parsed->draft.operations.cend() ? operation : *newOperation;
+    const auto &selected = operation;
     next.outputId = selected.id;
-    next.backendKey = (adding || mixedCreate)
+    next.backendKey = adding
         ? u"Virtual-krdp-added-"_s + QUuid::createUuid().toString(QUuid::WithoutBraces)
         : entry->output.backendKey;
     next.kind = selected.kind;
@@ -1475,7 +1360,6 @@ QJsonObject VirtualSessionTransport::topologyPreview(const QJsonObject &record, 
     next.operations = parsed->draft.operations;
     next.before = proposal.before;
     next.after = proposal.after;
-    next.mixedCreate = mixedCreate;
     if (movingBatch) {
         for (const auto &move : parsed->draft.operations) {
             const auto target = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&move](const auto &candidate) {
@@ -1487,39 +1371,7 @@ QJsonObject VirtualSessionTransport::topologyPreview(const QJsonObject &record, 
             next.batchTargets.append({target->output.backendKey, move.position});
         }
     }
-    if (mixed) {
-        for (const auto &change : parsed->draft.operations) {
-            if (change.kind == RemoteTopologyDraft::Operation::Kind::AddVirtual) continue;
-            const bool newPrimary = mixedCreate && change.kind == RemoteTopologyDraft::Operation::Kind::SetPrimary
-                && change.id == next.outputId;
-            const auto target = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&change](const auto &candidate) {
-                return candidate.id == change.id;
-            });
-            if (!newPrimary && target == snapshot->outputs.cend())
-                return RemoteTopologyProtocol::error(parsed->id, u"stale-output"_s);
-            ConsoleWorkerWire::MixedOperation wire;
-            wire.output = newPrimary ? next.backendKey : target->output.backendKey;
-            switch (change.kind) {
-            case RemoteTopologyDraft::Operation::Kind::Move:
-                wire.kind = ConsoleWorkerWire::MixedOperation::Kind::Move;
-                wire.globalLogical = change.position;
-                break;
-            case RemoteTopologyDraft::Operation::Kind::Resize:
-                wire.kind = ConsoleWorkerWire::MixedOperation::Kind::Resize;
-                wire.pixels = change.pixels;
-                wire.scale = change.scale;
-                break;
-            case RemoteTopologyDraft::Operation::Kind::SetPrimary:
-                wire.kind = ConsoleWorkerWire::MixedOperation::Kind::Primary;
-                break;
-            case RemoteTopologyDraft::Operation::Kind::AddVirtual:
-            case RemoteTopologyDraft::Operation::Kind::Remove:
-                return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-            }
-            next.mixedOperations.append(wire);
-        }
-    }
-    if (adding || mixedCreate) {
+    if (adding) {
         const auto created = std::find_if(next.after.begin(), next.after.end(), [&next](const auto &candidate) {
             return candidate.id == next.outputId;
         });
@@ -1533,77 +1385,14 @@ QJsonObject VirtualSessionTransport::topologyPreview(const QJsonObject &record, 
         {m_preview->before, m_preview->after, {}}, *snapshot);
 }
 
-QJsonObject VirtualSessionTransport::topologyFitPreview(const QJsonObject &record, std::optional<quint32> uid)
-{
-    const auto parsed = RemoteTopologyProtocol::fitPreviewRequest(record);
-    const auto id = record.value(u"id"_s).toString().left(64);
-    if (!parsed) return RemoteTopologyProtocol::error(id, u"invalid"_s);
-    if (!authorized(uid) || !m_handle) return RemoteTopologyProtocol::error(parsed->id, u"not-owner"_s);
-    if (!m_experimentalMultiResize || !m_topologyResolve || !m_endpoint)
-        return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-    if (!m_positionId.isEmpty() || !m_addId.isEmpty() || !m_removeId.isEmpty()
-        || !m_topologyResizeId.isEmpty() || !m_resizeId.isEmpty())
-        return RemoteTopologyProtocol::error(parsed->id, u"busy"_s);
-    const auto snapshot = m_topologyResolve(*m_handle);
-    if (!snapshot) return RemoteTopologyProtocol::error(parsed->id, u"capture-failed"_s);
-    if (parsed->generation != snapshot->generation) return RemoteTopologyProtocol::error(parsed->id, u"stale-generation"_s);
-    if (parsed->expectedRevision != snapshot->revision) return RemoteTopologyProtocol::error(parsed->id, u"stale-revision"_s);
-    RemoteTopologyDraft::Request base;
-    base.generation = snapshot->generation;
-    base.expectedRevision = snapshot->revision;
-    base.owner = m_handle->id;
-    const RemoteTopologyDraft::Capabilities caps{.moveVirtual = true, .resizeVirtual = true,
-        .maxOutputs = 16, .maxOutputDimension = 4096, .maxAtlasDimension = 8192};
-    const auto fit = RemoteTopologyFit::plan(*snapshot, caps, base, parsed->output,
-        parsed->pixels, parsed->scale, parsed->relations);
-    if (!fit.valid()) return RemoteTopologyProtocol::error(parsed->id, fit.error);
-    const auto selected = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&parsed](const auto &entry) {
-        return entry.id == parsed->output;
-    });
-    if (selected == snapshot->outputs.cend() || selected->output.physical || selected->output.owner != m_handle->id
-        || selected->output.backendKey.isEmpty()) return RemoteTopologyProtocol::error(parsed->id, u"stale-output"_s);
-    PendingPreview next;
-    next.id = parsed->id;
-    next.token = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    next.generation = snapshot->generation;
-    next.revision = snapshot->revision;
-    next.outputId = parsed->output;
-    next.backendKey = selected->output.backendKey;
-    next.kind = RemoteTopologyDraft::Operation::Kind::Resize;
-    next.pixels = parsed->pixels;
-    next.scale = parsed->scale;
-    next.operations = fit.request.operations;
-    next.before = fit.proposal.before;
-    next.after = fit.proposal.after;
-    next.managedFit = true;
-    const auto backendKey = [snapshot](const QString &stableId) -> QString {
-        const auto found = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&stableId](const auto &entry) {
-            return entry.id == stableId;
-        });
-        return found == snapshot->outputs.cend() ? QString{} : found->output.backendKey;
-    };
-    for (const auto &relation : parsed->relations) {
-        const auto parent = backendKey(relation.parent);
-        const auto child = backendKey(relation.child);
-        if (parent.isEmpty() || child.isEmpty()) return RemoteTopologyProtocol::error(parsed->id, u"stale-output"_s);
-        next.fitRelations.append({parent, child, quint8(relation.edge), relation.offset});
-    }
-    next.age.start();
-    m_preview = std::move(next);
-    return RemoteTopologyProtocol::previewReply(parsed->id, m_preview->token,
-        {m_preview->before, m_preview->after, {}}, *snapshot);
-}
-
 QJsonObject VirtualSessionTransport::topologyCommit(const QJsonObject &record, std::optional<quint32> uid)
 {
     const auto parsed = RemoteTopologyProtocol::commitRequest(record);
     const auto id = record.value(u"id"_s).toString().left(64);
     if (!parsed) return RemoteTopologyProtocol::error(id, u"invalid"_s);
     if (!authorized(uid) || !m_handle) return RemoteTopologyProtocol::error(parsed->id, u"not-owner"_s);
-    if (m_positionId == parsed->id || m_addId == parsed->id || m_removeId == parsed->id
-        || m_topologyResizeId == parsed->id) return {};
-    if (!m_positionId.isEmpty() || !m_addId.isEmpty() || !m_removeId.isEmpty()
-        || !m_topologyResizeId.isEmpty() || !m_resizeId.isEmpty())
+    if (m_positionId == parsed->id || m_addId == parsed->id || m_removeId == parsed->id) return {};
+    if (!m_positionId.isEmpty() || !m_addId.isEmpty() || !m_removeId.isEmpty() || !m_resizeId.isEmpty())
         return RemoteTopologyProtocol::error(parsed->id, u"busy"_s);
     if (!m_preview || !m_preview->age.isValid() || m_preview->age.elapsed() >= RemoteTopologyProtocol::PreviewLifetimeMs
         || parsed->id != m_preview->id || parsed->token != m_preview->token)
@@ -1617,109 +1406,6 @@ QJsonObject VirtualSessionTransport::topologyCommit(const QJsonObject &record, s
     if (snapshot->generation != proposal.generation) return RemoteTopologyProtocol::error(parsed->id, u"stale-generation"_s);
     if (snapshot->revision != proposal.revision) return RemoteTopologyProtocol::error(parsed->id, u"stale-revision"_s);
     if (snapshot->outputs != proposal.before) return RemoteTopologyProtocol::error(parsed->id, u"stale-revision"_s);
-    if (proposal.mixedCreate) {
-        const auto created = std::find_if(proposal.after.cbegin(), proposal.after.cend(), [&proposal](const auto &entry) {
-            return entry.id == proposal.outputId;
-        });
-        if (!m_experimentalMixed || !m_endpoint || m_nextResizeId == std::numeric_limits<quint64>::max()
-            || proposal.after.size() != proposal.before.size() + 1
-            || proposal.mixedOperations.isEmpty() || proposal.mixedOperations.size() > 15
-            || created == proposal.after.cend() || created->output.backendKey != proposal.backendKey
-            || created->output.owner != m_handle->id || created->output.physical
-            || !VirtualResize::validRequest(proposal.pixels, proposal.scale))
-            return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-        m_topologyResizeId = parsed->id;
-        m_topologyResizeWorkerId = ++m_nextResizeId;
-        m_topologyResizeBinding = m_controlGeneration;
-        m_topologyResizeGeneration = proposal.generation;
-        m_topologyResizeRevision = proposal.revision;
-        m_topologyResizeOutputId = proposal.outputId;
-        m_topologyResizeBackendKey = proposal.backendKey;
-        m_topologyResizeExpectedAfter = proposal.after;
-        m_topologyResizeExpectedChange = true;
-        m_topologyMixedCreatePending = true;
-        m_topologyResizeDeadline.start(40000); // Worker has 30 s for creation, apply and recapture.
-        const QPointer<VirtualSessionTransport> alive(this);
-        const bool sent = m_endpoint->mixedCreate({m_topologyResizeWorkerId, m_topologyResizeBinding,
-            proposal.backendKey, proposal.pixels, proposal.scale, proposal.position, proposal.mixedOperations});
-        if (!alive) return {};
-        if (!sent && m_topologyResizeId == parsed->id) {
-            clearTopologyResize();
-            return RemoteTopologyProtocol::error(parsed->id, u"capture-failed"_s);
-        }
-        return {};
-    }
-    if (!proposal.mixedOperations.isEmpty()) {
-        if (!m_experimentalMixed || !m_endpoint || m_nextResizeId == std::numeric_limits<quint64>::max()
-            || proposal.mixedOperations.size() < 2 || proposal.mixedOperations.size() > 16
-            || proposal.after.size() != proposal.before.size())
-            return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-        m_topologyResizeId = parsed->id;
-        m_topologyResizeWorkerId = ++m_nextResizeId;
-        m_topologyResizeBinding = m_controlGeneration;
-        m_topologyResizeGeneration = proposal.generation;
-        m_topologyResizeRevision = proposal.revision;
-        m_topologyResizeOutputId = proposal.outputId;
-        m_topologyResizeExpectedAfter = proposal.after;
-        m_topologyResizeExpectedChange = proposal.before != proposal.after;
-        m_topologyMixedPending = true;
-        m_topologyResizeDeadline.start();
-        const QPointer<VirtualSessionTransport> alive(this);
-        const bool sent = m_endpoint->mixed({m_topologyResizeWorkerId, m_topologyResizeBinding,
-            proposal.mixedOperations});
-        if (!alive) return {};
-        if (!sent && m_topologyResizeId == parsed->id) {
-            clearTopologyResize();
-            return RemoteTopologyProtocol::error(parsed->id, u"capture-failed"_s);
-        }
-        return {};
-    }
-    if (proposal.managedFit) {
-        if (!m_experimentalMultiResize || !m_endpoint || m_nextResizeId == std::numeric_limits<quint64>::max()
-            || proposal.after.size() != proposal.before.size() || !VirtualResize::validRequest(proposal.pixels, proposal.scale))
-            return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-        m_topologyResizeId = parsed->id;
-        m_topologyResizeWorkerId = ++m_nextResizeId;
-        m_topologyResizeBinding = m_controlGeneration;
-        m_topologyResizeGeneration = proposal.generation;
-        m_topologyResizeRevision = proposal.revision;
-        m_topologyResizeOutputId = proposal.outputId;
-        m_topologyResizeExpectedAfter = proposal.after;
-        m_topologyResizeExpectedChange = proposal.before != proposal.after;
-        m_topologyResizeDeadline.start();
-        const QPointer<VirtualSessionTransport> alive(this);
-        const bool sent = m_endpoint->managedFit({m_topologyResizeWorkerId, m_topologyResizeBinding,
-            proposal.backendKey, proposal.pixels, proposal.scale, proposal.fitRelations});
-        if (!alive) return {};
-        if (!sent && m_topologyResizeId == parsed->id) {
-            clearTopologyResize();
-            return RemoteTopologyProtocol::error(parsed->id, u"capture-failed"_s);
-        }
-        return {};
-    }
-    if (proposal.kind == RemoteTopologyDraft::Operation::Kind::SetPrimary) {
-        if (!m_experimentalPrimary || !m_endpoint || m_nextResizeId == std::numeric_limits<quint64>::max()
-            || proposal.after.size() != proposal.before.size())
-            return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-        m_topologyResizeId = parsed->id;
-        m_topologyResizeWorkerId = ++m_nextResizeId;
-        m_topologyResizeBinding = m_controlGeneration;
-        m_topologyResizeGeneration = proposal.generation;
-        m_topologyResizeRevision = proposal.revision;
-        m_topologyResizeOutputId = proposal.outputId;
-        m_topologyResizeExpectedAfter = proposal.after;
-        m_topologyResizeExpectedChange = proposal.before != proposal.after;
-        m_topologyPrimaryPending = true;
-        m_topologyResizeDeadline.start();
-        const QPointer<VirtualSessionTransport> alive(this);
-        const bool sent = m_endpoint->primary({m_topologyResizeWorkerId, m_topologyResizeBinding, proposal.backendKey});
-        if (!alive) return {};
-        if (!sent && m_topologyResizeId == parsed->id) {
-            clearTopologyResize();
-            return RemoteTopologyProtocol::error(parsed->id, u"capture-failed"_s);
-        }
-        return {};
-    }
     if (!proposal.batchTargets.isEmpty()) {
         if (proposal.kind != RemoteTopologyDraft::Operation::Kind::Move || !m_endpoint
             || proposal.batchTargets.size() < 2 || proposal.batchTargets.size() > snapshot->outputs.size()
@@ -1797,36 +1483,6 @@ QJsonObject VirtualSessionTransport::topologyCommit(const QJsonObject &record, s
         }
         return {};
     }
-    if (proposal.kind == RemoteTopologyDraft::Operation::Kind::Resize) {
-        if (!m_experimentalMultiResize || !m_endpoint || m_nextResizeId == std::numeric_limits<quint64>::max()
-            || proposal.after.size() != proposal.before.size()
-            || !VirtualResize::validRequest(proposal.pixels, proposal.scale))
-            return RemoteTopologyProtocol::error(parsed->id, u"unsupported"_s);
-        const auto found = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&proposal](const auto &entry) {
-            return entry.id == proposal.outputId;
-        });
-        if (found == snapshot->outputs.cend() || found->output.backendKey != proposal.backendKey
-            || found->output.owner != m_handle->id || found->output.physical)
-            return RemoteTopologyProtocol::error(parsed->id, u"stale-output"_s);
-        m_topologyResizeId = parsed->id;
-        m_topologyResizeWorkerId = ++m_nextResizeId;
-        m_topologyResizeBinding = m_controlGeneration;
-        m_topologyResizeGeneration = proposal.generation;
-        m_topologyResizeRevision = proposal.revision;
-        m_topologyResizeOutputId = proposal.outputId;
-        m_topologyResizeExpectedAfter = proposal.after;
-        m_topologyResizeExpectedChange = proposal.before != proposal.after;
-        m_topologyResizeDeadline.start();
-        const QPointer<VirtualSessionTransport> alive(this);
-        const bool sent = m_endpoint->resize({m_topologyResizeWorkerId, m_topologyResizeBinding,
-            proposal.backendKey, proposal.pixels, proposal.scale});
-        if (!alive) return {};
-        if (!sent && m_topologyResizeId == parsed->id) {
-            clearTopologyResize();
-            return RemoteTopologyProtocol::error(parsed->id, u"capture-failed"_s);
-        }
-        return {};
-    }
     const auto found = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&proposal](const auto &entry) {
         return entry.id == proposal.outputId;
     });
@@ -1889,7 +1545,7 @@ QJsonObject VirtualSessionTransport::addVirtualResult(const ConsoleWorkerWire::A
     if (added == snapshot->outputs.cend() || oldIds.contains(added->id) || added->output != expected)
         return RemoteTopologyProtocol::error(id, u"partial"_s);
     return {{u"type"_s, u"topology-result"_s}, {u"v"_s, 1}, {u"id"_s, id}, {u"ok"_s, true},
-        {u"topology"_s, RemoteTopologyProtocol::retainedReadOnly(id, *snapshot, m_experimentalMultiResize, m_experimentalPrimary, m_experimentalMixed)}};
+        {u"topology"_s, readOnlyTopology(id, *snapshot)}};
 }
 
 QJsonObject VirtualSessionTransport::removeVirtualResult(const ConsoleWorkerWire::RemoveVirtualResult &result,
@@ -1912,7 +1568,7 @@ QJsonObject VirtualSessionTransport::removeVirtualResult(const ConsoleWorkerWire
             return entry.output.backendKey == backendKey;
         })) return RemoteTopologyProtocol::error(id, u"partial"_s);
     return {{u"type"_s, u"topology-result"_s}, {u"v"_s, 1}, {u"id"_s, id}, {u"ok"_s, true},
-        {u"topology"_s, RemoteTopologyProtocol::retainedReadOnly(id, *snapshot, m_experimentalMultiResize, m_experimentalPrimary, m_experimentalMixed)}};
+        {u"topology"_s, readOnlyTopology(id, *snapshot)}};
 }
 
 QJsonObject VirtualSessionTransport::positionResult(const ConsoleWorkerWire::PositionResult &result,
@@ -1945,67 +1601,7 @@ QJsonObject VirtualSessionTransport::positionResult(const ConsoleWorkerWire::Pos
     if (!batch && (found == snapshot->outputs.cend() || found->output.logicalGeometry.topLeft() != target))
         return RemoteTopologyProtocol::error(id, u"partial"_s);
     return {{u"type"_s, u"topology-result"_s}, {u"v"_s, 1}, {u"id"_s, id}, {u"ok"_s, true},
-        {u"topology"_s, RemoteTopologyProtocol::retainedReadOnly(id, *snapshot, m_experimentalMultiResize, m_experimentalPrimary, m_experimentalMixed)}};
-}
-
-QJsonObject VirtualSessionTransport::topologyResizeResult(const ConsoleWorkerWire::ResizeResult &result,
-    std::optional<quint32> uid)
-{
-    if (m_topologyResizeId.isEmpty() || result.requestId != m_topologyResizeWorkerId
-        || result.generation != m_topologyResizeBinding) return {};
-    const QString id = m_topologyResizeId;
-    const QString generation = m_topologyResizeGeneration;
-    const quint64 revision = m_topologyResizeRevision;
-    const QString outputId = m_topologyResizeOutputId;
-    const QString backendKey = m_topologyResizeBackendKey;
-    const auto expectedAfter = m_topologyResizeExpectedAfter;
-    const bool expectedChange = m_topologyResizeExpectedChange;
-    const bool mixedCreate = m_topologyMixedCreatePending;
-    const bool current = authorized(uid) && m_handle && m_controlGeneration == result.generation;
-    clearTopologyResize();
-    if (!current) return {};
-    if (!result.error.isEmpty()) return RemoteTopologyProtocol::error(id, u"partial"_s);
-    const auto snapshot = m_topologyResolve ? m_topologyResolve(*m_handle) : std::nullopt;
-    if (!snapshot || snapshot->generation != generation || snapshot->revision < revision)
-        return RemoteTopologyProtocol::error(id, u"capture-failed"_s);
-    if (mixedCreate) {
-        if (snapshot->revision != revision + 1 || snapshot->outputs.size() != expectedAfter.size())
-            return RemoteTopologyProtocol::error(id, u"partial"_s);
-        QSet<QString> oldIds;
-        const RemoteTopologyCatalog::Entry *expectedNew = nullptr;
-        for (const auto &entry : expectedAfter) {
-            if (entry.id == outputId) {
-                if (expectedNew) return RemoteTopologyProtocol::error(id, u"partial"_s);
-                expectedNew = &entry;
-                continue;
-            }
-            oldIds.insert(entry.id);
-            const auto found = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&entry](const auto &candidate) {
-                return candidate.id == entry.id;
-            });
-            if (found == snapshot->outputs.cend() || *found != entry)
-                return RemoteTopologyProtocol::error(id, u"partial"_s);
-        }
-        const auto newOutput = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&backendKey](const auto &entry) {
-            return entry.output.backendKey == backendKey;
-        });
-        if (!expectedNew || expectedNew->output.backendKey != backendKey
-            || newOutput == snapshot->outputs.cend() || oldIds.contains(newOutput->id)
-            || newOutput->output != expectedNew->output)
-            return RemoteTopologyProtocol::error(id, u"partial"_s);
-        return {{u"type"_s, u"topology-result"_s}, {u"v"_s, 1}, {u"id"_s, id}, {u"ok"_s, true},
-            {u"topology"_s, RemoteTopologyProtocol::retainedReadOnly(id, *snapshot,
-                m_experimentalMultiResize, m_experimentalPrimary, m_experimentalMixed)}};
-    }
-    if (snapshot->outputs != expectedAfter || snapshot->revision != revision + (expectedChange ? 1 : 0))
-        return RemoteTopologyProtocol::error(id, u"partial"_s);
-    const auto found = std::find_if(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [&outputId](const auto &entry) {
-        return entry.id == outputId;
-    });
-    if (found == snapshot->outputs.cend() || found->output.physical)
-        return RemoteTopologyProtocol::error(id, u"partial"_s);
-    return {{u"type"_s, u"topology-result"_s}, {u"v"_s, 1}, {u"id"_s, id}, {u"ok"_s, true},
-        {u"topology"_s, RemoteTopologyProtocol::retainedReadOnly(id, *snapshot, m_experimentalMultiResize, m_experimentalPrimary, m_experimentalMixed)}};
+        {u"topology"_s, readOnlyTopology(id, *snapshot)}};
 }
 
 QJsonObject VirtualSessionTransport::topologyFrame(const VideoFrame &frame, std::optional<quint32> uid)
@@ -2020,7 +1616,7 @@ QJsonObject VirtualSessionTransport::topologyFrame(const VideoFrame &frame, std:
     for (const auto &entry : snapshot->outputs) if (entry.output.owner != m_handle->id) return {};
     const QString id = m_topologyId;
     clearTopology();
-    return RemoteTopologyProtocol::retainedReadOnly(id, *snapshot, m_experimentalMultiResize, m_experimentalPrimary, m_experimentalMixed);
+    return readOnlyTopology(id, *snapshot);
 }
 
 QJsonObject VirtualSessionTransport::requestResize(const QJsonObject &record, std::optional<quint32> uid)
@@ -2032,7 +1628,7 @@ QJsonObject VirtualSessionTransport::requestResize(const QJsonObject &record, st
     // An in-flight ID denotes the original operation. Retrying it must not
     // deliver an early failure followed by a contradictory eventual success.
     if (m_resizeId == id) return {};
-    if (!m_resizeId.isEmpty() || !m_topologyResizeId.isEmpty())
+    if (!m_resizeId.isEmpty())
         return VirtualResizeProtocol::reply(id, u"virtual resize already pending"_s);
     if (m_nextResizeId == std::numeric_limits<quint64>::max())
         return VirtualResizeProtocol::reply(id, u"virtual resize request sequence exhausted"_s);
@@ -2119,8 +1715,7 @@ QJsonObject VirtualSessionTransport::request(const QJsonObject &record, std::opt
                 && std::all_of(snapshot->outputs.cbegin(), snapshot->outputs.cend(), [this](const auto &entry) {
                     return entry.output.owner == m_handle->id;
                 }))
-                return RemoteTopologyProtocol::retainedReadOnly(*id, *snapshot,
-                    m_experimentalMultiResize, m_experimentalPrimary, m_experimentalMixed);
+                return readOnlyTopology(*id, *snapshot);
         }
         m_topologyId = *id;
         m_topologyBinding = m_controlGeneration;
@@ -2131,7 +1726,8 @@ QJsonObject VirtualSessionTransport::request(const QJsonObject &record, std::opt
     if (record.value(u"type"_s) == u"topology-preview"_s) {
         return topologyPreview(record, uid);
     }
-    if (record.value(u"type"_s) == u"topology-fit-preview"_s) return topologyFitPreview(record, uid);
+    if (record.value(u"type"_s) == u"topology-fit-preview"_s) // managed Fit is offered by the Console broker only
+        return RemoteTopologyProtocol::error(record.value(u"id"_s).toString().left(64), u"unsupported"_s);
     if (record.value(u"type"_s) == u"topology-commit"_s) return topologyCommit(record, uid);
     if (record.value(u"type"_s) == u"virtual-resize"_s) return requestResize(record, uid);
     if (record.value(u"type"_s) == u"chroma"_s) {

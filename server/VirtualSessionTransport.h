@@ -139,16 +139,13 @@ private:
     QJsonObject resizeResult(const ConsoleWorkerWire::ResizeResult &, std::optional<quint32> uid);
     QJsonObject topologyFrame(const VideoFrame &, std::optional<quint32> uid);
     QJsonObject topologyPreview(const QJsonObject &, std::optional<quint32> uid);
-    QJsonObject topologyFitPreview(const QJsonObject &, std::optional<quint32> uid);
     QJsonObject topologyCommit(const QJsonObject &, std::optional<quint32> uid);
     QJsonObject positionResult(const ConsoleWorkerWire::PositionResult &, std::optional<quint32> uid, bool batch = false);
     QJsonObject addVirtualResult(const ConsoleWorkerWire::AddVirtualResult &, std::optional<quint32> uid);
     QJsonObject removeVirtualResult(const ConsoleWorkerWire::RemoveVirtualResult &, std::optional<quint32> uid);
-    QJsonObject topologyResizeResult(const ConsoleWorkerWire::ResizeResult &, std::optional<quint32> uid);
     void clearPosition();
     void clearAdd();
     void clearRemove();
-    void clearTopologyResize();
     void clearTopology();
     void clearResize();
     void stopMicrophone();
@@ -226,7 +223,6 @@ private:
     QTimer m_positionDeadline;
     QTimer m_addDeadline;
     QTimer m_removeDeadline;
-    QTimer m_topologyResizeDeadline;
     struct PendingPreview {
         QString id;
         QString token;
@@ -240,10 +236,6 @@ private:
         qreal scale = 1.0;
         QVector<RemoteTopologyDraft::Operation> operations;
         QVector<ConsoleWorkerWire::PositionTarget> batchTargets;
-        QVector<ConsoleWorkerWire::MixedOperation> mixedOperations;
-        bool mixedCreate = false;
-        bool managedFit = false;
-        QVector<ConsoleWorkerWire::FitRelation> fitRelations;
         QVector<RemoteTopologyCatalog::Entry> before;
         QVector<RemoteTopologyCatalog::Entry> after;
         QElapsedTimer age;
@@ -277,21 +269,6 @@ private:
     quint64 m_removeRevision = 0;
     QString m_removeBackendKey;
     QVector<RemoteTopologyCatalog::Entry> m_removeExpectedAfter;
-    QString m_topologyResizeId;
-    quint64 m_topologyResizeWorkerId = 0;
-    quint64 m_topologyResizeBinding = 0;
-    QString m_topologyResizeGeneration;
-    quint64 m_topologyResizeRevision = 0;
-    QString m_topologyResizeOutputId;
-    QString m_topologyResizeBackendKey;
-    QVector<RemoteTopologyCatalog::Entry> m_topologyResizeExpectedAfter;
-    bool m_topologyResizeExpectedChange = false;
-    bool m_topologyPrimaryPending = false;
-    bool m_topologyMixedPending = false;
-    bool m_topologyMixedCreatePending = false;
-    bool m_experimentalMultiResize = false;
-    bool m_experimentalPrimary = false;
-    bool m_experimentalMixed = false;
     QString m_topologyId;
     quint64 m_topologyBinding = 0;
     QString m_resizeId;
