@@ -545,7 +545,6 @@ void ConsoleWorkerWireTest::roundTripsEncodedFrame()
     sent.data = "main";
     sent.aux = "aux";
     sent.isKeyFrame = true;
-    sent.auxIsKeyFrame = true;
     sent.monitorIndex = 1; // Must index `monitors` (AUD-C-10 bounds check).
     sent.monitors = {{QRect(0, 0, 1920, 1080), true}, {QRect(1920, 0, 1920, 1080), false}};
     Deframer deframer;
@@ -558,7 +557,6 @@ void ConsoleWorkerWireTest::roundTripsEncodedFrame()
     QCOMPARE(received->data, sent.data);
     QCOMPARE(received->aux, sent.aux);
     QCOMPARE(received->isKeyFrame, sent.isKeyFrame);
-    QCOMPARE(received->auxIsKeyFrame, sent.auxIsKeyFrame);
     QCOMPARE(received->monitorIndex, sent.monitorIndex);
     QCOMPARE(received->monitors, sent.monitors);
     QVERIFY(!received->codec); // unknown stays unknown

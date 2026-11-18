@@ -191,10 +191,8 @@ void copyAuxIfSupported(VideoFrame &frame, const Packet &packet)
 {
     if constexpr (requires(const Packet &p) {
                       p.aux();
-                      p.auxIsKey();
                   }) {
         frame.aux = packet.aux();
-        frame.auxIsKeyFrame = packet.auxIsKey();
     }
 }
 

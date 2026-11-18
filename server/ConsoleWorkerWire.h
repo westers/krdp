@@ -99,7 +99,7 @@ namespace KRdp::ConsoleWorkerWire
 // announced to the client (an empty CLIPRDR Format List) and, with nothing announced, does nothing. Nothing else changes; 22 is not accepted
 // (paired broker and worker, installed together).
 // 24 (OPT-084): the dead FileProgress record (worker -> broker; nothing ever consumed it) and the broker's unused Input dispatch for worker records are
-// gone, so the Kind numbers after FileCancel shift down by one. The Error record's payload may now start with EncoderFailedError: the worker's encoder gave
+// gone, so the Kind numbers after FileCancel shift down by one, and the Frame record no longer carries the write-only auxIsKeyFrame flag. The Error record's payload may now start with EncoderFailedError: the worker's encoder gave
 // up for good, and the broker tells the client (KRDPCTL `session-end`, reason `encoder-failed`) before the session ends. 23 is not accepted (paired broker
 // and worker, installed together).
 constexpr quint16 ProtocolVersion = 24;
@@ -2667,7 +2667,7 @@ inline QByteArray frame(const VideoFrame &video)
     QByteArray payload;
     QDataStream stream(&payload, QIODevice::WriteOnly);
     stream.setByteOrder(QDataStream::BigEndian);
-    stream << video.size << video.data << video.aux << video.isKeyFrame << video.auxIsKeyFrame << qint32(video.monitorIndex) << quint32(video.monitors.size());
+    stream << video.size << video.data << video.aux << video.isKeyFrame << qint32(video.monitorIndex) << quint32(video.monitors.size());
     for (const VideoMonitor &monitor : video.monitors) {
         stream << monitor.geometry << monitor.primary;
     }
@@ -2685,7 +2685,7 @@ inline std::optional<VideoFrame> videoFrame(const Record &record)
     VideoFrame video;
     qint32 monitorIndex = 0;
     quint32 count = 0;
-    stream >> video.size >> video.data >> video.aux >> video.isKeyFrame >> video.auxIsKeyFrame >> monitorIndex >> count;
+    stream >> video.size >> video.data >> video.aux >> video.isKeyFrame >> monitorIndex >> count;
     // The worker runs as another user; its sizes and indices index broker
     // arrays and size encoder surfaces (AUD-C-10). Reject anything outside
     // the limits a capture can legitimately produce.

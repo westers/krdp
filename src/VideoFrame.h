@@ -37,10 +37,6 @@ struct VideoFrame {
      */
     QByteArray aux;
     /**
-     * Informational (the aux is the next picture of the same H.264 stream; `isKeyFrame` is the one that matters).
-     */
-    bool auxIsKeyFrame = false;
-    /**
      * Whether the packet contains all the information
      */
     bool isKeyFrame;
