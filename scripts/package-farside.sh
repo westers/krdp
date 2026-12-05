@@ -138,7 +138,13 @@ kwin_version=$(dpkg-query -W -f='${Version}' libkwin6)
 }
 rm -rf "${build:?}/kwin-sdk" "${build:?}/kwin-capture-build"
 mkdir -p "$build/kwin-sdk"
-(cd "$build/kwin-sdk" && apt-get download "kwin-dev=$kwin_version")
+# FARSIDE_KWIN_DEV_DEB_DIR: optional directory holding the exact kwin-dev deb for
+# $kwin_version (use when the archive no longer serves that version). Default: apt-get download.
+if [[ -n ${FARSIDE_KWIN_DEV_DEB_DIR:-} ]]; then
+    cp -- "$FARSIDE_KWIN_DEV_DEB_DIR"/kwin-dev_*"${kwin_version#*:}"_*.deb "$build/kwin-sdk/"
+else
+    (cd "$build/kwin-sdk" && apt-get download "kwin-dev=$kwin_version")
+fi
 mapfile -t kwin_sdks < <(find "$build/kwin-sdk" -maxdepth 1 -name '*.deb')
 [[ ${#kwin_sdks[@]} == 1 && $(dpkg-deb -f "${kwin_sdks[0]}" Version) == "$kwin_version" ]]
 dpkg-deb -x "${kwin_sdks[0]}" "$build/kwin-sdk/root"
