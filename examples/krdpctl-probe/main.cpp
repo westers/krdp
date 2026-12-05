@@ -1742,6 +1742,8 @@ bool applySettings(rdpSettings *s, const QString &host, int port, const QString 
     // KRDP: TLS only, NLA off, credentials checked in its PostConnect.
     ok &= freerdp_settings_set_bool(s, FreeRDP_TlsSecurity, TRUE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_NlaSecurity, FALSE);
+    // FreeRDP 3.32+ defaults ExtSecurity to TRUE and would offer HYBRID_EX (NLA) anyway.
+    ok &= freerdp_settings_set_bool(s, FreeRDP_ExtSecurity, FALSE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_RdpSecurity, FALSE);
     // Neither IgnoreCertificate (skips the callback, prints nothing) nor
     // AutoAcceptCertificate (accepts before the callback, with libfreerdp's

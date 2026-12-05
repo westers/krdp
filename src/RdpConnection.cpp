@@ -1437,6 +1437,11 @@ void RdpConnection::initialize()
     freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, false);
     freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, true);
     freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, false);
+    // FreeRDP 3.32 made ExtSecurity (RDP_NEG_REQ HYBRID_EX) default TRUE and the server
+    // prefers it over TLS, so a client that offers it (every FreeRDP 3.32+ client, which also
+    // defaults it on) got CredSSP/NTLM against an empty SAM: "Logon failed 0x00020014".
+    // KRDP checks credentials in PostConnect after plain TLS; NLA in any form stays off.
+    freerdp_settings_set_bool(settings, FreeRDP_ExtSecurity, false);
 
     freerdp_settings_set_uint32(settings, FreeRDP_OsMajorType, OSMAJORTYPE_UNIX);
     // PSEUDO_XSERVER is apparently required for things to work properly.
