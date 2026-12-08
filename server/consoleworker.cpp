@@ -3775,7 +3775,7 @@ private:
     QPoint m_workspaceOrigin;
     QSet<QScreen *> m_watchedScreens;
     QTimer m_multiSettle;
-    // Safety net behind AbstractSession::resumeStreaming(): a resumed workspace capture that is not running
+    // Safety net behind PlasmaScreencastV1Session::resumeStreaming(): a resumed workspace capture that is not running
     // after a few seconds is resumed once more (never a loop) and said so, instead of freezing the picture.
     QTimer m_resumeProbe;
     bool m_resumeProbeRetried = false;

@@ -30,6 +30,8 @@ struct TcpInfo {
 
 namespace Platform
 {
+// Both are callable from any thread. An invalid socket or a failed query gives "unknown"
+// (-1 / nullopt), never zeros.
 /** Bytes still held for the socket (unsent plus unacknowledged), or -1 when unknown. */
 KRDP_EXPORT qint64 socketQueuedBytes(qintptr socket);
 KRDP_EXPORT std::optional<TcpInfo> tcpInfo(qintptr socket);

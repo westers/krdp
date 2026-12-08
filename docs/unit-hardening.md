@@ -45,7 +45,7 @@ capture process that cannot be tested here. The virtual host starts no child (it
 | Creates `<runtime>/<id>` 0700 and `chown`s it to the worker's uid; removes it afterwards | `server/ConsoleHostController.cpp:894-895,765` |
 | Worker socket in that directory, mode 0777 (`WorldAccessOption`) | `server/ConsoleWorkerEndpoint.cpp:77` |
 | Writes the world-readable public snapshot `/var/lib/farside-public` (0755, atomic rename); ExecStartPre `farside-host-settings-helper --publish console` does the same | `server/BrokerHostPublicSnapshot.cpp:121`, `consolehost.cpp:195` |
-| Encoder probe opens `/dev/dri` render nodes (VAAPI trial encodes) and may load Mesa/NVIDIA userspace drivers | `consolehost.cpp:181`, `src/EncoderSupport.cpp:91-99` |
+| Encoder probe opens `/dev/dri` render nodes (VAAPI trial encodes) and may load Mesa/NVIDIA userspace drivers | `consolehost.cpp:181`, `src/platform/linux/EncoderProbeLinux.cpp:178-251` |
 | `RuntimeDirectory=farside-console` (0711), watchdog pings over `NOTIFY_SOCKET` | unit file |
 
 Worker, as the **user**, in the same cgroup: Wayland/D-Bus (AF_UNIX), PipeWire, DRM render nodes, v4l2 loopback, `kscreen-doctor`
@@ -77,7 +77,7 @@ PAM keeper, setuid to the user, cgroup reads. It is **not** sandboxed here (sect
 |---|---|---|---|---|
 | `NoNewPrivileges=yes` | ADDED | ADDED | Brokers are root, so a setuid-root exec gains nothing it lacks (`unix_chkpwd` is run by root, or not at all because pam_unix reads shadow directly as root). The only programs started below the host are the non-setuid worker and `kscreen-doctor` (`consoleworker.cpp:1529`). The worker inheriting the flag blocks setuid-root escalation from a compromised worker. Unprovable: a site-specific PAM module that execs a setuid helper from a non-root context (none can run as non-root here: PAM is in the root process). | `NoNewPrivileges=no` |
 | `LockPersonality=yes` | ADDED | ADDED | Nothing calls `personality(2)`; the worker is native. | `LockPersonality=no` |
-| `RestrictRealtime=yes` | ADDED | ADDED | No direct `sched_setscheduler`/`SCHED_FIFO` in `src/` or `server/` (grep). The worker's PipeWire threads (`src/PipeWireMicrophone.cpp:169` etc.) get realtime, if at all, through rtkit over D-Bus, which this filter does not touch; the worker has `RLIMIT_RTPRIO` 0 anyway (no pam_limits for a broker-spawned process). | `RestrictRealtime=no` |
+| `RestrictRealtime=yes` | ADDED | ADDED | No direct `sched_setscheduler`/`SCHED_FIFO` in `src/` or `server/` (grep). The worker's PipeWire threads (`src/platform/linux/PipeWireMicrophone.cpp:169` etc.) get realtime, if at all, through rtkit over D-Bus, which this filter does not touch; the worker has `RLIMIT_RTPRIO` 0 anyway (no pam_limits for a broker-spawned process). | `RestrictRealtime=no` |
 | `RestrictSUIDSGID=yes` | ADDED | ADDED | No code creates setuid/setgid files: modes in `ServerCertificate.cpp`, `HostFileStaging.h`, `ConsoleHostController.cpp:894`, `VirtualSessionBrokerLease.h:41` are 0600/0644/0700/0755. `unix_chkpwd` is executed, not created. | `RestrictSUIDSGID=no` |
 | `RestrictNamespaces=yes` | ADDED | ADDED | No `unshare`/`setns`/`CLONE_NEW*` in the brokers, the console worker or libKRdp. The only users are `virtualdeviceentry.cpp:129` and `bwrap` in `launch-virtual-session.sh`, both started by the **separate** session unit (S), never from a broker's cgroup. | `RestrictNamespaces=` (empty resets) |
 | `SystemCallArchitectures=native` | ADDED | ADDED | Everything is x86-64/native; the worker never runs 32-bit code. | `SystemCallArchitectures=` |

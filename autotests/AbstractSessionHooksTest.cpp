@@ -98,11 +98,18 @@ private Q_SLOTS:
         PipeWireCursor cursor;
         cursor.position = QPoint(3, 4);
         cursor.hotspot = QPoint(1, 2);
-        cursor.visible = false;
+        // Generic lambdas: the stock KPipeWire cursor has no `visible`, and stays visible.
+        bool expected = true;
+        [&expected](auto &c) {
+            if constexpr (requires { c.visible; }) {
+                c.visible = false;
+                expected = false;
+            }
+        }(cursor);
         const CursorSample sample = toCursorSample(cursor);
         QCOMPARE(sample.position, QPoint(3, 4));
         QCOMPARE(sample.hotspot, QPoint(1, 2));
-        QVERIFY(!sample.visible);
+        QCOMPARE(sample.visible, expected);
         QVERIFY(sample.texture.isNull());
         QVERIFY(CursorSample{}.visible);
     }

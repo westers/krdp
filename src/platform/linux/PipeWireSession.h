@@ -10,9 +10,15 @@
 
 namespace KRdp
 {
-inline CursorSample toCursorSample(const PipeWireCursor &cursor)
+/** \a cursor is a PipeWireCursor; a template so that `visible` is optional (stock KPipeWire lacks it). */
+template<typename Cursor>
+CursorSample toCursorSample(const Cursor &cursor)
 {
-    return CursorSample{cursor.position, cursor.hotspot, cursor.texture, cursor.visible};
+    CursorSample sample{cursor.position, cursor.hotspot, cursor.texture};
+    if constexpr (requires { cursor.visible; }) {
+        sample.visible = cursor.visible;
+    }
+    return sample;
 }
 
 /** An AbstractSession whose encoder is a local KPipeWire PipeWireEncodedStream. */
@@ -38,6 +44,8 @@ protected:
     void applyEncoderSettings(const CodecPolicy::EncoderSettings &settings, bool backendChanged) override;
     void applyChromaEnabled(bool enabled) override;
     void applyChromaPolicy(const ChromaPolicy &policy) override;
+    /// Starts the stopped stream again; one with no node reports error(), since start() would
+    /// only log and the picture would freeze with the connection up.
     void resumeStreaming() override;
 
 private:

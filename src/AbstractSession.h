@@ -71,7 +71,7 @@ public:
     /**
      * AVC444: the aux (chroma) stream's timing policy (OPT-045b, design §10) - motion gap, at-rest
      * refresh delay and maximum gap before a forced refresh, all in ms. Applied to the stream right
-     * away if one exists (stream() applies it at creation otherwise); a no-op against a KPipeWire
+     * away if one exists (PipeWireSession::stream() applies it at creation otherwise); a no-op against a KPipeWire
      * without AVC444.
      */
     void setChromaPolicy(const ChromaPolicy &policy);

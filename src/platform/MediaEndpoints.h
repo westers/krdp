@@ -44,9 +44,13 @@ class CameraSink
 public:
     virtual ~CameraSink() = default;
     virtual bool start(const QString &id, uint32_t width, uint32_t height, uint32_t fps, const QString &loopbackDevice = {}) = 0;
+    /** Decode outside the real-time callback and retain only the newest frame, to keep latency bounded. */
     virtual void writeMjpeg(const QByteArray &jpeg) = 0;
+    /** A local application has linked this source. The RDP session thread consumes this flag. */
     virtual bool captureRequested() const = 0;
+    /** The source exists on the host. Any thread. */
     virtual bool ready() const = 0;
+    /** Startup or producer failure, read by the session thread. */
     virtual QString error() const = 0;
     virtual bool consumerActive() const = 0;
 };
@@ -55,7 +59,10 @@ namespace Platform
 {
 // The factories never return null: a platform without a feature returns an endpoint whose start() fails.
 KRDP_EXPORT std::unique_ptr<AudioPlaybackSource> createAudioPlaybackSource();
-/** Stops and destroys \a source (null is fine) off the calling thread. */
+/**
+ * Stops and destroys \a source (null is fine) off the calling thread. Accepts only sources
+ * from createAudioPlaybackSource().
+ */
 KRDP_EXPORT void stopAudioPlaybackSource(std::unique_ptr<AudioPlaybackSource> source);
 KRDP_EXPORT bool waitForAudioStops(int msecs);
 KRDP_EXPORT std::unique_ptr<MicrophoneSink> createMicrophoneSink();
