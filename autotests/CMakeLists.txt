@@ -224,7 +224,7 @@ endif()
 find_program(PIPEWIRE_EXECUTABLE pipewire)
 if(PIPEWIRE_EXECUTABLE)
     add_executable(PipeWireMicrophoneTest PipeWireMicrophoneTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleMicrophoneSession.h ${KRDP_PLATFORM_DIR}/PipeWireMicrophone.cpp)
-    target_include_directories(PipeWireMicrophoneTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
+    target_include_directories(PipeWireMicrophoneTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR}/src ${CMAKE_SOURCE_DIR}/server)
     target_link_libraries(PipeWireMicrophoneTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui PkgConfig::PipeWire)
     target_compile_definitions(PipeWireMicrophoneTest PRIVATE
         KRDP_AUDIO_CONFIG_DIR="${CMAKE_SOURCE_DIR}/server"
@@ -893,7 +893,8 @@ target_link_libraries(RemoteCameraSetTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME RemoteCameraSetTest COMMAND RemoteCameraSetTest)
 
 add_executable(CameraPrerequisitesTest CameraPrerequisitesTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleCameraSession.h ${KRDP_PLATFORM_DIR}/PipeWireCamera.cpp)
+    ${CMAKE_SOURCE_DIR}/server/ConsoleCameraSession.h ${KRDP_PLATFORM_DIR}/PipeWireCamera.cpp
+    ${KRDP_PLATFORM_DIR}/CameraAvailabilityLinux.cpp)
 target_include_directories(CameraPrerequisitesTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_BINARY_DIR}/src)
 target_link_libraries(CameraPrerequisitesTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui PkgConfig::PipeWire)
 add_test(NAME CameraPrerequisitesTest COMMAND CameraPrerequisitesTest)
@@ -901,7 +902,8 @@ add_test(NAME CameraPrerequisitesTest COMMAND CameraPrerequisitesTest)
 add_executable(DeviceToggleLoopTest DeviceToggleLoopTest.cpp
     ${KRDP_PLATFORM_DIR}/PipeWireMicrophone.cpp
     ${KRDP_PLATFORM_DIR}/PipeWireCamera.cpp
-    ${KRDP_PLATFORM_DIR}/PipeWireAudioPlayback.cpp)
+    ${KRDP_PLATFORM_DIR}/PipeWireAudioPlayback.cpp
+    ${KRDP_PLATFORM_DIR}/CameraAvailabilityLinux.cpp)
 target_include_directories(DeviceToggleLoopTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR}/src)
 target_link_libraries(DeviceToggleLoopTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui PkgConfig::PipeWire)
 if(PIPEWIRE_EXECUTABLE)
@@ -923,6 +925,9 @@ target_include_directories(DeviceControlTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${C
 target_include_directories(DeviceControlTest SYSTEM PRIVATE ${FreeRDP_INCLUDE_DIR} ${WinPR_INCLUDE_DIR})
 target_link_libraries(DeviceControlTest PRIVATE Qt6::Test Qt6::Core KRdp)
 add_test(NAME DeviceControlTest COMMAND DeviceControlTest)
+add_executable(MediaEndpointsTest MediaEndpointsTest.cpp)
+target_link_libraries(MediaEndpointsTest PRIVATE Qt6::Test Qt6::Core KRdp)
+add_test(NAME MediaEndpointsTest COMMAND MediaEndpointsTest)
 # Devices end to end on 127.0.0.1 with krdpctl-probe's standard audio channels:
 # a stock client under StandardClientMedia, and `device` records from our own
 # client. Private PipeWire daemon; exits 77 when it can't run one.

@@ -64,9 +64,7 @@
 #include "NetworkDetection.h"
 #include "PamConversation.h"
 #include "PeerContext_p.h"
-#include "PipeWireMicrophone.h"
-#include "PipeWireCamera.h"
-#include "PipeWireAudioPlayback.h"
+#include "platform/MediaEndpoints.h"
 #include "RemoteCameraSet.h"
 #include "PreAuthChannelGate.h"
 #include "Server.h"
@@ -105,7 +103,7 @@ struct AudinDelivery {
     KRdp::DeviceConsent *consent = nullptr;
     // Set by the session thread once the client accepted the channel (the
     // PipeWire source only exists from then on); read by the AUDIN thread.
-    std::atomic<PipeWireMicrophone *> endpoint = nullptr;
+    std::atomic<MicrophoneSink *> endpoint = nullptr;
     uint64_t generation = 0;
     KRdp::MicrophonePcmQueue *external = nullptr;
     // The client's Open Reply (AUDIN thread): -1 none yet, else its Result
@@ -131,7 +129,7 @@ UINT audinData(audin_server_context *audin, const SNDIN_DATA *data)
     auto *delivery = static_cast<AudinDelivery *>(audin->userdata);
     const size_t bytes = Stream_Length(data->Data);
     if (bytes > 192000 || bytes % 4 != 0) return ERROR_INVALID_DATA;
-    PipeWireMicrophone *endpoint = delivery ? delivery->endpoint.load() : nullptr;
+    MicrophoneSink *endpoint = delivery ? delivery->endpoint.load() : nullptr;
     if (delivery && delivery->consent && (endpoint || delivery->external)) {
         delivery->consent->deliver(delivery->generation, [&] {
             const QByteArray pcm(reinterpret_cast<const char *>(Stream_Buffer(data->Data)), int(bytes));
@@ -199,7 +197,7 @@ struct RemoteCamera {
     std::atomic<bool> streamStarted = false;
     std::atomic<bool> startPending = false;
     std::atomic<bool> stopPending = false;
-    std::unique_ptr<PipeWireCamera> endpoint;
+    std::unique_ptr<CameraSink> endpoint;
     RdpConnection *connection = nullptr;
     bool external = false;
     std::atomic<bool> *workerCapture = nullptr;
@@ -294,7 +292,7 @@ UINT cameraMediaTypes(CameraDeviceServerContext *context, const CAM_MEDIA_TYPE_L
             Q_EMIT camera->connection->externalCameraFormat(camera->epoch, camera->format.Width, camera->format.Height, fps);
         return CHANNEL_RC_OK;
     }
-    camera->endpoint = std::make_unique<PipeWireCamera>();
+    camera->endpoint = Platform::createCameraSink();
     if (!camera->endpoint->start(QString::number(reinterpret_cast<quintptr>(camera)), camera->format.Width, camera->format.Height, fps, camera->loopbackDevice)) {
         qCWarning(KRDP) << "Failed to create PipeWire remote camera source";
         camera->endpoint.reset();
@@ -661,11 +659,11 @@ public:
     bool rdpsndClosed = false; // session thread: SNDC_CLOSE sent, the format must be selected again
     bool playbackSending = false; // session thread: the current playback period is `on`
     audin_server_context *audin = nullptr;
-    std::unique_ptr<PipeWireMicrophone> microphoneEndpoint;
+    std::unique_ptr<MicrophoneSink> microphoneEndpoint;
     AudinDelivery microphoneDelivery;
     bool externalMicrophone = false; // Chosen once, before queued initialize().
     MicrophonePcmQueue microphonePcm;
-    std::unique_ptr<PipeWireAudioPlayback> audioPlaybackEndpoint;
+    std::unique_ptr<AudioPlaybackSource> audioPlaybackEndpoint;
     ExternalAudioQueue externalAudio;
     /// OPT-078: the PipeWire playback endpoint's counters, owned here so a stats sample never touches the endpoint pointer.
     std::shared_ptr<Stats::AudioFlowCounters> pipeWireAudioCounters = std::make_shared<Stats::AudioFlowCounters>();
@@ -1849,7 +1847,7 @@ bool RdpConnection::onClose()
     // blocking pw-metadata calls (up to several seconds). The job owns the
     // endpoint outright, so this connection can be destroyed before it ends;
     // Server::~Server() drains the queue before the process exits.
-    PipeWireAudioPlayback::stopAsync(std::move(d->audioPlaybackEndpoint));
+    Platform::stopAudioPlaybackSource(std::move(d->audioPlaybackEndpoint));
     closeCameras();
     for (const auto device : {MediaDevice::Playback, MediaDevice::Microphone, MediaDevice::Camera}) {
         d->slot(device).consent.setEnabled(false);
@@ -1923,7 +1921,7 @@ bool RdpConnection::reconcilePlayback()
         // End the previous period: stop sending first, then stop the capture
         // off this thread (AUD-D1: pw-metadata calls must never block it).
         d->playbackSending = false;
-        PipeWireAudioPlayback::stopAsync(std::move(d->audioPlaybackEndpoint));
+        Platform::stopAudioPlaybackSource(std::move(d->audioPlaybackEndpoint));
         if (!consent.enabled) {
             // RDPSND is a static channel and stays open. The standard off is
             // "no more Wave PDUs"; SNDC_CLOSE on top only goes to our own
@@ -1938,7 +1936,7 @@ bool RdpConnection::reconcilePlayback()
             return true;
         }
         const auto fail = [&](const QString &code, const QString &message) {
-            PipeWireAudioPlayback::stopAsync(std::move(d->audioPlaybackEndpoint));
+            Platform::stopAudioPlaybackSource(std::move(d->audioPlaybackEndpoint));
             publishDevice(MediaDevice::Playback, {State::Error, false, code, message}, consent.generation);
         };
         if (!WTSVirtualChannelManagerIsChannelJoined(vcm, RDPSND_CHANNEL_NAME)) {
@@ -1973,7 +1971,7 @@ bool RdpConnection::reconcilePlayback()
         if (d->externalAudioPlayback.load()) {
             qCInfo(KRDP) << "RDPSND using PCM supplied by the console capture worker";
         } else {
-            d->audioPlaybackEndpoint = std::make_unique<PipeWireAudioPlayback>();
+            d->audioPlaybackEndpoint = Platform::createAudioPlaybackSource();
             d->audioPlaybackEndpoint->setCounters(d->pipeWireAudioCounters);
             const bool isolated = slot.silenceHost.load();
             // An isolated sink is the only safe way to silence the host: muting
@@ -2003,7 +2001,7 @@ bool RdpConnection::reconcilePlayback()
             d->playbackSending = true;
             publishDevice(MediaDevice::Playback, {State::On, false, {}, {}}, consent.generation);
         } else if (now >= slot.deadline) {
-            PipeWireAudioPlayback::stopAsync(std::move(d->audioPlaybackEndpoint));
+            Platform::stopAudioPlaybackSource(std::move(d->audioPlaybackEndpoint));
             publishDevice(MediaDevice::Playback,
                           {State::Error, false, DeviceControl::Timeout, QStringLiteral("the client did not activate audio playback within 5 s")},
                           consent.generation);
@@ -2102,18 +2100,18 @@ bool RdpConnection::reconcileMicrophone()
             if (!d->externalMicrophone && !d->microphoneEndpoint) {
                 // The node only appears once the client accepted: a client
                 // that refuses the channel never shows a dead microphone.
-                auto endpoint = std::make_unique<PipeWireMicrophone>();
+                auto endpoint = Platform::createMicrophoneSink();
                 if (!endpoint->start(QString::number(reinterpret_cast<quintptr>(this), 16))) {
                     return fail(DeviceControl::Unavailable, QStringLiteral("could not create the PipeWire remote microphone"));
                 }
                 d->microphoneEndpoint = std::move(endpoint);
                 d->microphoneDelivery.endpoint.store(d->microphoneEndpoint.get());
             }
-            const auto state = d->microphoneEndpoint ? d->microphoneEndpoint->state() : PipeWireMicrophone::State::Ready;
-            if (state == PipeWireMicrophone::State::Ready) {
+            const auto state = d->microphoneEndpoint ? d->microphoneEndpoint->state() : MicrophoneSink::State::Ready;
+            if (state == MicrophoneSink::State::Ready) {
                 publishDevice(MediaDevice::Microphone, {State::On, false, {}, {}}, consent.generation);
                 slot.nextInUsePoll = now;
-            } else if (state == PipeWireMicrophone::State::Failed) {
+            } else if (state == MicrophoneSink::State::Failed) {
                 return fail(DeviceControl::Unavailable, QStringLiteral("the PipeWire remote microphone failed"));
             }
         }
@@ -2124,7 +2122,7 @@ bool RdpConnection::reconcileMicrophone()
     }
 
     if (slot.status.state == State::On && d->microphoneEndpoint) {
-        if (d->microphoneEndpoint->state() == PipeWireMicrophone::State::Failed) {
+        if (d->microphoneEndpoint->state() == MicrophoneSink::State::Failed) {
             return fail(DeviceControl::Unavailable, QStringLiteral("the PipeWire remote microphone failed"));
         }
         if (now >= slot.nextInUsePoll) {

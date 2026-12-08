@@ -4,6 +4,7 @@
 #pragma once
 
 #include "PipeWireRuntime.h"
+#include "platform/MediaEndpoints.h"
 
 #include <QByteArray>
 #include <QHash>
@@ -19,25 +20,25 @@ struct pw_registry;
 
 namespace KRdp
 {
-class PipeWireCamera
+class PipeWireCamera : public CameraSink
 {
 public:
-    ~PipeWireCamera();
-    bool start(const QString &id, uint32_t width, uint32_t height, uint32_t fps, const QString &loopbackDevice = {});
+    ~PipeWireCamera() override;
+    bool start(const QString &id, uint32_t width, uint32_t height, uint32_t fps, const QString &loopbackDevice = {}) override;
     void stop();
     // RDPECAM's V4L backend sends MJPEG samples. Decode them outside PipeWire's
     // RT callback and retain only the newest frame to keep conferencing latency bounded.
-    void writeMjpeg(const QByteArray &jpeg);
+    void writeMjpeg(const QByteArray &jpeg) override;
     // A PipeWire process callback means a local application has linked this
     // virtual source. The RDP session thread consumes this flag before asking
     // the client to open its physical camera.
-    bool captureRequested() const;
+    bool captureRequested() const override;
     /** The node exists in the graph (PAUSED or STREAMING). Any thread. */
-    bool ready() const { return m_ready.load(); }
+    bool ready() const override { return m_ready.load(); }
     /** Startup or producer failure, read by the session thread. */
-    QString error() const { return m_error; }
+    QString error() const override { return m_error; }
     /** True while a PipeWire input is linked or a V4L2 reader holds the loopback. */
-    bool consumerActive() const;
+    bool consumerActive() const override;
 private:
     static void process(void *data);
     void process();

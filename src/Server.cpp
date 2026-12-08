@@ -28,7 +28,7 @@
 #include <freerdp/freerdp.h>
 #include <winpr/ssl.h>
 
-#include "PipeWireAudioPlayback.h"
+#include "platform/MediaEndpoints.h"
 #include "RdpConnection.h"
 
 #include "krdp_logging.h"
@@ -301,7 +301,7 @@ Server::~Server()
     auto sessions = std::move(d->sessions);
     d->sessions.clear();
     sessions.clear();
-    if (!PipeWireAudioPlayback::waitForPendingStops(10000)) {
+    if (!Platform::waitForAudioStops(10000)) {
         qCWarning(KRDP) << "PipeWire audio endpoints were still stopping at shutdown";
     }
 }

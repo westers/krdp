@@ -4,6 +4,7 @@
 #pragma once
 
 #include "PipeWireRuntime.h"
+#include "platform/MediaEndpoints.h"
 
 #include <QByteArray>
 #include <QMutex>
@@ -16,15 +17,14 @@ struct pw_thread_loop;
 
 namespace KRdp
 {
-class PipeWireMicrophone
+class PipeWireMicrophone : public MicrophoneSink
 {
 public:
-    enum class State { Stopped, Starting, Ready, Failed };
     PipeWireMicrophone();
-    ~PipeWireMicrophone();
-    bool start(const QString &id);
+    ~PipeWireMicrophone() override;
+    bool start(const QString &id) override;
     void stop();
-    State state() const { return m_state.load(); }
+    State state() const override { return m_state.load(); }
     /**
      * An application on the host is recording from this source: at least one link from this
      * node to a consumer that is not a level meter (a peak-detect/monitor stream such as a
@@ -33,8 +33,8 @@ public:
      * Not the stream's STREAMING state: a linked meter, or a driver that keeps the node
      * running, keeps the source STREAMING with nobody recording (N1).
      */
-    bool consumerActive() const;
-    void write(const QByteArray &pcm);
+    bool consumerActive() const override;
+    void write(const QByteArray &pcm) override;
 private:
     static void process(void *data);
     void process();

@@ -5,6 +5,7 @@
 
 #include "DeliveryStats.h"
 #include "PipeWireRuntime.h"
+#include "platform/MediaEndpoints.h"
 
 #include <QByteArray>
 #include <QMutex>
@@ -23,24 +24,24 @@ namespace KRdp
  * PipeWire invokes process() on an RT thread. The RDP session thread takes
  * complete PCM blocks with take(); it is the only thread that writes RDPSND.
  */
-class PipeWireAudioPlayback
+class PipeWireAudioPlayback : public AudioPlaybackSource
 {
 public:
-    ~PipeWireAudioPlayback();
-    bool start(const QString &targetSink);
+    ~PipeWireAudioPlayback() override;
+    bool start(const QString &targetSink) override;
     /**
      * Create a session-private PipeWire sink and make it the session's
      * default sink.  Applications started after this succeeds play only into
      * the RDP capture, not the physical speakers.  The preceding defaults
      * are restored by stop(), provided nobody changed them in the meantime.
      */
-    bool startIsolated(const QString &id);
+    bool startIsolated(const QString &id) override;
     void stop();
-    QByteArray take();
+    QByteArray take() override;
     /// OPT-078: late takes, overflow drops and capture gaps (any thread). The connection shares its own counters so they
     /// outlive an endpoint that stopAsync() destroys on another thread.
     Stats::AudioFlow flow() const { return m_counters->flow(); }
-    void setCounters(std::shared_ptr<Stats::AudioFlowCounters> counters) { if (counters) m_counters = std::move(counters); }
+    void setCounters(std::shared_ptr<Stats::AudioFlowCounters> counters) override { if (counters) m_counters = std::move(counters); }
 
     /**
      * Stop and destroy @p endpoint on a background thread.

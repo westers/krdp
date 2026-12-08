@@ -39,7 +39,7 @@ set(KRDP_TEST_LABEL_unit
     ClipboardFilesBridgeTest ClipboardClientFilesBridgeTest ClipboardHandoffTest
     ServerCertificateTest
     ConsoleWorkerEndpointHardeningTest OutputRestoreJournalTest ConsoleOutputJournalTest
-    ConsoleHostLifecycleTest KrdpctlV2Test RemoteCameraSetTest CameraPrerequisitesTest DeviceControlTest
+    ConsoleHostLifecycleTest KrdpctlV2Test RemoteCameraSetTest CameraPrerequisitesTest DeviceControlTest MediaEndpointsTest
     WaylandRequestVersionTest SystemdUnitPolicyTest ConsoleWorkerLaunchReadinessTest
     CodecPolicyTest CodecSelectionTest LogThrottleTest ConsoleReclaimEpisodeTest LinkEvidenceTest
     SlowLinkReplayTest EncoderSelectionTest EncoderTuningTest CodecRequestTest VideoCodecHostTest

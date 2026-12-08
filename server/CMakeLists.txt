@@ -148,7 +148,7 @@ if (BUILD_PLASMA_SESSION)
     configure_file(org.kde.krdpvirtualprobe.desktop.cmake ${CMAKE_CURRENT_BINARY_DIR}/org.kde.krdpvirtualprobe.desktop @ONLY)
 endif()
 
-target_include_directories(krdp-audio-route-probe PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(krdp-audio-route-probe PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR}/src)
 
 target_link_libraries(krdp-console-host PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus OpenSSL::Crypto KRdp KRdpServerCertificate)
 target_link_libraries(krdp-console-probe PRIVATE Qt6::Core Qt6::DBus KRdpConsoleSeat)

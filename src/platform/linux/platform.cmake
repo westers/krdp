@@ -21,6 +21,8 @@ target_sources(KRdp PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/PipeWireMicrophone.cpp
     ${CMAKE_CURRENT_LIST_DIR}/PipeWireCamera.cpp
     ${CMAKE_CURRENT_LIST_DIR}/PipeWireAudioPlayback.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/MediaEndpointsLinux.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/CameraAvailabilityLinux.cpp
 )
 
 target_link_libraries(KRdp PUBLIC
