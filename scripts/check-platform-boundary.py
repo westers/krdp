@@ -39,7 +39,6 @@ PENDING = {
     "src/LockKeySync.h": ["linux/input-event-codes.h"],
     "src/PamConversation.h": ["explicit_bzero"],
     "src/PasswordScrub.h": ["explicit_bzero"],
-    "src/RdpConnection.cpp": ["SIOCOUTQ", "TCP_INFO", "linux/sockios.h", "tcp_info"],
     "src/Server.cpp": ["/proc/"],
     "src/StallDetector.cpp": ["SIGRTMIN"],
     "src/SystemdNotify.cpp": ["systemd/sd-daemon.h"],

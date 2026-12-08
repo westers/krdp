@@ -932,6 +932,9 @@ add_test(NAME DeviceControlTest COMMAND DeviceControlTest)
 add_executable(MediaEndpointsTest MediaEndpointsTest.cpp)
 target_link_libraries(MediaEndpointsTest PRIVATE Qt6::Test Qt6::Core KRdp)
 add_test(NAME MediaEndpointsTest COMMAND MediaEndpointsTest)
+add_executable(LinkStatisticsTest LinkStatisticsTest.cpp)
+target_link_libraries(LinkStatisticsTest PRIVATE Qt6::Test Qt6::Core Qt6::Network KRdp)
+add_test(NAME LinkStatisticsTest COMMAND LinkStatisticsTest)
 # Devices end to end on 127.0.0.1 with krdpctl-probe's standard audio channels:
 # a stock client under StandardClientMedia, and `device` records from our own
 # client. Private PipeWire daemon; exits 77 when it can't run one.

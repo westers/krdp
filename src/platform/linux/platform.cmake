@@ -19,6 +19,7 @@ endif()
 
 target_sources(KRdp PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/EncoderProbeLinux.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/LinkStatisticsLinux.cpp
     ${CMAKE_CURRENT_LIST_DIR}/PipeWireSession.cpp
     ${CMAKE_CURRENT_LIST_DIR}/PipeWireMicrophone.cpp
     ${CMAKE_CURRENT_LIST_DIR}/PipeWireCamera.cpp

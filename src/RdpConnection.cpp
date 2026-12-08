@@ -32,13 +32,8 @@
 #include <QThread>
 #include <QTimer>
 
-#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <cstddef>
-
-#include <linux/sockios.h>
 
 #include <freerdp/channels/wtsvc.h>
 #include <freerdp/freerdp.h>
@@ -953,43 +948,18 @@ Stats::AudioFlow RdpConnection::audioFlow() const
 
 qint64 RdpConnection::socketQueuedBytes() const
 {
-    if (d->socketHandle < 0 || d->state == State::Closed) {
+    if (d->state == State::Closed) {
         return -1;
     }
-    int queued = 0;
-    if (::ioctl(int(d->socketHandle), SIOCOUTQ, &queued) != 0) {
-        return -1;
-    }
-    return queued;
+    return Platform::socketQueuedBytes(d->socketHandle);
 }
 
 std::optional<RdpConnection::TcpInfo> RdpConnection::tcpInfo() const
 {
-    if (d->socketHandle < 0 || d->state == State::Closed) {
+    if (d->state == State::Closed) {
         return std::nullopt;
     }
-    tcp_info info{};
-    socklen_t length = sizeof(info);
-    if (::getsockopt(int(d->socketHandle), IPPROTO_TCP, TCP_INFO, &info, &length) != 0 || length < offsetof(tcp_info, tcpi_total_retrans) + sizeof(info.tcpi_total_retrans)) {
-        return std::nullopt;
-    }
-    TcpInfo result{qint64(info.tcpi_rtt), qint64(info.tcpi_rttvar), quint64(info.tcpi_total_retrans)};
-    if (length >= offsetof(tcp_info, tcpi_delivery_rate) + sizeof(info.tcpi_delivery_rate)) {
-        // glibc's tcp_info leaves out <linux/tcp.h>'s tcpi_delivery_rate_app_limited: bit 0 of the
-        // byte after tcpi_snd_wscale/tcpi_rcv_wscale (the one before tcpi_rto).
-        static_assert(offsetof(tcp_info, tcpi_rto) == 8, "tcp_info layout: the app-limited bit is byte 7");
-        const auto *bytes = reinterpret_cast<const unsigned char *>(&info);
-        result.deliveryRateBytesPerSecond = quint64(info.tcpi_delivery_rate);
-        result.deliveryRateAppLimited = (bytes[offsetof(tcp_info, tcpi_rto) - 1] & 0x1) != 0;
-    }
-    if (length >= offsetof(tcp_info, tcpi_min_rtt) + sizeof(info.tcpi_min_rtt)) {
-        result.minRttUs = qint64(info.tcpi_min_rtt == ~0u ? 0 : info.tcpi_min_rtt);
-    }
-    if (length >= offsetof(tcp_info, tcpi_rwnd_limited) + sizeof(info.tcpi_rwnd_limited)) {
-        result.busyUs = quint64(info.tcpi_busy_time);
-        result.rwndLimitedUs = quint64(info.tcpi_rwnd_limited);
-    }
-    return result;
+    return Platform::tcpInfo(d->socketHandle);
 }
 
 NetworkDetection *RdpConnection::networkDetection() const

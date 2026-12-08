@@ -16,6 +16,7 @@
 #include "ClientDisplayInfo.h"
 #include "DeliveryStats.h"
 #include "DeviceControl.h"
+#include "platform/LinkStatistics.h"
 #include "SessionCloseGate.h"
 #include "krdp_export.h"
 
@@ -115,23 +116,7 @@ public:
     /** OPT-078: the playback audio's running totals (PipeWire or console-worker PCM): late takes, overflow drops, capture gaps. Any thread. */
     Stats::AudioFlow audioFlow() const;
 
-    /** What the kernel's TCP_INFO says about this connection's socket (Linux). */
-    struct TcpInfo {
-        qint64 rttUs = 0; ///< smoothed round-trip time
-        qint64 rttVarUs = 0; ///< its mean deviation (jitter)
-        quint64 totalRetransmits = 0; ///< segments retransmitted since the connection opened
-        /// AUD-FIX12: the kernel's latest delivery-rate sample (tcpi_delivery_rate, bytes/s; 0 = none)
-        quint64 deliveryRateBytesPerSecond = 0;
-        /// ...and whether it was application-limited (tcpi_delivery_rate_app_limited): the sender
-        /// had less to send than the path could take, so the rate says nothing about the path.
-        bool deliveryRateAppLimited = true;
-        /// AUD-FIX13 (LinkEvidence): the kernel's windowed minimum RTT (tcpi_min_rtt, us; 0 = unknown)
-        qint64 minRttUs = 0;
-        /// ...time busy sending and time limited by the peer's receive window (running totals, us);
-        /// absent on a kernel without them
-        std::optional<quint64> busyUs;
-        std::optional<quint64> rwndLimitedUs;
-    };
+    using TcpInfo = KRdp::TcpInfo;
     /**
      * getsockopt(TCP_INFO) on the connection's socket; nullopt when unknown (no socket, closed,
      * or the call failed). Any thread. The KRDPCTL `stats` samples' link figures.

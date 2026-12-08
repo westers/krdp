@@ -60,7 +60,7 @@ set(KRDP_TEST_LABEL_unit
 set(KRDP_TEST_LABEL_loopback
     BrokerAuthenticationTest ClipboardFileLargeLoopbackTest ClipboardFileLoopbackTest
     ClipboardFilePushLoopbackTest ClipboardStallLoopbackTest ConsoleRefusalLoopbackTest CursorLoopbackTest
-    KrdpctlV2LoopbackTest RdpConnectionInitTest RdpPreAuthLoopbackTest
+    KrdpctlV2LoopbackTest LinkStatisticsTest RdpConnectionInitTest RdpPreAuthLoopbackTest
     ServerAcceptRecoveryTest ServerAcceptRecoveryTestNoGlib ServerConnectionAdmissionTest VideoFlowLoopbackTest)
 set(KRDP_TEST_LABEL_daemon
     BrokerPreferencesPageTest BrokerSignInPageTest DeviceLoopbackTest DeviceToggleLoopTest KcmUiTest
