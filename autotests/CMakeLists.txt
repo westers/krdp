@@ -1325,5 +1325,10 @@ add_test(NAME WorkerSocketBindingTest COMMAND WorkerSocketBindingTest)
 add_test(NAME SharedHeadersDriftCheck COMMAND ${CMAKE_SOURCE_DIR}/scripts/check-shared-headers.sh)
 set_tests_properties(SharedHeadersDriftCheck PROPERTIES SKIP_RETURN_CODE 77)
 
+# The code a second platform shares must not use Linux-only headers, symbols or paths (docs/testing.md).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME PlatformBoundaryCheck COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/scripts/check-platform-boundary.py)
+add_test(NAME PlatformBoundarySelfTest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/scripts/test_check_platform_boundary.py)
+
 # Labels (unit, loopback, daemon, gpu, root): see TestLabels.cmake and docs/testing.md
 include(${CMAKE_CURRENT_LIST_DIR}/TestLabels.cmake)
