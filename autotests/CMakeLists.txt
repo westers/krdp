@@ -223,7 +223,7 @@ endif()
 
 find_program(PIPEWIRE_EXECUTABLE pipewire)
 if(PIPEWIRE_EXECUTABLE)
-    add_executable(PipeWireMicrophoneTest PipeWireMicrophoneTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleMicrophoneSession.h ${CMAKE_SOURCE_DIR}/src/PipeWireMicrophone.cpp)
+    add_executable(PipeWireMicrophoneTest PipeWireMicrophoneTest.cpp ${CMAKE_SOURCE_DIR}/server/ConsoleMicrophoneSession.h ${KRDP_PLATFORM_DIR}/PipeWireMicrophone.cpp)
     target_include_directories(PipeWireMicrophoneTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
     target_link_libraries(PipeWireMicrophoneTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui PkgConfig::PipeWire)
     target_compile_definitions(PipeWireMicrophoneTest PRIVATE
@@ -893,15 +893,15 @@ target_link_libraries(RemoteCameraSetTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME RemoteCameraSetTest COMMAND RemoteCameraSetTest)
 
 add_executable(CameraPrerequisitesTest CameraPrerequisitesTest.cpp
-    ${CMAKE_SOURCE_DIR}/server/ConsoleCameraSession.h ${CMAKE_SOURCE_DIR}/src/PipeWireCamera.cpp)
+    ${CMAKE_SOURCE_DIR}/server/ConsoleCameraSession.h ${KRDP_PLATFORM_DIR}/PipeWireCamera.cpp)
 target_include_directories(CameraPrerequisitesTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_BINARY_DIR}/src)
 target_link_libraries(CameraPrerequisitesTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui PkgConfig::PipeWire)
 add_test(NAME CameraPrerequisitesTest COMMAND CameraPrerequisitesTest)
 
 add_executable(DeviceToggleLoopTest DeviceToggleLoopTest.cpp
-    ${CMAKE_SOURCE_DIR}/src/PipeWireMicrophone.cpp
-    ${CMAKE_SOURCE_DIR}/src/PipeWireCamera.cpp
-    ${CMAKE_SOURCE_DIR}/src/PipeWireAudioPlayback.cpp)
+    ${KRDP_PLATFORM_DIR}/PipeWireMicrophone.cpp
+    ${KRDP_PLATFORM_DIR}/PipeWireCamera.cpp
+    ${KRDP_PLATFORM_DIR}/PipeWireAudioPlayback.cpp)
 target_include_directories(DeviceToggleLoopTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR}/src)
 target_link_libraries(DeviceToggleLoopTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui PkgConfig::PipeWire)
 if(PIPEWIRE_EXECUTABLE)

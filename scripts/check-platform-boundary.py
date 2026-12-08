@@ -44,18 +44,11 @@ PENDING = {
     "src/LockKeySync.h": ["linux/input-event-codes.h"],
     "src/PamConversation.h": ["explicit_bzero"],
     "src/PasswordScrub.h": ["explicit_bzero"],
-    "src/PipeWireAudioPlayback.cpp": ["pipewire/pipewire.h", "spa/param/audio/raw-utils.h"],
-    "src/PipeWireCamera.cpp": ["linux/videodev2.h", "pipewire/pipewire.h", "spa/param/buffers.h", "spa/param/video/raw-utils.h"],
-    "src/PipeWireCamera.h": ["spa/utils/hook.h"],
-    "src/PipeWireMicrophone.cpp": ["pipewire/pipewire.h", "spa/param/audio/raw-utils.h", "spa/utils/result.h"],
-    "src/PipeWireRuntime.h": ["pipewire/pipewire.h"],
-    "src/PlasmaScreencastV1Session.cpp": ["KSystemClipboard", "PipeWireEncodedStream", "linux/input-event-codes.h", "qpa/qplatformnativeinterface.h", "qwayland-fake-input.h", "qwayland-wayland.h", "wayland-client-core.h", "wayland-util.h", "xkbcommon/xkbcommon.h"],
-    "src/PlasmaScreencastV1Session.h": ["PipeWireEncodedStream", "QDBusPendingCallWatcher"],
-    "src/RdpConnection.cpp": ["SIOCOUTQ", "TCP_INFO", "linux/sockios.h", "tcp_info"],
-    "src/Server.cpp": ["/proc/"],
+    "src/RdpConnection.cpp": ["SIOCOUTQ", "TCP_INFO", "linux/sockios.h", "tcp_info",
+                              "PipeWireMicrophone.h", "PipeWireCamera.h", "PipeWireAudioPlayback.h"],
+    "src/Server.cpp": ["/proc/", "PipeWireAudioPlayback.h"],
     "src/StallDetector.cpp": ["SIGRTMIN"],
     "src/SystemdNotify.cpp": ["systemd/sd-daemon.h"],
-    "src/screencasting.cpp": ["qpa/qplatformnativeinterface.h", "qwayland-zkde-screencast-unstable-v1.h"],
 }
 
 

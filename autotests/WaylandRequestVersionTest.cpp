@@ -122,9 +122,9 @@ private Q_SLOTS:
             QString receiver;
         };
         const Case cases[] = {
-            {"src/PlasmaScreencastV1Session.cpp", "fake-input.xml", "org_kde_kwin_fake_input", "ORG_KDE_KWIN_FAKE_INPUT_", ORG_KDE_KWIN_FAKE_INPUT_DESTROY_SINCE_VERSION,
+            {"src/platform/linux/PlasmaScreencastV1Session.cpp", "fake-input.xml", "org_kde_kwin_fake_input", "ORG_KDE_KWIN_FAKE_INPUT_", ORG_KDE_KWIN_FAKE_INPUT_DESTROY_SINCE_VERSION,
              QStringLiteral("remoteInterface->")},
-            {"src/screencasting.cpp", "zkde-screencast-unstable-v1.xml", "zkde_screencast_unstable_v1", "ZKDE_SCREENCAST_UNSTABLE_V1_",
+            {"src/platform/linux/screencasting.cpp", "zkde-screencast-unstable-v1.xml", "zkde_screencast_unstable_v1", "ZKDE_SCREENCAST_UNSTABLE_V1_",
              ZKDE_SCREENCAST_UNSTABLE_V1_STREAM_REGION_SINCE_VERSION, QStringLiteral("d->")},
         };
         for (const auto &c : cases) {

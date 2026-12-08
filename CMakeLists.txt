@@ -105,6 +105,17 @@ ecm_set_disabled_deprecation_versions(QT 6.7.0
     KF 6.12.0
 )
 
+# Platform layer: src/platform/<name>/ implements what src/ declares (docs/testing.md, PlatformBoundaryCheck).
+if(APPLE)
+    set(KRDP_PLATFORM mac)
+else()
+    set(KRDP_PLATFORM linux)
+endif()
+set(KRDP_PLATFORM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/${KRDP_PLATFORM})
+if(NOT EXISTS ${KRDP_PLATFORM_DIR}/platform.cmake)
+    message(FATAL_ERROR "Farside has no platform layer for ${KRDP_PLATFORM}")
+endif()
+include_directories(${KRDP_PLATFORM_DIR})
 add_subdirectory(src)
 add_subdirectory(server)
 

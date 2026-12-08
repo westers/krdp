@@ -3,19 +3,6 @@
 
 add_library(KRdp)
 
-if (BUILD_PLASMA_SESSION)
-    if (Qt6_VERSION VERSION_GREATER_EQUAL "6.8.0")
-        set(private_code_option  "PRIVATE_CODE")
-    endif()
-    qt6_generate_wayland_protocol_client_sources(KRdp FILES
-        ${PLASMA_WAYLAND_PROTOCOLS_DIR}/zkde-screencast-unstable-v1.xml
-        ${PLASMA_WAYLAND_PROTOCOLS_DIR}/fake-input.xml
-        ${Wayland_DATADIR}/wayland.xml
-        ${private_code_option}
-    )
-    target_sources(KRdp PRIVATE screencasting.cpp PlasmaScreencastV1Session.cpp)
-endif()
-
 target_sources(KRdp PRIVATE
     AbstractSession.cpp
     Clipboard.cpp
@@ -47,13 +34,6 @@ target_sources(KRdp PRIVATE
     PeerContext_p.h
     PreAuthChannelGate.cpp
     PreAuthChannelGate.h
-    PipeWireMicrophone.cpp
-    PipeWireMicrophone.h
-    PipeWireCamera.cpp
-    PipeWireCamera.h
-    PipeWireAudioPlayback.cpp
-    PipeWireAudioPlayback.h
-    PipeWireRuntime.h
     RemoteCameraSet.h
     VideoStream.cpp
     VideoStream.h
@@ -85,6 +65,8 @@ target_sources(KRdp PRIVATE
     SafeThread.h
 )
 
+include(${KRDP_PLATFORM_DIR}/platform.cmake)
+
 # OPT-055 K6: the tree is -fno-exceptions. These two translation units catch or read exceptions
 # (a failed pthread_create, an exception that reached std::terminate), so they keep them.
 set_source_files_properties(TerminateHandler.cpp SafeThread.cpp PROPERTIES COMPILE_OPTIONS -fexceptions)
@@ -115,25 +97,15 @@ target_link_libraries(KRdp PUBLIC
     Qt::Core
     Qt::Gui
     Qt::Network
-    Qt::DBus
-    Qt::WaylandClient
-    Qt::GuiPrivate
 
     freerdp
     winpr
     freerdp-server
     KF6::CoreAddons
-    KF6::GuiAddons
     ${PAM_LIBRARIES}
 
     KF6::ConfigCore
-    K::KPipeWire
-    K::KPipeWireRecord
-    XKB::XKB
-    PkgConfig::PipeWire
 )
-
-target_link_libraries(KRdp PRIVATE PkgConfig::AVCodec)
 
 set_target_properties(KRdp PROPERTIES
     VERSION ${PROJECT_VERSION}
