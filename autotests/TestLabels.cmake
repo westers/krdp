@@ -32,7 +32,7 @@ set(KRDP_TEST_LABEL_unit
     HostClipboardTest SelectionReaderTest PngMimeDataTest ConsoleVirtualOutputPlanTest
     ConsoleReplaceSnapshotGateTest ConsoleReleaseLockGuardTest ConsoleWorkerEndpointTest ClientFileRelayTest
     HostFileRelayTest ConsoleWorkerWatchdogTest CursorShapeTest ConsoleWorkerOrderTest
-    ConsoleWorkerSessionTest ConsoleHostControllerTest RdpAudioPriorityTest PipeWireAudioRoutingTest
+    ConsoleWorkerSessionTest AbstractSessionHooksTest ConsoleHostControllerTest RdpAudioPriorityTest PipeWireAudioRoutingTest
     ClipboardTextTest ClipboardImageTest HtmlClipboardTest ClipboardMimeTest LayoutControlTest 
     VideoCodecSupportTest AvcCodecSelectionTest GfxSurfaceCommandTest
     PreAuthChannelGateTest ScreencastTargetTest PressedInputTrackerTest ClipboardBridgeTest

@@ -4,13 +4,9 @@
 
 #include "AbstractSession.h"
 
-#include "StallPhase.h"
-
 #include <algorithm>
 #include <memory>
 
-#include <PipeWireEncodedStream>
-#include <PipeWireSourceStream>
 #include <QSet>
 
 #include "krdp_logging.h"
@@ -18,180 +14,9 @@
 namespace KRdp
 {
 
-namespace
-{
-template<typename Stream>
-void applyChromaModeIfSupported(Stream *stream, VideoCodec codec)
-{
-    if constexpr (requires(Stream *s) { s->setChromaMode(typename Stream::ChromaMode{}); }) {
-        using Mode = typename Stream::ChromaMode;
-        stream->setChromaMode(codec == VideoCodec::Avc444v2 ? Mode::Yuv444v2 : codec == VideoCodec::Avc444 ? Mode::Yuv444v1 : Mode::Yuv420);
-    } else if (codec != VideoCodec::Avc420) {
-        qCWarning(KRDP) << "This KPipeWire cannot encode 4:4:4; the connection negotiated" << VideoCodecSupport::codecName(codec) << "and will receive luma-only frames";
-    }
-}
-template<typename Stream>
-bool chromaModeMatches(Stream *stream, VideoCodec codec)
-{
-    if constexpr (requires(Stream *s) { s->chromaMode(); }) {
-        using Mode = typename Stream::ChromaMode;
-        const Mode wanted = codec == VideoCodec::Avc444v2 ? Mode::Yuv444v2 : codec == VideoCodec::Avc444 ? Mode::Yuv444v1 : Mode::Yuv420;
-        return stream->chromaMode() == wanted;
-    } else {
-        return true;
-    }
-}
-template<typename Stream>
-void applyAuxEnabledIfSupported(Stream *stream, bool enabled)
-{
-    if constexpr (requires(Stream *s) { s->setAuxStreamEnabled(true); }) {
-        stream->setAuxStreamEnabled(enabled);
-    }
-}
-template<typename Stream>
-void applyChromaPolicyIfSupported(Stream *stream, const ChromaPolicy &policy)
-{
-    if constexpr (requires(Stream *s) { s->setChromaPolicy(typename Stream::ChromaPolicy{}); }) {
-        using Policy = typename Stream::ChromaPolicy;
-        stream->setChromaPolicy(Policy{policy.motionGapMs, policy.restMs, policy.maxGapMs});
-    }
-}
-template<typename Stream>
-void applySoftwareSettingsIfSupported(Stream *stream, const CodecPolicy::EncoderSettings &settings)
-{
-    if constexpr (requires(Stream *s) {
-                      s->setSoftwarePreset(Stream::SoftwarePreset::Efficient);
-                      s->setTargetBitrate(quint32(0));
-                  }) {
-        using Preset = typename Stream::SoftwarePreset;
-        const Preset preset = settings.preset == CodecPolicy::Preset::Fastest ? Preset::Fastest
-            : settings.preset == CodecPolicy::Preset::Balanced               ? Preset::Balanced
-                                                                              : Preset::Efficient;
-        // KPipeWire ignores an unchanged value, and the hardware encoders ignore both.
-        stream->setSoftwarePreset(preset);
-        stream->setTargetBitrate(settings.targetKbps);
-    }
-    // AV1-Q: KPipeWire fe44b96 and older have no AV1 tile setting (one tile).
-    if constexpr (requires(Stream *s) { s->setAv1Tiles(0); }) {
-        stream->setAv1Tiles(settings.av1Tiles);
-    }
-}
-template<typename Stream, typename Session>
-void connectActiveBackendIfSupported(Stream *stream, Session *session)
-{
-    if constexpr (requires(Stream *s) { s->activeEncoderBackend(); }) {
-        QObject::connect(stream, &Stream::activeEncoderBackendChanged, session, [session](typename Stream::EncoderBackend backend) {
-            if (backend == Stream::EncoderBackend::None) {
-                return; // stopped, or nothing could be opened (the stream reports that itself)
-            }
-            Q_EMIT session->encoderBackendReported(session->videoCodec(), backend == Stream::EncoderBackend::Hardware);
-        });
-    }
-}
-template<typename Stream, typename Session>
-void connectEncoderFailedIfSupported(Stream *stream, Session *session)
-{
-    if constexpr (requires(Stream *s) { s->encoderFailed(QString()); }) {
-        QObject::connect(stream, &Stream::encoderFailed, session, [session](const QString &reason) {
-            Q_EMIT session->encoderFailureReported(reason);
-        });
-    }
-}
-template<typename Stream>
-bool abandonProducerIfSupported(Stream *stream)
-{
-    if constexpr (requires(Stream *s) { s->abandonProducer(); }) {
-        stream->abandonProducer();
-        return true;
-    } else {
-        return false;
-    }
-}
-template<typename Stream>
-const char *activeChromaName(Stream *stream)
-{
-    if constexpr (requires(Stream *s) { s->activeChromaMode(); }) {
-        using Mode = typename Stream::ChromaMode;
-        switch (stream->activeChromaMode()) {
-        case Mode::Yuv444v2:
-            return "444v2";
-        case Mode::Yuv444v1:
-            return "444v1";
-        default:
-            return "420";
-        }
-    } else {
-        return "420 (KPipeWire without AVC444)";
-    }
-}
-template<typename Stream>
-bool chromaActive(Stream *stream)
-{
-    if constexpr (requires(Stream *s) { s->activeChromaMode(); }) {
-        return stream->activeChromaMode() != Stream::ChromaMode::Yuv420;
-    } else {
-        return false;
-    }
-}
-template<typename Stream, typename Session>
-void connectActiveChromaModeIfSupported(Stream *stream, Session *session)
-{
-    if constexpr (requires(Stream *s) { s->activeChromaMode(); }) {
-        // Once at start and on the encoder's mid-session fallback to 4:2:0 (SPS mismatch): the
-        // "Encoder running" line from onStreamActiveChanged() would otherwise stay wrong all session.
-        auto wasChroma = std::make_shared<bool>(false);
-        QObject::connect(stream, &Stream::activeChromaModeChanged, session, [session, stream, wasChroma](typename Stream::ChromaMode mode) {
-            // Info only for a real downgrade (4:4:4 -> 4:2:0); the start-up report is in the "Encoder running" line.
-            const bool downgrade = *wasChroma && mode == Stream::ChromaMode::Yuv420;
-            *wasChroma = mode != Stream::ChromaMode::Yuv420;
-            if (downgrade) {
-                qCInfo(KRDP) << "Encoder chroma mode:" << activeChromaName(stream) << "(fell back to 4:2:0)";
-            } else {
-                qCDebug(KRDP) << "Encoder chroma mode:" << activeChromaName(stream);
-            }
-            Q_EMIT session->chromaCapabilityChanged(mode != Stream::ChromaMode::Yuv420);
-        });
-    }
-}
-template<typename Stream, typename Session>
-void connectChromaTimingIfSupported(Stream *stream, Session *session)
-{
-    if constexpr (requires { typename Stream::ChromaTiming; }) {
-        QObject::connect(stream, &Stream::chromaTimingReported, session, [session](const typename Stream::ChromaTiming &t) {
-            ChromaTimingReport r;
-            r.frames = t.frames;
-            r.auxSent = t.auxSent;
-            r.auxSkippedMotion = t.auxSkippedMotion;
-            r.auxRestRefresh = t.auxRestRefresh;
-            if constexpr (requires { t.auxMaxGap; }) r.auxMaxGap = t.auxMaxGap;
-            r.rewriteFailures = t.rewriteFailures;
-            r.splitVariant = QString::fromLatin1(t.splitVariant);
-            r.downloadAvg = t.downloadAvg;
-            r.downloadMax = t.downloadMax;
-            r.splitAvg = t.splitAvg;
-            r.splitMax = t.splitMax;
-            r.uploadAvg = t.uploadAvg;
-            r.uploadMax = t.uploadMax;
-            r.encodeMainAvg = t.encodeMainAvg;
-            r.encodeMainMax = t.encodeMainMax;
-            r.encodeAuxAvg = t.encodeAuxAvg;
-            r.encodeAuxMax = t.encodeAuxMax;
-            r.downloadMin = t.downloadMin;
-            r.splitMin = t.splitMin;
-            r.uploadMin = t.uploadMin;
-            r.encodeMainMin = t.encodeMainMin;
-            r.encodeAuxMin = t.encodeAuxMin;
-            Q_EMIT session->chromaTimingReported(r);
-        });
-    }
-}
-}
-
 class KRDP_NO_EXPORT AbstractSession::Private
 {
 public:
-    std::unique_ptr<PipeWireEncodedStream> encodedStream;
-
     std::optional<int> activeStream;
     std::optional<VirtualMonitor> virtualMonitor;
     bool started = false;
@@ -216,13 +41,7 @@ AbstractSession::AbstractSession()
 {
 }
 
-AbstractSession::~AbstractSession()
-{
-    StallPhase stallPhase("~AbstractSession");
-    if (d->encodedStream) {
-        d->encodedStream->stop();
-    }
-}
+AbstractSession::~AbstractSession() = default;
 
 QSize AbstractSession::logicalSize() const
 {
@@ -260,11 +79,8 @@ void AbstractSession::setVideoQuality(quint8 quality)
 {
     const bool changed = d->quality != quality;
     d->quality = quality;
-    if (d->encodedStream) {
-        d->encodedStream->setQuality(quality);
-        if (changed) {
-            encoderReconfigured(); // a VA-API encoder reopens at the new QP
-        }
+    if (hasEncoder()) {
+        applyVideoQuality(quality, changed);
     }
 }
 
@@ -272,16 +88,8 @@ void AbstractSession::setVideoCodec(VideoCodec codec)
 {
     const bool changed = d->codec != codec;
     d->codec = codec;
-    if (!d->encodedStream) {
-        return;
-    }
-    if (!changed && chromaModeMatches(d->encodedStream.get(), codec)) {
-        return;
-    }
-    applyChromaModeIfSupported(d->encodedStream.get(), codec);
-    if (d->encodedStream->isActive()) {
-        qCInfo(KRDP) << "Codec changed to" << VideoCodecSupport::codecName(codec) << "on a running stream; restarting the encoder";
-        restartStreamForCodecChange();
+    if (hasEncoder()) {
+        applyVideoCodec(codec, changed);
     }
 }
 
@@ -296,15 +104,8 @@ void AbstractSession::setEncoderSettings(const CodecPolicy::EncoderSettings &set
     // H.264 fallback the policy follows the running backend, which must not restart it).
     const bool backendChanged = d->runningHardware && *d->runningHardware != settings.hardware;
     d->encoderSettings = settings;
-    if (!d->encodedStream) {
-        return;
-    }
-    applySoftwareSettingsIfSupported(d->encodedStream.get(), settings);
-    if (backendChanged && d->encodedStream->isActive()) {
-        // Same codec, other backend: the backend policy applies from the next start. (With a
-        // codec change as well, the second restart request joins the first.)
-        qCInfo(KRDP) << "Encoder backend changed to" << (settings.hardware ? "hardware" : "software") << "on a running stream; restarting the encoder";
-        restartStreamForCodecChange();
+    if (hasEncoder()) {
+        applyEncoderSettings(settings, backendChanged);
     }
 }
 
@@ -319,16 +120,16 @@ std::optional<bool> AbstractSession::encoderHardware() const
 void AbstractSession::setChromaEnabled(bool enabled)
 {
     d->chromaEnabled = enabled;
-    if (d->encodedStream) {
-        applyAuxEnabledIfSupported(d->encodedStream.get(), enabled);
+    if (hasEncoder()) {
+        applyChromaEnabled(enabled);
     }
 }
 
 void AbstractSession::setChromaPolicy(const ChromaPolicy &policy)
 {
     d->chromaPolicy = policy;
-    if (d->encodedStream) {
-        applyChromaPolicyIfSupported(d->encodedStream.get(), policy);
+    if (hasEncoder()) {
+        applyChromaPolicy(policy);
     }
 }
 
@@ -391,13 +192,7 @@ void AbstractSession::requestKeyFrame()
 
 bool AbstractSession::streamActive() const
 {
-    if (d->externalStreamActive) {
-        return true;
-    }
-    if (d->encodedStream) {
-        return d->encodedStream->isActive();
-    }
-    return false;
+    return d->externalStreamActive || encoderActive();
 }
 
 void AbstractSession::setStreamingEnabled(bool enable)
@@ -409,37 +204,26 @@ void AbstractSession::setStreamingEnabled(bool enable)
         return;
     }
 
-    if (d->encodedStream) {
+    if (hasEncoder()) {
         if (enable && d->started) {
             resumeStreaming();
         } else {
-            d->encodedStream->stop();
+            stopEncoder();
         }
     }
 }
 
 void AbstractSession::resumeStreaming()
 {
-    if (d->encodedStream->nodeId() == 0 && !d->encodedStream->isActive()) {
-        // KPipeWire cleared the node when the stopped producer ended; start() would only log.
-        qCWarning(KRDP) << "Cannot resume streaming: the stopped stream has no node to attach";
-        Q_EMIT error();
-        return;
-    }
-    d->encodedStream->start();
+    startEncoder();
 }
 
 void AbstractSession::setVideoFrameRate(quint32 framerate)
 {
     const bool changed = d->frameRate != framerate;
     d->frameRate = framerate;
-    if (d->encodedStream) {
-        if (changed) {
-            encoderReconfigured(); // KPipeWire renegotiates the PipeWire stream
-        }
-        d->encodedStream->setMaxFramerate({framerate, 1});
-        // this buffers 1 second of frames and drops after that
-        d->encodedStream->setMaxPendingFrames(framerate);
+    if (hasEncoder()) {
+        applyVideoFrameRate(framerate, changed);
     }
 }
 
@@ -464,57 +248,87 @@ QSize AbstractSession::size() const
     return pixelSize();
 }
 
-PipeWireEncodedStream *AbstractSession::stream()
-{
-    if (!d->encodedStream) {
-        d->encodedStream = std::make_unique<PipeWireEncodedStream>();
-        connect(d->encodedStream.get(), &PipeWireEncodedStream::activeChanged, this, &AbstractSession::onStreamActiveChanged);
-        if (d->frameRate) {
-            d->encodedStream->setMaxFramerate({d->frameRate.value(), 1});
-        }
-        if (d->quality) {
-            d->encodedStream->setQuality(d->quality.value());
-        }
-        applyChromaModeIfSupported(d->encodedStream.get(), d->codec);
-        applyAuxEnabledIfSupported(d->encodedStream.get(), d->chromaEnabled);
-        applyChromaPolicyIfSupported(d->encodedStream.get(), d->chromaPolicy);
-        if (d->encoderSettings) {
-            applySoftwareSettingsIfSupported(d->encodedStream.get(), *d->encoderSettings);
-        }
-        connectChromaTimingIfSupported(d->encodedStream.get(), this);
-        connectActiveChromaModeIfSupported(d->encodedStream.get(), this);
-        connectActiveBackendIfSupported(d->encodedStream.get(), this);
-        connectEncoderFailedIfSupported(d->encodedStream.get(), this);
-        connect(this, &AbstractSession::encoderBackendReported, this, [this](VideoCodec, bool hardware) {
-            d->runningHardware = hardware;
-        });
-    }
-    return d->encodedStream.get();
-}
-
-bool AbstractSession::abandonStreamProducer()
-{
-    return d->encodedStream && abandonProducerIfSupported(d->encodedStream.get());
-}
-
-void AbstractSession::onStreamActiveChanged(bool active)
-{
-    if (active) {
-        qCInfo(KRDP) << "Encoder running: codec" << VideoCodecSupport::codecName(d->codec) << "chroma" << activeChromaName(d->encodedStream.get());
-        Q_EMIT chromaCapabilityChanged(chromaActive(d->encodedStream.get()));
-    }
-    Q_EMIT streamActiveChanged(active);
-}
-
 void AbstractSession::setStarted(bool s)
 {
     d->started = s;
     if (s) {
-        if (d->enabled && d->encodedStream) {
-            d->encodedStream->start();
+        if (d->enabled && hasEncoder()) {
+            startEncoder();
         }
         Q_EMIT started();
     }
+}
+
+std::optional<quint32> AbstractSession::requestedFrameRate() const
+{
+    return d->frameRate;
+}
+
+std::optional<quint8> AbstractSession::requestedQuality() const
+{
+    return d->quality;
+}
+
+bool AbstractSession::chromaEnabled() const
+{
+    return d->chromaEnabled;
+}
+
+ChromaPolicy AbstractSession::chromaPolicy() const
+{
+    return d->chromaPolicy;
+}
+
+std::optional<CodecPolicy::EncoderSettings> AbstractSession::requestedEncoderSettings() const
+{
+    return d->encoderSettings;
+}
+
+void AbstractSession::setRunningHardware(bool hardware)
+{
+    d->runningHardware = hardware;
+}
+
+bool AbstractSession::hasEncoder() const
+{
+    return false;
+}
+
+bool AbstractSession::encoderActive() const
+{
+    return false;
+}
+
+void AbstractSession::startEncoder()
+{
+}
+
+void AbstractSession::stopEncoder()
+{
+}
+
+void AbstractSession::applyVideoQuality(quint8, bool)
+{
+}
+
+void AbstractSession::applyVideoFrameRate(quint32, bool)
+{
+}
+
+void AbstractSession::applyVideoCodec(VideoCodec, bool)
+{
+}
+
+void AbstractSession::applyEncoderSettings(const CodecPolicy::EncoderSettings &, bool)
+{
+}
+
+void AbstractSession::applyChromaEnabled(bool)
+{
+}
+
+void AbstractSession::applyChromaPolicy(const ChromaPolicy &)
+{
 }
 
 void AbstractSession::setExternalStreamActive(bool active)

@@ -286,7 +286,7 @@ public:
         // subscribed to stats (EncoderConfig::statsWanted); the outbox never sends one before Ready.
         m_encoderStatsTimer.setInterval(ConsoleWorkerWire::EncoderStatsIntervalMs);
         connect(&m_encoderStatsTimer, &QTimer::timeout, this, &Worker::sendEncoderStats);
-        connect(&m_session, &AbstractSession::cursorUpdate, this, [this](const PipeWireCursor &cursor) {
+        connect(&m_session, &AbstractSession::cursorUpdate, this, [this](const KRdp::CursorSample &cursor) {
             reportCursor(WorkspaceCursorSource, cursor);
 
         });
@@ -1738,7 +1738,7 @@ private:
             });
             // FIX-CURSOR: every output's capture votes on the cursor (KWin reports it on the one it is over).
             const quint64 cursorSource = quint64(i) + 1;
-            connect(session.get(), &AbstractSession::cursorUpdate, this, [this, cursorSource](const PipeWireCursor &cursor) {
+            connect(session.get(), &AbstractSession::cursorUpdate, this, [this, cursorSource](const KRdp::CursorSample &cursor) {
                 reportCursor(cursorSource, cursor);
             });
             connect(session.get(), &AbstractSession::streamActiveChanged, this, [this, cursorSource](bool active) {
@@ -1772,7 +1772,7 @@ private:
     }
 
     // FIX-CURSOR: shape and visibility only; the client moves its own pointer.
-    void reportCursor(quint64 source, const PipeWireCursor &cursor)
+    void reportCursor(quint64 source, const KRdp::CursorSample &cursor)
     {
         m_cursor.report(source, cursor, m_clock.elapsed());
         flushCursor();

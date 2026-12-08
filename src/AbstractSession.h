@@ -5,14 +5,18 @@
 #pragma once
 
 #include "CodecPolicy.h"
+#include "CursorSample.h"
 #include "VideoCodecSupport.h"
 #include "krdp_export.h"
 
-#include <PipeWireEncodedStream>
-#include <PipeWireSourceStream>
+#include <QObject>
 #include <QPointF>
 #include <QRect>
+#include <QSize>
 #include <QString>
+
+#include <memory>
+#include <optional>
 
 class QMimeData;
 
@@ -252,7 +256,7 @@ Q_SIGNALS:
      * movement that is more performant than embedding things into the video
      * stream.
      */
-    void cursorUpdate(const PipeWireCursor &cursor);
+    void cursorUpdate(const KRdp::CursorSample &cursor);
 
     /**
      * Emitted whenever the system's clipboard data changes.
@@ -290,15 +294,34 @@ protected:
     void setStarted(bool started);
     /**
      * Marks a session whose encoder lives in another process as active.  This
-     * keeps broker-owned sessions on the same input gate as local PipeWire
-     * sessions without constructing a PipeWire stream in the broker.
+     * keeps broker-owned sessions on the same input gate as local capture
+     * sessions without constructing an encoder in the broker.
      */
     void setExternalStreamActive(bool active);
     void setSize(QSize size);
     void setLogicalSize(QSize size);
-    PipeWireEncodedStream *stream();
-    /// Gives up the stream's producer without waiting for its thread (K4.3); false without that API.
-    bool abandonStreamProducer();
+
+    /// The stored encoder configuration, for a subclass that creates its encoder late.
+    std::optional<quint32> requestedFrameRate() const;
+    std::optional<quint8> requestedQuality() const;
+    bool chromaEnabled() const;
+    ChromaPolicy chromaPolicy() const;
+    std::optional<CodecPolicy::EncoderSettings> requestedEncoderSettings() const;
+    /// The backend the running encoder reported.
+    void setRunningHardware(bool hardware);
+
+    // Local encoder hooks. A session without one (the broker's proxy) keeps these defaults.
+    virtual bool hasEncoder() const;
+    virtual bool encoderActive() const;
+    virtual void startEncoder();
+    virtual void stopEncoder();
+    // Called only when hasEncoder().
+    virtual void applyVideoQuality(quint8 quality, bool changed);
+    virtual void applyVideoFrameRate(quint32 framerate, bool changed);
+    virtual void applyVideoCodec(VideoCodec codec, bool changed);
+    virtual void applyEncoderSettings(const CodecPolicy::EncoderSettings &settings, bool backendChanged);
+    virtual void applyChromaEnabled(bool enabled);
+    virtual void applyChromaPolicy(const ChromaPolicy &policy);
 
     /**
      * Restart the encoded stream so a codec change (setVideoCodec()) takes effect on a stream that
@@ -308,10 +331,8 @@ protected:
     virtual void restartStreamForCodecChange();
 
     /**
-     * setStreamingEnabled(true) on a session that already started: get the stopped encoded stream
-     * running again. The default calls start() and reports error() when the stream has no node, since
-     * start() would only log and the picture would freeze with the connection up.
-     * PlasmaScreencastV1Session re-attaches its screencast node through the deferred restart.
+     * setStreamingEnabled(true) on a session that already started: get the stopped encoder running
+     * again. The default calls startEncoder().
      */
     virtual void resumeStreaming();
 
@@ -322,10 +343,6 @@ protected:
     virtual void encoderReconfigured();
 
 private:
-    // Replaces the signal-to-signal connect at stream()'s activeChanged: re-emits
-    // streamActiveChanged, logs the encoder line, and reports the chroma capability.
-    Q_SLOT void onStreamActiveChanged(bool active);
-
     class Private;
     const std::unique_ptr<Private> d;
 };

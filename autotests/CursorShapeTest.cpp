@@ -29,18 +29,18 @@ QImage arrow(int size = 32, QColor color = Qt::black)
     return image;
 }
 
-PipeWireCursor visible(const QImage &texture = {}, QPoint hotspot = {}, QPoint position = {10, 10})
+CursorSample visible(const QImage &texture = {}, QPoint hotspot = {}, QPoint position = {10, 10})
 {
-    PipeWireCursor cursor;
+    CursorSample cursor;
     cursor.position = position;
     cursor.hotspot = hotspot;
     cursor.texture = texture;
     return cursor;
 }
 
-PipeWireCursor hidden()
+CursorSample hidden()
 {
-    PipeWireCursor cursor;
+    CursorSample cursor;
     cursor.visible = false;
     return cursor;
 }

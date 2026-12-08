@@ -33,10 +33,7 @@ TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*
 # Known uses that are allowed for now. An entry that no longer matches anything is an error, so the list only shrinks.
 PENDING = {
     "server/ConsoleWorkerEndpoint.cpp": ["SO_PEERCRED", "ucred"],
-    "server/CursorTracker.h": ["PipeWireCursor", "PipeWireSourceStream"],
     "server/WorkerSocketBinding.h": ["/proc/", "SOCK_CLOEXEC", "SOCK_NONBLOCK"],
-    "src/AbstractSession.cpp": ["PipeWireEncodedStream", "PipeWireSourceStream"],
-    "src/AbstractSession.h": ["PipeWireCursor", "PipeWireEncodedStream", "PipeWireSourceStream"],
     "src/EncoderSupport.cpp": ["/sys/class/", "PipeWireEncodedStream"],
     "src/InputHandler.cpp": ["xkbcommon/xkbcommon.h"],
     "src/InputMapping.h": ["linux/input-event-codes.h"],

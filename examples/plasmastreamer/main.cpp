@@ -114,7 +114,7 @@ int runMulti(QGuiApplication &application, const QCommandLineParser &parser)
         // produces no damage and no frames. cursorUpdate() carries the pointer
         // position in *this* session's own stream coordinates, which is the
         // direct readout of where KWin actually placed the pointer.
-        QObject::connect(session, &KRdp::AbstractSession::cursorUpdate, session, [i, &sinceStarted](const PipeWireCursor &cursor) {
+        QObject::connect(session, &KRdp::AbstractSession::cursorUpdate, session, [i, &sinceStarted](const KRdp::CursorSample &cursor) {
             qWarning() << "Session" << i << "cursor at" << cursor.position << "at +" << sinceStarted.elapsed() << "ms";
         });
 
@@ -282,7 +282,7 @@ int main(int argc, char **argv)
         // session's stream() is ever created), so this exercises exactly what a live
         // PipeWireBaseEncodedStream::setChromaPolicy() startup push does - unlike
         // KPIPEWIRE_AVC444_*, which only seeds the encoder's own construction-time fallback and
-        // is unconditionally overridden by AbstractSession::stream()'s own applyChromaPolicyIfSupported() call.
+        // is unconditionally overridden by PipeWireSession::stream()'s own applyChromaPolicyIfSupported() call.
         session.setChromaPolicy(policy);
     }
 

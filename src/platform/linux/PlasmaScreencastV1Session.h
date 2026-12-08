@@ -14,7 +14,7 @@
 #include <QPointer>
 #include <QRect>
 
-#include "AbstractSession.h"
+#include "PipeWireSession.h"
 #include "krdp_export.h"
 
 class QScreen;
@@ -27,7 +27,7 @@ struct VideoFrame;
 /**
  * An implementation of the Plasma screencasting wayland protocol.
  */
-class KRDP_EXPORT PlasmaScreencastV1Session : public AbstractSession
+class KRDP_EXPORT PlasmaScreencastV1Session : public PipeWireSession
 {
     Q_OBJECT
 

@@ -415,7 +415,7 @@ void PlasmaScreencastV1Session::setClipboardBridgeEnabled(bool enabled)
 }
 
 PlasmaScreencastV1Session::PlasmaScreencastV1Session()
-    : AbstractSession()
+    : PipeWireSession()
     , d(std::make_unique<Private>())
 {
     d->clipboardBridgeEnabled = s_clipboardBridgeDefault;
@@ -926,7 +926,9 @@ void PlasmaScreencastV1Session::attachEncodedStream(uint nodeId, bool streamWasA
     if (!d->streamSignalsConnected) {
         connect(encodedStream, &PipeWireEncodedStream::newPacket, this, &PlasmaScreencastV1Session::onPacketReceived);
         connect(encodedStream, &PipeWireEncodedStream::sizeChanged, this, &PlasmaScreencastV1Session::setSize);
-        connect(encodedStream, &PipeWireEncodedStream::cursorChanged, this, &PlasmaScreencastV1Session::cursorUpdate);
+        connect(encodedStream, &PipeWireEncodedStream::cursorChanged, this, [this](const PipeWireCursor &cursor) {
+            Q_EMIT cursorUpdate(toCursorSample(cursor));
+        });
         d->streamSignalsConnected = true;
     }
 

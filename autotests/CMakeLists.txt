@@ -574,6 +574,10 @@ target_include_directories(ConsoleWorkerSessionTest PRIVATE ${CMAKE_SOURCE_DIR}/
 target_link_libraries(ConsoleWorkerSessionTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
 add_test(NAME ConsoleWorkerSessionTest COMMAND ConsoleWorkerSessionTest)
 
+add_executable(AbstractSessionHooksTest AbstractSessionHooksTest.cpp)
+target_link_libraries(AbstractSessionHooksTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
+add_test(NAME AbstractSessionHooksTest COMMAND AbstractSessionHooksTest)
+
 add_executable(ConsoleHostControllerTest ConsoleHostControllerTest.cpp)
 target_link_libraries(ConsoleHostControllerTest PRIVATE KRdpConsoleHost KRdpWorkerEndpoint KRdpWorkerSession KRdpConsoleSeat)
 target_include_directories(ConsoleHostControllerTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)

@@ -7,7 +7,7 @@
 #include <limits>
 #include <optional>
 
-#include <PipeWireSourceStream>
+#include "CursorSample.h"
 #include <QHash>
 #include <QImage>
 
@@ -39,7 +39,7 @@ public:
     static constexpr qint64 HideDelayMs = 100;
 
     /** A cursor report of capture source \a source at \a nowMs (a monotonic clock). */
-    void report(quint64 source, const PipeWireCursor &cursor, qint64 nowMs)
+    void report(quint64 source, const KRdp::CursorSample &cursor, qint64 nowMs)
     {
         m_visible.insert(source, cursor.visible);
         if (cursor.visible && !cursor.texture.isNull()) {
