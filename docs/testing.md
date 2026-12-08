@@ -20,6 +20,10 @@ ctest --test-dir build --output-on-failure --timeout 300 -j1    # everything (So
 `BUILD_EXAMPLES=ON` is needed for the `*Loopback*` tests (they use `krdpctl-probe`). Run the suite
 one test at a time (`-j1`): several tests start private daemons or listen on sockets.
 
+`PlatformBoundaryCheck` (`unit`) fails when code shared between platforms uses a Linux-only header, symbol or path.
+Put the Linux code in `src/platform/linux/` and declare the contract in `src/` or `src/platform/`. Its `PENDING`
+list names the uses still allowed; it only shrinks.
+
 ## Labels
 
 | Label | Meaning | Tests (`audit-cleanup`, 2026-11-17) |
