@@ -34,7 +34,6 @@ TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*
 PENDING = {
     "server/ConsoleWorkerEndpoint.cpp": ["SO_PEERCRED", "ucred"],
     "server/WorkerSocketBinding.h": ["/proc/", "SOCK_CLOEXEC", "SOCK_NONBLOCK"],
-    "src/EncoderSupport.cpp": ["/sys/class/", "PipeWireEncodedStream"],
     "src/InputHandler.cpp": ["xkbcommon/xkbcommon.h"],
     "src/InputMapping.h": ["linux/input-event-codes.h"],
     "src/LockKeySync.h": ["linux/input-event-codes.h"],
