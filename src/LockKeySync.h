@@ -7,7 +7,7 @@
 #include <set>
 #include <vector>
 
-#include <linux/input-event-codes.h>
+#include "EvdevCodes.h"
 
 namespace KRdp
 {
@@ -82,7 +82,7 @@ private:
         uint32_t flag;
         uint32_t code;
     };
-    static constexpr Entry kKeys[] = {{CapsLock, KEY_CAPSLOCK}, {NumLock, KEY_NUMLOCK}, {ScrollLock, KEY_SCROLLLOCK}};
+    static constexpr Entry kKeys[] = {{CapsLock, Evdev::KeyCapsLock}, {NumLock, Evdev::KeyNumLock}, {ScrollLock, Evdev::KeyScrollLock}};
 
     uint32_t m_state = 0;
     bool m_known = false;

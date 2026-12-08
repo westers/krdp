@@ -16,6 +16,7 @@
 #include <QFile>
 #include <QString>
 
+#include "PlatformPrimitives.h"
 #include "SafeTreeRemoval.h"
 
 namespace KRdp::WorkerSocketBinding
@@ -72,7 +73,7 @@ public:
     const QByteArray &name() const { return m_name; }
 
     /// The directory reached through the descriptor, whatever happened to its path since it was opened.
-    QByteArray socketPathViaDescriptor() const { return "/proc/self/fd/" + QByteArray::number(int(m_fd)) + "/" + m_name; }
+    QByteArray socketPathViaDescriptor() const { return Platform::pathInDirectory(int(m_fd), m_name); }
 
     /// Removes a previous entry of that name (never following a link). Not an error when nothing is there.
     bool removeStale() const
@@ -102,7 +103,7 @@ public:
             return -1;
         }
         std::memcpy(address.sun_path, path.constData(), size_t(path.size()) + 1);
-        const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        const int listener = Platform::listenerSocket();
         if (listener < 0) {
             fail(error, QStringLiteral("cannot create the worker socket"));
             return -1;

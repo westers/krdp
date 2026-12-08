@@ -1332,6 +1332,10 @@ target_include_directories(WorkerSocketBindingTest PRIVATE ${CMAKE_SOURCE_DIR}/s
 target_link_libraries(WorkerSocketBindingTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Network)
 add_test(NAME WorkerSocketBindingTest COMMAND WorkerSocketBindingTest)
 
+add_executable(PlatformPrimitivesTest PlatformPrimitivesTest.cpp)
+target_link_libraries(PlatformPrimitivesTest PRIVATE Qt6::Test Qt6::Core)
+add_test(NAME PlatformPrimitivesTest COMMAND PlatformPrimitivesTest)
+
 # REVIEW-P1: the files hand-copied between this repo and krdp-client must stay equal (see docs/shared-headers.md).
 # Set KRDP_CLIENT_SRC to the client checkout; exit 77 (client repo absent) is a skip.
 add_test(NAME SharedHeadersDriftCheck COMMAND ${CMAKE_SOURCE_DIR}/scripts/check-shared-headers.sh)

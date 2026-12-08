@@ -56,7 +56,7 @@ set(KRDP_TEST_LABEL_unit
     SafeTreeRemovalTest SessionCloseGateTest SharedHeadersDriftCheck VirtualSessionDesktopSupervisionTest
     BrokerHostsPageTest BrokerMainPageTest
     WorkerSocketBindingTest BrokerStartupChecksTest BrokerControlRecordsTest BrokerCommandLineTest
-    PlatformBoundaryCheck PlatformBoundarySelfTest)
+    PlatformBoundaryCheck PlatformBoundarySelfTest PlatformPrimitivesTest)
 set(KRDP_TEST_LABEL_loopback
     BrokerAuthenticationTest ClipboardFileLargeLoopbackTest ClipboardFileLoopbackTest
     ClipboardFilePushLoopbackTest ClipboardStallLoopbackTest ConsoleRefusalLoopbackTest CursorLoopbackTest

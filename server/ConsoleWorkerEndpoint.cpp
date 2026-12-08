@@ -5,6 +5,7 @@
 
 #include <limits>
 #include "PointerCaptureProtocol.h"
+#include "PlatformPrimitives.h"
 
 #include <QDebug>
 #include <QLocalServer>
@@ -539,10 +540,8 @@ void ConsoleWorkerEndpoint::acceptConnection()
         return;
     }
     // Only the selected session's uid may even attempt the token handshake.
-    ucred credentials{};
-    socklen_t length = sizeof(credentials);
-    if (getsockopt(int(candidate->socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0
-        || length != sizeof(credentials) || credentials.uid != m_target.uid) {
+    const auto peer = Platform::peerUserId(int(candidate->socketDescriptor()));
+    if (!peer || *peer != m_target.uid) {
         candidate->disconnectFromServer();
         candidate->deleteLater();
         Q_EMIT protocolError(QStringLiteral("worker peer credentials do not match the selected session"));

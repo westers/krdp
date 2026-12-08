@@ -14,6 +14,8 @@
 
 #include <security/pam_appl.h>
 
+#include "PlatformPrimitives.h"
+
 namespace KRdp
 {
 
@@ -29,7 +31,7 @@ inline void scrubBytes(QByteArray &bytes)
 {
     if (!bytes.isEmpty()) {
         bytes.detach();
-        ::explicit_bzero(bytes.data(), size_t(bytes.size()));
+        KRdp::Platform::secureZero(bytes.data(), size_t(bytes.size()));
     }
     bytes.clear();
 }
@@ -84,11 +86,11 @@ inline int pamConversation(int num_msg, const struct pam_message **msg, struct p
     if (status != PAM_SUCCESS) {
         for (int index = 0; index < num_msg; ++index) {
             if (response[index].resp) {
-                ::explicit_bzero(response[index].resp, ::strlen(response[index].resp));
+                KRdp::Platform::secureZero(response[index].resp, ::strlen(response[index].resp));
                 std::free(response[index].resp);
             }
         }
-        ::explicit_bzero(response, sizeof(struct pam_response) * size_t(num_msg));
+        KRdp::Platform::secureZero(response, sizeof(struct pam_response) * size_t(num_msg));
         std::free(response);
         *resp = nullptr;
         return status;

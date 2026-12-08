@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
 #include "StallDetector.h"
+#include "PlatformPrimitives.h"
 
 #include <QDebug>
 
@@ -25,7 +26,7 @@ long long nowNs()
 
 int backtraceSignal()
 {
-    return SIGRTMIN + 5;
+    return Platform::stallBacktraceSignal();
 }
 
 // Runs on the (blocked) main thread. backtrace() was called once at start so libgcc is loaded.

@@ -5,7 +5,7 @@
 
 #include <Qt>
 
-#include <linux/input-event-codes.h>
+#include "EvdevCodes.h"
 
 namespace KRdp
 {
@@ -21,15 +21,15 @@ constexpr int evdevButtonFromQt(Qt::MouseButton button)
 {
     switch (button) {
     case Qt::LeftButton:
-        return BTN_LEFT;
+        return Evdev::ButtonLeft;
     case Qt::MiddleButton:
-        return BTN_MIDDLE;
+        return Evdev::ButtonMiddle;
     case Qt::RightButton:
-        return BTN_RIGHT;
+        return Evdev::ButtonRight;
     case Qt::BackButton:
-        return BTN_SIDE;
+        return Evdev::ButtonSide;
     case Qt::ForwardButton:
-        return BTN_EXTRA;
+        return Evdev::ButtonExtra;
     default:
         return 0;
     }

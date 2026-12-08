@@ -32,15 +32,9 @@ TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*
 
 # Known uses that are allowed for now. An entry that no longer matches anything is an error, so the list only shrinks.
 PENDING = {
-    "server/ConsoleWorkerEndpoint.cpp": ["SO_PEERCRED", "ucred"],
-    "server/WorkerSocketBinding.h": ["/proc/", "SOCK_CLOEXEC", "SOCK_NONBLOCK"],
-    "src/InputHandler.cpp": ["xkbcommon/xkbcommon.h"],
-    "src/InputMapping.h": ["linux/input-event-codes.h"],
-    "src/LockKeySync.h": ["linux/input-event-codes.h"],
-    "src/PamConversation.h": ["explicit_bzero"],
-    "src/PasswordScrub.h": ["explicit_bzero"],
+    # plan 2: descriptor-pressure count; a platform without /proc reports "unknown".
     "src/Server.cpp": ["/proc/"],
-    "src/StallDetector.cpp": ["SIGRTMIN"],
+    # plan 2: already guarded by KRDP_HAVE_SYSTEMD.
     "src/SystemdNotify.cpp": ["systemd/sd-daemon.h"],
 }
 

@@ -10,7 +10,7 @@
 #include <QMetaObject>
 #include <QThread>
 
-#include <xkbcommon/xkbcommon.h>
+#include "PlatformKeysym.h"
 
 #include "PeerContext_p.h"
 
@@ -273,7 +273,7 @@ bool InputHandler::unicodeKeyboardEvent(uint16_t code, uint16_t flags)
     }
 
     auto text = QString(QChar::fromUcs2(code));
-    auto keysym = xkb_utf32_to_keysym(text.toUcs4().first());
+    auto keysym = Platform::keysymForCharacter(text.toUcs4().first());
     if (!keysym) {
         return true;
     }

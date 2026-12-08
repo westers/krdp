@@ -4,9 +4,10 @@
 #pragma once
 
 #include <cstring>
-#include <strings.h>
 
 #include <freerdp/settings.h>
+
+#include "PlatformPrimitives.h"
 
 namespace KRdp
 {
@@ -30,7 +31,7 @@ inline void scrubPeerPassword(rdpSettings *settings)
         return;
     }
     if (auto *stored = const_cast<char *>(freerdp_settings_get_string(settings, FreeRDP_Password))) {
-        ::explicit_bzero(stored, ::strlen(stored));
+        KRdp::Platform::secureZero(stored, ::strlen(stored));
         freerdp_settings_set_string(settings, FreeRDP_Password, nullptr);
     }
 }
