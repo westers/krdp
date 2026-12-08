@@ -123,6 +123,12 @@ Unsupported features (microphone, camera, others) are not advertised, so the cli
 | Self-made signature does not keep grants | Re-grant after updates | Reconsider an Apple Developer account |
 | Dependencies (patched FreeRDP, Qt) drift | Upkeep | Pin versions in the build script |
 
+## Notes from planning (2026-12-08)
+
+- The leak list in §3.1 is incomplete; the step 1 plan has the full inventory.
+- Worker admission needs its own design in plan 2: today the Hello needs a per-launch token and a logind session, which a launchd-started agent has neither of. The root-owned socket directory also differs from the current Linux rule.
+- The Sol suite alone does not prove step 1: end-to-end rows mostly skip there. Before any release of this branch, one Console and one Virtual smoke test on Sol (picture, cursor, sound, microphone, resize).
+
 ## 8. Stage 2 notes
 
 At the login window, capture works as root from a `LoginWindow` LaunchAgent (verified). Input there is untested; two permission prompts appeared and need to be understood.
