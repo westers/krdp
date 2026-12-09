@@ -46,10 +46,16 @@ public:
 
 Q_SIGNALS:
     void workerExited(const QString &launchName);
+    /** A worker passed every check and was handed to the endpoint. */
+    void workerAttached(const QString &launchName);
 
 private:
     void accept();
     void checkExit();
+    /** Registers an exit/exec watch on \a pid; returns the kqueue descriptor, or -1 (also when the process is gone). */
+    static int watchProcess(pid_t pid);
+    /** True, and the launch finished, when the attached process has exited or exec'd. */
+    bool pollExit();
     void finishLaunch();
     void logRefusal(const QString &why);
 

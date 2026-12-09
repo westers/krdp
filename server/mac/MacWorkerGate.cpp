@@ -72,7 +72,14 @@ bool MacWorkerGate::await(const ConsoleHandoff::Target &target, ConsoleWorkerEnd
 {
     const QString name = QStringLiteral("launchd-%1").arg(++m_launches);
     if (!endpoint.expect(name, target, helloToken(), error)) return false;
-    finishLaunch();
+    // A launch still in progress is replaced: its worker is told to stop and its watch is released, so it is not
+    // left running unnoticed. Its exit is reported under its own name.
+    const QString previous = m_launchName;
+    if (!previous.isEmpty()) {
+        if (m_pid > 0 && !pollExit()) ::kill(m_pid, SIGTERM);
+        if (!m_launchName.isEmpty()) finishLaunch();
+        QMetaObject::invokeMethod(this, [this, previous] { Q_EMIT workerExited(previous); }, Qt::QueuedConnection);
+    }
     m_lastRefusal.clear();
     m_endpoint = &endpoint;
     m_target = target;
@@ -84,66 +91,103 @@ bool MacWorkerGate::await(const ConsoleHandoff::Target &target, ConsoleWorkerEnd
 void MacWorkerGate::accept()
 {
     const int fd = ::accept(m_listener, nullptr, nullptr);
-    if (fd < 0) return;
+    if (fd < 0) {
+        const int reason = errno;
+        if (reason == EAGAIN || reason == EWOULDBLOCK || reason == EINTR || reason == ECONNABORTED) return;
+        // Out of descriptors or memory: the listener stays readable, so stop watching it for a moment.
+        m_notifier->setEnabled(false);
+        logRefusal(QStringLiteral("cannot accept (%1)").arg(QString::fromLocal8Bit(std::strerror(reason))));
+        QTimer::singleShot(1000, this, [this] {
+            if (m_notifier) m_notifier->setEnabled(true);
+        });
+        return;
+    }
     ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     QString why;
     const auto peer = PeerCodeCheck::peerOf(fd);
+    int watch = -1;
     if (!m_endpoint || m_launchName.isEmpty()) {
         why = QStringLiteral("no worker is expected");
     } else if (m_pid > 0) {
         why = QStringLiteral("a worker is already attached");
     } else if (!peer || peer->uid != m_target.uid) {
         why = QStringLiteral("it does not run as the console user");
+    } else if (!m_check) {
+        why = QStringLiteral("no code check is configured");
+    } else if ((watch = watchProcess(peer->pid)) < 0) {
+        // Watched before it is judged, so nothing that happens to this process after the check goes unseen.
+        why = QStringLiteral("it cannot be watched");
     } else if (!m_check(*peer, &why)) {
         if (why.isEmpty()) why = QStringLiteral("its code signature was refused");
     } else {
-        // Watch the process before the endpoint sees a byte: "exited" is what ends this launch.
-        m_kqueue = ::kqueue();
-        if (m_kqueue >= 0) ::fcntl(m_kqueue, F_SETFD, FD_CLOEXEC);
-        struct kevent change {};
-        EV_SET(&change, peer->pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, nullptr);
-        if (m_kqueue < 0 || ::kevent(m_kqueue, &change, 1, nullptr, 0, nullptr) != 0) {
-            why = QStringLiteral("it cannot be watched");
-            if (m_kqueue >= 0) ::close(m_kqueue);
-            m_kqueue = -1;
-        } else if (!m_endpoint->adopt(fd)) { // owns fd from here, success or not
+        m_kqueue = watch;
+        watch = -1;
+        if (!m_endpoint->adopt(fd)) { // owns fd from here, success or not
             ::close(m_kqueue);
             m_kqueue = -1;
             logRefusal(QStringLiteral("the broker did not take the connection"));
             return;
-        } else {
-            m_pid = peer->pid;
-            m_lastRefusal.clear();
-            m_exitPoll.start();
-            qInfo() << "Console worker connected: pid" << peer->pid << "uid" << peer->uid;
-            return;
         }
+        m_pid = peer->pid;
+        m_lastRefusal.clear();
+        m_exitPoll.start();
+        qInfo() << "Console worker connected: pid" << peer->pid << "uid" << peer->uid;
+        Q_EMIT workerAttached(m_launchName);
+        return;
     }
+    if (watch >= 0) ::close(watch);
     ::close(fd);
     logRefusal(why);
 }
 
-void MacWorkerGate::logRefusal(const QString &why)
+int MacWorkerGate::watchProcess(pid_t pid)
 {
-    if (why == m_lastRefusal) return; // a rejected worker retries every second
-    m_lastRefusal = why;
-    qWarning().noquote() << "Refused a worker connection:" << why;
+    const int queue = ::kqueue();
+    if (queue < 0) return -1;
+    ::fcntl(queue, F_SETFD, FD_CLOEXEC);
+    // NOTE_EXEC: the admitted program turning into another one ends the admission as much as an exit does.
+    struct kevent change {};
+    EV_SET(&change, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT | NOTE_EXEC, 0, nullptr);
+    if (::kevent(queue, &change, 1, nullptr, 0, nullptr) != 0) { // ESRCH: already gone
+        ::close(queue);
+        return -1;
+    }
+    return queue;
+}
+
+bool MacWorkerGate::pollExit()
+{
+    if (m_kqueue < 0) return false;
+    struct kevent event {};
+    const timespec now{0, 0};
+    const int count = ::kevent(m_kqueue, nullptr, 0, &event, 1, &now);
+    if (count == 0) return false;
+    if (count < 0 && errno == EINTR) return false;
+    // An event is an exit or an exec. An error result (ESRCH: the process is gone) or a failed kevent cannot show
+    // that the process is still the admitted one, so it also ends the launch.
+    if (count < 0 || (event.flags & EV_ERROR)) {
+        const int reason = count < 0 ? errno : int(event.data);
+        if (reason != ESRCH) qWarning() << "Console worker watch failed:" << std::strerror(reason) << "- ending the launch";
+    }
+    finishLaunch();
+    return true;
 }
 
 void MacWorkerGate::checkExit()
 {
-    struct kevent event {};
-    const timespec now{0, 0};
-    if (m_kqueue < 0 || ::kevent(m_kqueue, nullptr, 0, &event, 1, &now) != 1) return;
     const QString name = m_launchName;
-    finishLaunch();
-    Q_EMIT workerExited(name);
+    if (pollExit()) Q_EMIT workerExited(name);
 }
 
 void MacWorkerGate::signalWorker(const QString &launchName, int signal)
 {
     if (launchName != m_launchName || m_launchName.isEmpty()) return;
     if (m_pid > 0) {
+        // Never signal a process that already left: its pid may belong to someone else by now.
+        if (pollExit()) {
+            QMetaObject::invokeMethod(this, [this, launchName] { Q_EMIT workerExited(launchName); }, Qt::QueuedConnection);
+            return;
+        }
         ::kill(m_pid, signal);
         return;
     }
@@ -161,5 +205,12 @@ void MacWorkerGate::finishLaunch()
     m_launchName.clear();
     m_endpoint = nullptr;
     m_target = {};
+}
+
+void MacWorkerGate::logRefusal(const QString &why)
+{
+    if (why == m_lastRefusal) return; // a rejected worker retries every second
+    m_lastRefusal = why;
+    qWarning().noquote() << "Refused a worker connection:" << why;
 }
 }

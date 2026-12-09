@@ -48,3 +48,9 @@ endif()
 
 krdp_mac_test(MacPeerCodeCheckTest LINK KRdpMacHost)
 krdp_mac_test(MacWorkerGateTest LINK KRdpMacHost KRdpMacWorker Qt6::Gui Qt6::Network)
+
+krdp_mac_test(MacPeerCodeCheckHardenedTest LINK KRdpMacHost)
+set_target_properties(MacPeerCodeCheckHardenedTest PROPERTIES MACOSX_BUNDLE OFF)
+add_custom_command(TARGET MacPeerCodeCheckHardenedTest POST_BUILD
+    COMMAND codesign -f -s - -o runtime --entitlements ${CMAKE_CURRENT_SOURCE_DIR}/mac-hardened-test.entitlements $<TARGET_FILE:MacPeerCodeCheckHardenedTest>
+    VERBATIM)
