@@ -65,6 +65,20 @@ public:
         std::function<bool(const ConsoleHandoff::Target &, const QString &socketName, const QByteArray &token, QString *error)> launch;
         /** Deliver `signal` (SIGTERM/SIGKILL) to the still-running launch `socketName`. */
         std::function<void(const QString &socketName, int signal)> signal;
+        /**
+         * Set by a platform whose service manager starts the worker (macOS launchd). The controller then creates
+         * no socket directory and never calls launch(): the platform prepares \a endpoint with expect(), hands it
+         * the worker's connection later, and names the launch in \a launchName for workerExited() and signal().
+         */
+        std::function<bool(const ConsoleHandoff::Target &, ConsoleWorkerEndpoint &endpoint, QString *launchName, QString *error)> await = {};
+    };
+    /** What this host offers beyond picture and input. Everything by default (Linux). */
+    struct HostFeatures {
+        bool devices = true; ///< sound, microphone, camera
+        bool pointerCapture = true;
+        bool replaceScreens = true; ///< temporary virtual outputs in place of the host's screens
+        bool deskActivity = true;
+        bool topology = true; ///< monitor arrangement queries and changes
     };
     /** PAM uid of an authenticated connection; injectable for tests. */
     using UidResolver = std::function<std::optional<quint32>(RdpConnection *)>;
@@ -95,6 +109,12 @@ public:
     /** A launched worker process exited (reaped). The only event that ends a drain. */
     void workerExited(const QString &socketName);
     void setUidResolver(UidResolver resolver);
+    /** Only the console user may connect (ConsoleAdmission::ownerOnly). Set before clients connect. */
+    void setOwnerOnly(bool ownerOnly) { m_ownerOnly = ownerOnly; }
+    /** Refuse an admitted client when no capture worker is ready after this long; 0 (default) waits for ever. */
+    void setWorkerReadyLimit(int milliseconds);
+    /** Set before clients connect. */
+    void setHostFeatures(const HostFeatures &features) { m_features = features; }
     /** The monitor block of a connection (default: RdpConnection::clientDisplayInfo()); a test seam. */
     using DisplayInfoProvider = std::function<ClientDisplay::Info(RdpConnection *)>;
     void setDisplayInfoProvider(DisplayInfoProvider provider) { m_displayInfoOf = std::move(provider); }
@@ -237,7 +257,10 @@ private:
     void clearPhysicalLease(const char *why);
     void enforceAdmission();
     bool admissible(const Client &client) const;
-    void evictClient(ConsoleControl::Id id, const QString &message);
+    void evictClient(ConsoleControl::Id id, const QString &message, quint32 errorInfo, const QString &code);
+    QString refusalMessage(bool seatChanged) const;
+    void armReadyDeadline();
+    void workerReadyDeadlineElapsed();
     void setWorkerActive(bool active);
     void removeClient(RdpConnection *connection, ConsoleControl::Id id = 0);
     void addClient(RdpConnection *connection);
@@ -344,6 +367,9 @@ private:
     bool m_deferredStart = false;
     std::vector<std::unique_ptr<Client>> m_clients;
     bool m_inputEnabled = false;
+    bool m_ownerOnly = false;
+    HostFeatures m_features;
+    QTimer m_readyDeadline;
     /** OPT-058: whether camera/microphone can start (a ready logged-in desktop); the last state pushed. */
     bool deviceSessionAvailable() const;
     void publishDeviceAvailability();

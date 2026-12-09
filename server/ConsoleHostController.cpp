@@ -151,6 +151,9 @@ ConsoleHostController::ConsoleHostController(Server *server, WorkerLauncher laun
         qWarning().noquote() << "Console worker" << m_workerSocket << "ignored SIGTERM for" << KillDeadlineMs << "ms; sending SIGKILL";
         if (m_launchWorker.signal) m_launchWorker.signal(m_workerSocket, SIGKILL);
     });
+    m_readyDeadline.setSingleShot(true);
+    m_readyDeadline.setInterval(0);
+    connect(&m_readyDeadline, &QTimer::timeout, this, &ConsoleHostController::workerReadyDeadlineElapsed);
     m_leaseRefusalTimer.setSingleShot(true);
     m_leaseRefusalTimer.setInterval(10000);
     connect(&m_leaseRefusalTimer, &QTimer::timeout, this, &ConsoleHostController::leaseRefusalElapsed);
@@ -811,6 +814,9 @@ void ConsoleHostController::clearPhysicalLease(const char *why)
 bool ConsoleHostController::admissible(const Client &client) const
 {
     const auto seat = ConsoleHandoff::targetFor(m_sessions);
+    if (m_ownerOnly) {
+        return ConsoleAdmission::ownerOnly(seat, client.uid);
+    }
     const auto session = ConsoleSeat::find(m_sessions, seat.sessionId);
     return ConsoleAdmission::allowed(seat, session && session->locked, client.uid);
 }
@@ -824,11 +830,52 @@ void ConsoleHostController::enforceAdmission()
         }
     }
     for (const auto id : evicted) {
-        evictClient(id, u"the physical console now shows another account's unlocked desktop"_s);
+        evictClient(id, refusalMessage(true), ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES, u"not-owner"_s);
     }
 }
 
-void ConsoleHostController::evictClient(ConsoleControl::Id id, const QString &message)
+QString ConsoleHostController::refusalMessage(bool seatChanged) const
+{
+    if (m_ownerOnly) {
+        return u"only the user who is signed in at this computer may connect, and someone has to be signed in"_s;
+    }
+    return seatChanged ? u"the physical console now shows another account's unlocked desktop"_s
+                       : u"this account may not use the physical console now: an unlocked desktop belongs to its own user"_s;
+}
+
+void ConsoleHostController::setWorkerReadyLimit(int milliseconds)
+{
+    m_readyDeadline.setInterval(milliseconds);
+}
+
+void ConsoleHostController::armReadyDeadline()
+{
+    if (m_readyDeadline.interval() <= 0 || m_inputEnabled || m_readyDeadline.isActive()) {
+        return;
+    }
+    const bool waiting = std::any_of(m_clients.cbegin(), m_clients.cend(), [this](const auto &client) { return m_control.admitted(client->id); });
+    if (waiting) {
+        m_readyDeadline.start();
+    }
+}
+
+void ConsoleHostController::workerReadyDeadlineElapsed()
+{
+    if (m_inputEnabled) {
+        return;
+    }
+    QList<ConsoleControl::Id> waiting;
+    for (const auto &client : m_clients) {
+        if (m_control.admitted(client->id)) {
+            waiting.append(client->id);
+        }
+    }
+    for (const auto id : waiting) {
+        evictClient(id, u"the screen of this computer cannot be captured right now"_s, ERRINFO_SERVER_DENIED_CONNECTION, u"unavailable"_s);
+    }
+}
+
+void ConsoleHostController::evictClient(ConsoleControl::Id id, const QString &message, quint32 errorInfo, const QString &code)
 {
     const auto found = std::find_if(m_clients.cbegin(), m_clients.cend(), [id](const auto &client) { return client->id == id; });
     if (found == m_clients.cend()) {
@@ -839,13 +886,13 @@ void ConsoleHostController::evictClient(ConsoleControl::Id id, const QString &me
     if (connection) {
         if (connection->hasControlChannel()) {
             // Own client only: a readable reason in its UI. Never required.
-            connection->sendControlRecord(BrokerControlRecords::requestError(u"console"_s, u"not-owner"_s, message));
+            connection->sendControlRecord(BrokerControlRecords::requestError(u"console"_s, code, message));
         }
-        // The standard path every RDP client understands: disconnect with
-        // ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES. Queued: Server deletes the
+        // The standard path every RDP client understands: disconnect with an
+        // ERRINFO reason. Queued: Server deletes the
         // connection when it closes; never inside its own emission or our loops.
-        QMetaObject::invokeMethod(this, [this, connection] {
-            if (connection && m_refuse) m_refuse(connection, ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES);
+        QMetaObject::invokeMethod(this, [this, connection, errorInfo] {
+            if (connection && m_refuse) m_refuse(connection, errorInfo);
         }, Qt::QueuedConnection);
     }
     removeClient(connection.data(), id);
@@ -909,6 +956,17 @@ void ConsoleHostController::startWorker(const ConsoleHandoff::Target &target)
     finishTopologyQueries(u"capture-failed"_s);
     m_outputs = {}; // Never describe the prior greeter/user's outputs during handoff.
     QString error;
+    if (m_launchWorker.await) {
+        QString launchName;
+        if (!m_launchWorker.await(target, m_endpoint, &launchName, &error)) {
+            qWarning().noquote() << "Cannot wait for a console worker for session" << target.sessionId << ':' << error;
+            workerFailed();
+            return;
+        }
+        m_workerAlive = true;
+        m_workerSocket = launchName;
+        return;
+    }
     // One private directory per launch, mode 0700 and owned by the worker's
     // uid: no other local account can reach, pre-empt or replace the socket
     // (AUD-C-9). The endpoint additionally checks SO_PEERCRED and the token.
@@ -983,6 +1041,11 @@ void ConsoleHostController::setWorkerActive(bool active)
         releaseInput();
     }
     m_inputEnabled = active;
+    if (active) {
+        m_readyDeadline.stop();
+    } else {
+        armReadyDeadline();
+    }
     for (const auto &client : m_clients) {
         client->session->setWorkerActive(active);
     }
@@ -1024,6 +1087,7 @@ void ConsoleHostController::leaseRefusalElapsed()
 
 bool ConsoleHostController::deviceSessionAvailable() const
 {
+    if (!m_features.devices) return false;
     if (m_deviceSessionForTest) return *m_deviceSessionForTest;
     return m_inputEnabled && m_endpoint.ready() && m_endpoint.target().adapter == ConsoleSeat::Adapter::PhysicalUser;
 }
@@ -1224,11 +1288,12 @@ void ConsoleHostController::addClient(RdpConnection *connection)
             if (self == m_clients.end()) return;
             (*self)->uid = m_uidOf(connection);
             if (!admissible(**self)) {
-                evictClient(id, u"this account may not use the physical console now: an unlocked desktop belongs to its own user"_s);
+                evictClient(id, refusalMessage(false), ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES, u"not-owner"_s);
                 return;
             }
             loadUserSettings(**self);
             m_control.admit(id);
+            armReadyDeadline();
             if (const auto shape = m_endpoint.cursorShape()) CursorTracker::apply(*connection->cursor(), *shape);
             syncControlState();
             sendLayouts();
@@ -1293,7 +1358,7 @@ void ConsoleHostController::updateClientDisplayPolicy(Client &client)
     // RDP display information can arrive before authentication. Only this
     // connection's admitted identity/preferences may supply a policy; the
     // bridge transmits it only while bound to the current control generation.
-    if (!client.preferencesLoaded || !client.connection || !client.codec) return;
+    if (!m_features.replaceScreens || !client.preferencesLoaded || !client.connection || !client.codec) return;
     const auto uid = m_uidOf(client.connection);
     if (!uid || !*uid || (client.uid && client.uid != uid)) return;
     const auto &p = client.preferences;
@@ -2280,6 +2345,10 @@ void ConsoleHostController::removeClient(RdpConnection *connection, ConsoleContr
         }
         m_control.remove(client->id);
     }
+    // Nobody is waiting for a picture any more: whoever connects next gets the whole ready limit.
+    if (std::none_of(m_clients.cbegin(), m_clients.cend(), [this](const auto &client) { return m_control.admitted(client->id); })) {
+        m_readyDeadline.stop();
+    }
     syncControlState();
     updateMedia();
     sendLayouts();
@@ -2326,15 +2395,17 @@ void ConsoleHostController::sendCapabilities(Client &client)
     client.capabilitiesSent = true;
     LayoutControl::ChannelCapabilities capabilities;
     capabilities.host = u"console"_s;
-    capabilities.pointerCaptureSync = true;
+    capabilities.pointerCaptureSync = m_features.pointerCapture;
     capabilities.layoutQuery = true; // `query`/`attach` describe the physical desktop; `apply` is refused
-    capabilities.topologyQuery = true;
+    capabilities.topologyQuery = m_features.topology;
     const auto capture = capturePolicy();
     const bool fullCapture = capture.mode != MonitorCapturePolicy::Mode::Primary && capture.mode != MonitorCapturePolicy::Mode::Specific;
     capabilities.topologyPreview = fullCapture && (m_experimentalPhysicalTopology || m_experimentalConsoleVirtual);
     capabilities.topologyApply = capabilities.topologyPreview;
-    capabilities.devices = CameraAvailability::capabilities(ConsoleDeviceCapabilities,
-        CameraAvailability::reason(m_server->cameraLoopbackDevice()));
+    if (m_features.devices) {
+        capabilities.devices = CameraAvailability::capabilities(ConsoleDeviceCapabilities,
+            CameraAvailability::reason(m_server->cameraLoopbackDevice()));
+    }
     if (capabilities.devices) {
         const bool available = deviceSessionAvailable();
         capabilities.devices->availabilityPush = true;
@@ -2348,11 +2419,13 @@ void ConsoleHostController::sendCapabilities(Client &client)
     capabilities.clipboard = BrokerControlRecords::clipboardCapabilities(m_clipboardDirection, m_clipboardFiles, m_clipboardFileCeiling);
     capabilities.stats = LayoutControl::StatsCapabilities{};
     // OPT-071: the physical desk exists on this route only. Old clients ignore the group and never subscribe.
-    capabilities.deskActivity = LayoutControl::DeskActivityCapabilities{true, DeskActivity::MaxRateHz, int(DeskActivity::IdleMs)};
+    if (m_features.deskActivity) {
+        capabilities.deskActivity = LayoutControl::DeskActivityCapabilities{true, DeskActivity::MaxRateHz, int(DeskActivity::IdleMs)};
+    }
     // OPT-060: advertised only when this connection's user allows Replace; the client still has to ask
     // with its monitor block. Old clients ignore the group and the `console-screens` records.
     const auto permission = ConsoleVirtualOutputPolicy::permissionOf(client.preferences.virtualMonitorPolicy.value_or(u"replace"_s));
-    if (permission == ConsoleVirtualOutputPolicy::Permission::Ask) {
+    if (m_features.replaceScreens && permission == ConsoleVirtualOutputPolicy::Permission::Ask) {
         capabilities.consoleScreens = LayoutControl::ConsoleScreensCapabilities{true, true, true, true, ConsoleVirtualOutputPolicy::MaxMappedScreens, true};
         client.screensAdvertised = true;
     }

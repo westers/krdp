@@ -503,6 +503,142 @@ private Q_SLOTS:
         QTRY_COMPARE(refused, (QList<RdpConnection *>{&visitor}));
     }
 
+    // The macOS rule: only the user on the console, locked or not, and nobody without one.
+    void ownerOnlyRefusesEveryoneButTheConsoleUser()
+    {
+        Server server;
+        ConsoleHostController host(&server, {}, {});
+        host.setOwnerOnly(true);
+        quint32 uid = 1001;
+        host.setUidResolver([&uid](RdpConnection *) -> std::optional<quint32> { return uid; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+
+        RdpConnection nobodySignedIn(&server, -1);
+        host.addClient(&nobodySignedIn);
+        Q_EMIT nobodySignedIn.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE(refused.size(), 1);
+
+        host.setSeatSessions({user(QStringLiteral("3"), 1000, true)});
+        RdpConnection other(&server, -1);
+        host.addClient(&other);
+        Q_EMIT other.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE(refused.size(), 2); // Linux would admit this user to a locked desktop
+
+        uid = 1000;
+        RdpConnection owner(&server, -1);
+        host.addClient(&owner);
+        const auto ownerId = host.m_clients.back()->id;
+        Q_EMIT owner.stateChanged(RdpConnection::State::Streaming);
+        QVERIFY(host.m_control.admitted(ownerId));
+
+        host.setSeatSessions({}); // signed out
+        QTRY_COMPARE(refused.size(), 3);
+        QCOMPARE(refused.last(), quint32(ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES));
+        QCOMPARE(host.refusalMessage(false), QStringLiteral("only the user who is signed in at this computer may connect, and someone has to be signed in"));
+        host.setOwnerOnly(false);
+        QCOMPARE(host.refusalMessage(false), QStringLiteral("this account may not use the physical console now: an unlocked desktop belongs to its own user"));
+        QCOMPARE(host.refusalMessage(true), QStringLiteral("the physical console now shows another account's unlocked desktop"));
+    }
+
+    // Never a black screen: without a ready worker the client is told, not left waiting.
+    void aClientIsRefusedWhenNoWorkerBecomesReady()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setWorkerReadyLimit(50);
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({user(QStringLiteral("3"), Me)});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE(refused.size(), 1);
+        QCOMPARE(refused.first(), quint32(ERRINFO_SERVER_DENIED_CONNECTION));
+    }
+
+    void theNextClientGetsTheWholeReadyLimit()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setWorkerReadyLimit(2000);
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({user(QStringLiteral("3"), Me)});
+        RdpConnection first(&server, -1);
+        host.addClient(&first);
+        Q_EMIT first.stateChanged(RdpConnection::State::Streaming);
+        QTest::qWait(1200);
+        host.removeClient(&first, 0);
+        RdpConnection second(&server, -1);
+        host.addClient(&second);
+        Q_EMIT second.stateChanged(RdpConnection::State::Streaming);
+        QTest::qWait(1200); // past the first client's deadline (2000 ms), well before the second's (3200 ms)
+        QVERIFY(refused.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 5000);
+    }
+
+    void aReadyWorkerEndsTheWait()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setWorkerReadyLimit(1000);
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({user(QStringLiteral("3"), Me)});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        QLocalSocket worker;
+        worker.connectToServer(launcher.launches.first().socket);
+        QVERIFY(worker.waitForConnected(1000));
+        worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Hello{QStringLiteral("3"), Me, launcher.launches.first().token}));
+        worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Ready));
+        QVERIFY(worker.waitForBytesWritten(1000));
+        QTRY_VERIFY(host.m_inputEnabled);
+        QTest::qWait(1500); // past the limit
+        QVERIFY(refused.isEmpty());
+    }
+
+    void aPlatformThatAwaitsItsWorkerGetsNoSocketDirectory()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        QStringList awaited;
+        ConsoleHostController::WorkerLauncher launcher;
+        launcher.signal = [](const QString &, int) {};
+        launcher.await = [&awaited](const ConsoleHandoff::Target &target, ConsoleWorkerEndpoint &endpoint, QString *name, QString *error) {
+            *name = QStringLiteral("launchd-%1").arg(awaited.size() + 1);
+            awaited.append(*name);
+            return endpoint.expect(*name, target, QByteArray(24, 'm'), error);
+        };
+        ConsoleHostController host(&server, launcher, runtime.path());
+        host.setSeatSessions({user(QStringLiteral("3"), Me)});
+        QCOMPARE(awaited.size(), 1);
+        QVERIFY(QDir(runtime.path()).isEmpty());
+        host.workerExited(QStringLiteral("launchd-1"));
+        QTRY_COMPARE_WITH_TIMEOUT(awaited.size(), 2, 10000); // the usual back-off, then a new launch
+    }
+
+    void switchedOffFeaturesAreNotOffered()
+    {
+        Server server;
+        ConsoleHostController host(&server, {}, {});
+        host.m_deviceSessionForTest = true;
+        QVERIFY(host.deviceSessionAvailable());
+        host.setHostFeatures({false, false, false, false, false});
+        QVERIFY(!host.deviceSessionAvailable());
+    }
+
     void unadmittedClientReceivesNoConsoleContent()
     {
         Server server;

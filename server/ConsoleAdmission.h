@@ -39,4 +39,13 @@ inline bool allowed(const ConsoleHandoff::Target &seat, bool locked, std::option
     }
     return false;
 }
+
+/**
+ * The stricter rule of a platform without a greeter or shared lock screen (macOS): only the user whose desktop
+ * is on the console, locked or not, and nobody while no one is signed in.
+ */
+inline bool ownerOnly(const ConsoleHandoff::Target &seat, std::optional<quint32> clientUid)
+{
+    return clientUid && seat.adapter == ConsoleSeat::Adapter::PhysicalUser && *clientUid == seat.uid;
+}
 }

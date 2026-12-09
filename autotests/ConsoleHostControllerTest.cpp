@@ -274,6 +274,31 @@ private Q_SLOTS:
                  (QJsonObject{{u"pointer"_s, true}, {u"maxRateHz"_s, DeskActivity::MaxRateHz}, {u"idleMs"_s, int(DeskActivity::IdleMs)}}));
     }
 
+    void switchedOffFeaturesLeaveTheCapabilityRecord()
+    {
+        DeskHarness h;
+        h.base.client->capabilitiesSent = false;
+        h.base.host.sendCapabilities(*h.base.client);
+        const auto before = h.of(&h.base.connection, u"capabilities"_s);
+        QCOMPARE(before.size(), 1);
+        QVERIFY(before.first().contains(u"pointerCaptureSync"_s));
+        QVERIFY(before.first().contains(u"deskActivity"_s));
+        QVERIFY(before.first().value(u"topology"_s).toObject().value(u"query"_s).toBool());
+
+        h.base.host.setHostFeatures({false, false, false, false, false});
+        h.base.client->capabilitiesSent = false;
+        h.base.client->screensAdvertised = false;
+        h.base.host.sendCapabilities(*h.base.client);
+        const auto caps = h.of(&h.base.connection, u"capabilities"_s);
+        QCOMPARE(caps.size(), 2);
+        const auto off = caps.last();
+        QVERIFY(!off.contains(u"pointerCaptureSync"_s));
+        QVERIFY(!off.contains(u"deskActivity"_s));
+        QVERIFY(!off.contains(u"devices"_s));
+        QVERIFY(!off.value(u"topology"_s).toObject().value(u"query"_s).toBool());
+        QVERIFY(!h.base.client->screensAdvertised);
+    }
+
     void nobodySubscribedMeansNothingIsSentAndNothingKeepsRunning()
     {
         DeskHarness h;
