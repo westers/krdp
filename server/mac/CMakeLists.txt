@@ -28,3 +28,10 @@ krdp_server_library(KRdpMacHost PeerCodeCheck.cpp MacWorkerGate.cpp)
 target_link_libraries(KRdpMacHost PUBLIC KRdpWorkerEndpoint Qt6::Core PRIVATE "-framework CoreFoundation" "-framework Security" bsm)
 krdp_server_library(KRdpMacWorker BrokerLink.cpp)
 target_link_libraries(KRdpMacWorker PUBLIC Qt6::Core)
+target_sources(KRdpMacHost PRIVATE MacConsoleSeat.cpp)
+target_link_libraries(KRdpMacHost PRIVATE "-framework SystemConfiguration")
+
+add_executable(farside-console-host consolehost.cpp)
+target_link_libraries(farside-console-host PRIVATE KRdpMacHost KRdpConsoleHost KRdpBrokerAuthentication KRdpServerCertificate KRdpHostTls KRdp Qt6::Core Qt6::Network)
+# A plain executable (launchd runs it by path), not a .app bundle.
+set_target_properties(farside-console-host PROPERTIES MACOSX_BUNDLE OFF)

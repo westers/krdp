@@ -54,3 +54,5 @@ set_target_properties(MacPeerCodeCheckHardenedTest PROPERTIES MACOSX_BUNDLE OFF)
 add_custom_command(TARGET MacPeerCodeCheckHardenedTest POST_BUILD
     COMMAND codesign -f -s - -o runtime --entitlements ${CMAKE_CURRENT_SOURCE_DIR}/mac-hardened-test.entitlements $<TARGET_FILE:MacPeerCodeCheckHardenedTest>
     VERBATIM)
+
+krdp_mac_test(MacConsoleSeatTest LINK KRdpMacHost)
