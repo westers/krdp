@@ -104,6 +104,50 @@ bool ConsoleWorkerEndpoint::listen(const QString &socketName, const ConsoleHando
     return true;
 }
 
+bool ConsoleWorkerEndpoint::expect(const QString &launchName, const ConsoleHandoff::Target &target, const QByteArray &token, QString *error)
+{
+    close();
+    if (error) {
+        error->clear();
+    }
+    if (launchName.isEmpty() || !target.valid() || token.size() < 16) {
+        if (error) {
+            *error = QStringLiteral("invalid worker endpoint parameters");
+        }
+        return false;
+    }
+    m_socketName = launchName;
+    m_target = target;
+    m_token = token;
+    return true;
+}
+
+bool ConsoleWorkerEndpoint::adopt(qintptr socketDescriptor)
+{
+    auto *candidate = new QLocalSocket(this);
+    if (!candidate->setSocketDescriptor(socketDescriptor)) {
+        ::close(int(socketDescriptor));
+        delete candidate;
+        return false;
+    }
+    const auto peer = Platform::peerUserId(int(socketDescriptor));
+    if (!m_target.valid() || m_server->isListening() || m_worker || !peer || *peer != m_target.uid) {
+        candidate->abort();
+        candidate->deleteLater();
+        return false;
+    }
+    attachWorker(candidate);
+    return true;
+}
+
+void ConsoleWorkerEndpoint::attachWorker(QLocalSocket *candidate)
+{
+    m_worker = candidate;
+    connect(candidate, &QLocalSocket::readyRead, this, &ConsoleWorkerEndpoint::readWorker);
+    connect(candidate, &QLocalSocket::disconnected, this, &ConsoleWorkerEndpoint::workerDisconnected);
+    m_authenticationDeadline.start();
+}
+
 void ConsoleWorkerEndpoint::dropWorker()
 {
     m_pointerState = {}; m_pointerControl = {};
@@ -547,10 +591,7 @@ void ConsoleWorkerEndpoint::acceptConnection()
         Q_EMIT protocolError(QStringLiteral("worker peer credentials do not match the selected session"));
         return;
     }
-    m_worker = candidate;
-    connect(candidate, &QLocalSocket::readyRead, this, &ConsoleWorkerEndpoint::readWorker);
-    connect(candidate, &QLocalSocket::disconnected, this, &ConsoleWorkerEndpoint::workerDisconnected);
-    m_authenticationDeadline.start();
+    attachWorker(candidate);
 }
 
 void ConsoleWorkerEndpoint::readWorker()

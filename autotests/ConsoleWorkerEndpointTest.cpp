@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "ConsoleWorkerEndpoint.h"
+#include "LocalPair.h"
 
 using namespace KRdp;
 
@@ -35,7 +36,51 @@ private Q_SLOTS:
     void filePushRecordsCrossOnlyWhenThePolicyAllowsAndAreBounded();
     void hostPointerIsRelayedAfterReadyAndForgottenWithTheWorker();
     void hostPointerBeforeReadyOrMalformedFailsTheWorker();
+    void adoptsOnlyTheExpectedWorker();
+    void adoptRefusesAnotherUsersProcess();
 };
+
+void ConsoleWorkerEndpointTest::adoptsOnlyTheExpectedWorker()
+{
+    QTemporaryDir directory;
+    ConsoleWorkerEndpoint endpoint;
+    const ConsoleHandoff::Target target{ConsoleSeat::Adapter::PhysicalUser, QStringLiteral("3"), quint32(getuid())};
+    const QByteArray token(24, 'e');
+
+    LocalPair early(directory.filePath(QStringLiteral("a")));
+    QVERIFY(early.valid());
+    QVERIFY(!endpoint.adopt(early.server)); // nothing is expected: the descriptor is closed
+    char byte = 0;
+    QCOMPARE(::read(early.client, &byte, 1), ssize_t(0));
+
+    QVERIFY(endpoint.expect(QStringLiteral("launchd-1"), target, token));
+    QCOMPARE(endpoint.socketName(), QStringLiteral("launchd-1"));
+    LocalPair pair(directory.filePath(QStringLiteral("b")));
+    QVERIFY(endpoint.adopt(pair.server));
+    LocalPair second(directory.filePath(QStringLiteral("c")));
+    QVERIFY(!endpoint.adopt(second.server)); // one worker per launch
+    QLocalSocket worker;
+    QVERIFY(worker.setSocketDescriptor(pair.client));
+    worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Hello{target.sessionId, target.uid, token}));
+    worker.flush();
+    QTRY_VERIFY(endpoint.authenticated());
+    ::close(early.client);
+    ::close(second.client);
+}
+
+void ConsoleWorkerEndpointTest::adoptRefusesAnotherUsersProcess()
+{
+    QTemporaryDir directory;
+    ConsoleWorkerEndpoint endpoint;
+    const ConsoleHandoff::Target target{ConsoleSeat::Adapter::PhysicalUser, QStringLiteral("3"), quint32(getuid()) + 1};
+    QVERIFY(endpoint.expect(QStringLiteral("launchd-1"), target, QByteArray(24, 'e')));
+    QSignalSpy errors(&endpoint, &ConsoleWorkerEndpoint::protocolError);
+    LocalPair pair(directory.filePath(QStringLiteral("a")));
+    QVERIFY(!endpoint.adopt(pair.server));
+    QCOMPARE(errors.size(), 0); // a stranger never ends the launch
+    QCOMPARE(endpoint.socketName(), QStringLiteral("launchd-1"));
+    ::close(pair.client);
+}
 
 void ConsoleWorkerEndpointTest::reportsWorkerFailures_data()
 {

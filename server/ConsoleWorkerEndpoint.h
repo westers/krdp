@@ -48,6 +48,17 @@ public:
     static constexpr qsizetype MaxEarlyReports = 64;
 
     bool listen(const QString &socketName, const ConsoleHandoff::Target &target, const QByteArray &token, QString *error = nullptr);
+    /**
+     * Wait for a worker the platform admits itself (macOS, where launchd starts it): no socket is created here.
+     * \a launchName is what socketName() reports for this launch. The worker still has to send a Hello with
+     * \a target's session id and uid and \a token.
+     */
+    bool expect(const QString &launchName, const ConsoleHandoff::Target &target, const QByteArray &token, QString *error = nullptr);
+    /**
+     * Take over a connected worker socket after expect(). The endpoint owns the descriptor from this call on,
+     * also when it returns false (no launch expected, a worker already attached, or another user's process).
+     */
+    bool adopt(qintptr socketDescriptor);
     void close();
     bool ready() const;
     bool authenticated() const;
@@ -232,6 +243,7 @@ private:
     friend class ::ConsoleWorkerEndpointHardeningTest;
     quint64 requestClipboardKind(quint32 maxBytes, ConsoleWorkerWire::ClipboardKind kind);
     void acceptConnection();
+    void attachWorker(QLocalSocket *candidate);
     void readWorker();
     bool processRecords();
     void workerDisconnected();
