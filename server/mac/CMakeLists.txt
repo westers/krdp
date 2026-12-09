@@ -24,3 +24,7 @@ krdp_server_library(KRdpBrokerUserSettings ${SERVER}/BrokerUserSettings.cpp User
 target_link_libraries(KRdpBrokerUserSettings PUBLIC Qt6::Core)
 krdp_server_library(KRdpConsoleHost ${SERVER}/ConsoleHostController.cpp)
 target_link_libraries(KRdpConsoleHost PUBLIC KRdpWorkerSession KRdpBrokerUserSettings KRdp Qt6::Core Qt6::Gui Qt6::Network)
+krdp_server_library(KRdpMacHost PeerCodeCheck.cpp MacWorkerGate.cpp)
+target_link_libraries(KRdpMacHost PUBLIC KRdpWorkerEndpoint Qt6::Core PRIVATE "-framework CoreFoundation" "-framework Security" bsm)
+krdp_server_library(KRdpMacWorker BrokerLink.cpp)
+target_link_libraries(KRdpMacWorker PUBLIC Qt6::Core)

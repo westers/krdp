@@ -45,3 +45,6 @@ if(TARGET krdpctl-probe)
         add_dependencies(${name} krdpctl-probe)
     endforeach()
 endif()
+
+krdp_mac_test(MacPeerCodeCheckTest LINK KRdpMacHost)
+krdp_mac_test(MacWorkerGateTest LINK KRdpMacHost KRdpMacWorker Qt6::Gui Qt6::Network)

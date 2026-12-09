@@ -57,6 +57,7 @@ public:
     /**
      * Take over a connected worker socket after expect(). The endpoint owns the descriptor from this call on,
      * also when it returns false (no launch expected, a worker already attached, or another user's process).
+     * Call it on the endpoint's own thread (it creates and parents a QLocalSocket).
      */
     bool adopt(qintptr socketDescriptor);
     void close();
