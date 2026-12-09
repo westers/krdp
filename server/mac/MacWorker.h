@@ -33,6 +33,12 @@ public:
               QObject *parent = nullptr);
     ~MacWorker() override;
 
+    /** Replaces the encoder (tests: a double that fails on demand). Before start(). */
+    void setEncoder(std::unique_ptr<VtEncoder> encoder) { m_encoder = std::move(encoder); }
+
+    /** Consecutive lost pictures that make the worker reopen its encoder, and again before it gives up. */
+    static constexpr int MaxLostPictures = 5;
+
     /** Takes over \a socketDescriptor and greets the broker as \a uid's desktop. False when it cannot be used. */
     bool start(qintptr socketDescriptor, quint32 uid);
 
@@ -50,6 +56,7 @@ private:
     void send(const QByteArray &record);
     QPointF globalPoint(const QPointF &pixels) const;
     void finish(int exitCode);
+    void pictureLost(const char *what);
 
     std::unique_ptr<FrameSource> m_source;
     std::unique_ptr<InputSink> m_input;
@@ -59,7 +66,7 @@ private:
     ConsoleWorkerOutbox m_outbox;
     QTimer m_heartbeat;
     QElapsedTimer m_clock;
-    VtEncoder m_encoder;
+    std::unique_ptr<VtEncoder> m_encoder;
     quint64 m_encoderEpoch = 0; // frames of a closed encoder are dropped
     FrameSource::Geometry m_geometry;
     std::optional<ConsoleWorkerWire::Outputs> m_pendingOutputs;
@@ -67,6 +74,8 @@ private:
     VideoCodec m_codec = VideoCodec::Avc420;
     int m_frameRate = 60;
     quint8 m_quality = 80;
+    int m_lostPictures = 0; // in a row, since the last good picture
+    bool m_reopened = false; // the encoder was reopened since the last good picture
     bool m_lostFrameLogged = false; // one log line per worker, a keyframe request each time
     bool m_finished = false;
 };

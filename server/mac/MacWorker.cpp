@@ -23,6 +23,7 @@ MacWorker::MacWorker(std::unique_ptr<FrameSource> source, std::unique_ptr<InputS
     , m_input(std::move(input))
     , m_caps(caps)
     , m_outbox([this](const QByteArray &record) { send(record); })
+    , m_encoder(std::make_unique<VtEncoder>())
 {
     m_heartbeat.setInterval(ConsoleWorkerWire::HeartbeatIntervalMs);
     connect(&m_heartbeat, &QTimer::timeout, this, [this] { m_outbox.heartbeat(); });
@@ -33,7 +34,7 @@ MacWorker::MacWorker(std::unique_ptr<FrameSource> source, std::unique_ptr<InputS
 MacWorker::~MacWorker()
 {
     m_source->stop();
-    m_encoder.close();
+    m_encoder->close();
     m_socket.disconnect(this);
 }
 
@@ -67,7 +68,7 @@ bool MacWorker::openEncoder(const FrameSource::Geometry &geometry)
     const VideoCodec codec = m_codec;
     const QSize size = geometry.pixels;
     QString error;
-    const bool opened = m_encoder.open(
+    const bool opened = m_encoder->open(
         {size, m_frameRate, m_quality, codec},
         [this, epoch, codec, size](const QByteArray &data, bool keyFrame) {
             QMetaObject::invokeMethod(
@@ -75,12 +76,11 @@ bool MacWorker::openEncoder(const FrameSource::Geometry &geometry)
                 [this, epoch, codec, size, data, keyFrame] {
                     if (epoch != m_encoderEpoch || m_finished) return;
                     if (data.isEmpty()) {
-                        // The encoder lost a picture: later ones reference it, so the client needs a keyframe.
-                        if (!m_lostFrameLogged) qWarning() << "The video encoder lost a picture; asking for a keyframe";
-                        m_lostFrameLogged = true;
-                        m_encoder.requestKeyFrame();
+                        pictureLost("lost a picture");
                         return;
                     }
+                    m_lostPictures = 0;
+                    m_reopened = false;
                     m_outbox.ready(); // the first encoded picture confirms capture
                     // The broker drops a worker that describes its screens before Ready.
                     if (m_pendingOutputs) {
@@ -119,21 +119,44 @@ void MacWorker::capture(CVPixelBufferRef image, const FrameSource::Geometry &geo
         outputs.compositorOrigin = geometry.points.topLeft();
         m_pendingOutputs = outputs; // sent with the next picture
     }
-    if (!m_encoder.isOpen() || m_encoder.config().size != geometry.pixels || m_encoder.config().codec != m_codec) {
+    if (!m_encoder->isOpen() || m_encoder->config().size != geometry.pixels || m_encoder->config().codec != m_codec) {
         if (!openEncoder(geometry)) {
             finish(1);
             return;
         }
     }
     if (m_socket.bytesToWrite() > MaxVideoBacklogBytes) {
-        m_encoder.requestKeyFrame();
+        m_encoder->requestKeyFrame();
         return;
     }
-    if (!m_encoder.encode(image, m_clock.nsecsElapsed() / 1000)) {
-        if (!m_lostFrameLogged) qWarning() << "The video encoder refused a picture; asking for a keyframe";
-        m_lostFrameLogged = true;
-        m_encoder.requestKeyFrame();
+    if (!m_encoder->encode(image, m_clock.nsecsElapsed() / 1000)) {
+        pictureLost("refused a picture");
     }
+}
+
+/**
+ * A picture was lost (the encoder refused it, or reported it lost). Later pictures reference it, so the client needs
+ * a keyframe. MaxLostPictures in a row with no good picture between (about 80 ms of a 60 Hz screen, and never longer
+ * than the same number of pictures) means the encoder is gone: reopen it once; if the same number are lost again, or it
+ * will not open, give up so launchd restarts the worker. A good picture resets both counts.
+ */
+void MacWorker::pictureLost(const char *what)
+{
+    if (m_finished) return;
+    if (!m_lostFrameLogged) qWarning() << "The video encoder" << what << "; asking for a keyframe";
+    m_lostFrameLogged = true;
+    m_encoder->requestKeyFrame();
+    if (++m_lostPictures < MaxLostPictures) return;
+    m_lostPictures = 0;
+    if (m_reopened) {
+        qWarning() << "The video encoder keeps failing after a reopen; ending the worker";
+        finish(1);
+        return;
+    }
+    m_reopened = true;
+    qWarning() << "The video encoder keeps failing; reopening it";
+    m_encoder->close();
+    if (!openEncoder(m_geometry)) finish(1);
 }
 
 void MacWorker::readBroker()
@@ -155,7 +178,7 @@ void MacWorker::handle(const ConsoleWorkerWire::Record &record)
     if (record.kind == Kind::Stop) {
         finish(0);
     } else if (record.kind == Kind::RequestKeyFrame) {
-        m_encoder.requestKeyFrame();
+        m_encoder->requestKeyFrame();
     } else if (const auto state = ConsoleWorkerWire::controlState(record)) {
         if (*state != m_control) {
             m_control = *state;
@@ -167,7 +190,7 @@ void MacWorker::handle(const ConsoleWorkerWire::Record &record)
     } else if (const auto quality = ConsoleWorkerWire::videoQuality(record)) {
         if (m_control.active && quality->generation == m_control.generation) {
             m_quality = quality->quality;
-            m_encoder.setQuality(m_quality);
+            m_encoder->setQuality(m_quality);
         }
     } else if (const auto input = ConsoleWorkerWire::input(record)) {
         if (m_control.active) {
@@ -197,7 +220,7 @@ void MacWorker::applyConfig(const ConsoleWorkerWire::EncoderConfig &config)
     }
     if (frameRate != m_frameRate) {
         m_frameRate = frameRate;
-        m_encoder.setFrameRate(frameRate);
+        m_encoder->setFrameRate(frameRate);
         m_source->start(
             m_frameRate,
             [this](CVPixelBufferRef image, const FrameSource::Geometry &geometry) { capture(image, geometry); },
@@ -208,7 +231,7 @@ void MacWorker::applyConfig(const ConsoleWorkerWire::EncoderConfig &config)
 void MacWorker::resetConfig()
 {
     m_quality = 80;
-    m_encoder.setQuality(m_quality);
+    m_encoder->setQuality(m_quality);
     applyConfig({});
 }
 
@@ -218,8 +241,9 @@ void MacWorker::finish(int exitCode)
     m_finished = true;
     m_heartbeat.stop();
     m_source->stop();
-    m_encoder.close();
+    m_encoder->close();
     m_input->releaseAll();
+    m_socket.disconnectFromServer();
     Q_EMIT finished(exitCode);
 }
 }

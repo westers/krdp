@@ -137,8 +137,9 @@ bool VtEncoder::encode(CVPixelBufferRef image, qint64 timeUs)
     const Output output = m_output;
     const OSStatus status = VTCompressionSessionEncodeFrameWithOutputHandler(
         m_session, image, CMTimeMake(timeUs, 1000000), kCMTimeInvalid, options, nullptr,
-        ^(OSStatus result, VTEncodeInfoFlags, CMSampleBufferRef sample) {
+        ^(OSStatus result, VTEncodeInfoFlags info, CMSampleBufferRef sample) {
             if (!output) return;
+            if (result == noErr && !sample && (info & kVTEncodeInfo_FrameDropped)) return; // dropped on purpose: not a loss
             if (result != noErr || !sample) {
                 output({}, false); // a lost picture: the next one would reference it
                 return;

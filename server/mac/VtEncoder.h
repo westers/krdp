@@ -29,31 +29,33 @@ public:
     using Output = std::function<void(const QByteArray &annexB, bool keyFrame)>;
 
     VtEncoder() = default;
-    ~VtEncoder();
+    virtual ~VtEncoder();
     VtEncoder(const VtEncoder &) = delete;
     VtEncoder &operator=(const VtEncoder &) = delete;
 
-    bool open(const Config &config, Output output, QString *error);
-    void close();
-    bool isOpen() const { return m_session != nullptr; }
-    Config config() const { return m_config; }
+    virtual bool open(const Config &config, Output output, QString *error);
+    virtual void close();
+    virtual bool isOpen() const { return m_session != nullptr; }
+    virtual Config config() const { return m_config; }
 
     /** \a image must have config().size. The first frame after open() is a keyframe. */
-    bool encode(CVPixelBufferRef image, qint64 timeUs);
-    void requestKeyFrame() { m_keyFrameWanted = true; }
-    void setQuality(quint8 quality);
-    void setFrameRate(int frameRate);
+    virtual bool encode(CVPixelBufferRef image, qint64 timeUs);
+    virtual void requestKeyFrame() { m_keyFrameWanted = true; }
+    virtual void setQuality(quint8 quality);
+    virtual void setFrameRate(int frameRate);
     /** Wait for every frame handed to encode() to reach the output. */
     void flush();
 
     /** The target bit rate for a size, rate and quality (0..100): 0.02 to 0.12 bits per pixel. */
     static int bitRate(QSize size, int frameRate, quint8 quality);
 
+protected:
+    Config m_config; ///< also set by a test double
+
 private:
     void setNumber(CFStringRef key, int value);
 
     VTCompressionSessionRef m_session = nullptr;
-    Config m_config;
     Output m_output;
     bool m_keyFrameWanted = false;
 };

@@ -59,6 +59,61 @@ private:
     InputLog &m_log;
 };
 
+/** An encoder that fails, loses pictures or refuses to reopen on demand. */
+class FakeEncoder : public VtEncoder
+{
+public:
+    int failEncodes = 0; ///< the next N encode() calls return false
+    int lostPictures = 0; ///< the next N encode() calls succeed and report a lost picture
+    bool alwaysFail = false;
+    bool alwaysLose = false;
+    bool reopenFails = false; ///< every open after the first is refused
+    int opens = 0;
+    int keyFrames = 0;
+    int encodes = 0;
+
+    bool open(const Config &config, Output output, QString *error) override
+    {
+        ++opens;
+        if (reopenFails && opens > 1) {
+            if (error) *error = QStringLiteral("fake refusal");
+            return false;
+        }
+        m_config = config;
+        m_fakeOutput = std::move(output);
+        m_opened = true;
+        return true;
+    }
+    void close() override
+    {
+        m_opened = false;
+        m_fakeOutput = {};
+    }
+    bool isOpen() const override { return m_opened; }
+    bool encode(CVPixelBufferRef, qint64) override
+    {
+        ++encodes;
+        if (alwaysFail || failEncodes > 0) {
+            if (failEncodes > 0) --failEncodes;
+            return false;
+        }
+        if (alwaysLose || lostPictures > 0) {
+            if (lostPictures > 0) --lostPictures;
+            m_fakeOutput({}, false);
+            return true;
+        }
+        m_fakeOutput(QByteArray("\0\0\0\1\x65picture", 12), true);
+        return true;
+    }
+    void requestKeyFrame() override { ++keyFrames; }
+    void setQuality(quint8) override {}
+    void setFrameRate(int) override {}
+
+private:
+    Output m_fakeOutput;
+    bool m_opened = false;
+};
+
 struct Rig {
     QTemporaryDir directory;
     InputLog input;
@@ -67,11 +122,12 @@ struct Rig {
     QList<Wire::Record> records;
     std::unique_ptr<MacWorker> worker;
 
-    Rig()
+    explicit Rig(std::unique_ptr<VtEncoder> encoder = {})
     {
         LocalPair pair(directory.filePath(QStringLiteral("s")));
         broker.setSocketDescriptor(pair.server);
         worker = std::make_unique<MacWorker>(std::make_unique<ScaledSource>(), std::make_unique<FakeInput>(input), Wire::EncoderCaps{});
+        if (encoder) worker->setEncoder(std::move(encoder));
         worker->start(pair.client, 501);
     }
     void pump()
@@ -208,6 +264,86 @@ private Q_SLOTS:
         rig.broker.abort();
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(finished.first().first().toInt(), 1);
+    }
+
+    // A refused or lost picture asks for a keyframe each time; fewer than the limit in a row change nothing else.
+    void failuresBelowTheLimitRecoverAndResetTheCount()
+    {
+        auto encoder = std::make_unique<FakeEncoder>();
+        FakeEncoder *fake = encoder.get();
+        fake->failEncodes = MacWorker::MaxLostPictures - 1;
+        Rig rig(std::move(encoder));
+        QTRY_VERIFY(rig.lastFrame());
+        QCOMPARE(fake->opens, 1);
+        QCOMPARE(fake->keyFrames, MacWorker::MaxLostPictures - 1);
+        // A good picture came between: another run just below the limit still does not reopen.
+        fake->failEncodes = MacWorker::MaxLostPictures - 1;
+        QTRY_COMPARE(fake->keyFrames, 2 * (MacWorker::MaxLostPictures - 1));
+        QTest::qWait(100);
+        QCOMPARE(fake->opens, 1);
+        QVERIFY(rig.lastFrame());
+    }
+
+    void theLimitInARowReopensTheEncoderOnce()
+    {
+        auto encoder = std::make_unique<FakeEncoder>();
+        FakeEncoder *fake = encoder.get();
+        fake->failEncodes = MacWorker::MaxLostPictures;
+        Rig rig(std::move(encoder));
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        QTRY_COMPARE(fake->opens, 2);
+        QTRY_VERIFY(rig.lastFrame()); // pictures flow again
+        QTest::qWait(100);
+        QCOMPARE(fake->opens, 2);
+        QCOMPARE(finished.size(), 0);
+    }
+
+    void aReopenThatFailsEndsTheWorkerAndClosesTheConnection()
+    {
+        auto encoder = std::make_unique<FakeEncoder>();
+        FakeEncoder *fake = encoder.get();
+        fake->failEncodes = MacWorker::MaxLostPictures;
+        fake->reopenFails = true;
+        Rig rig(std::move(encoder));
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toInt(), 1);
+        QTRY_COMPARE(rig.broker.state(), QLocalSocket::UnconnectedState);
+    }
+
+    void aFailureThatSurvivesTheReopenEndsTheWorker()
+    {
+        auto encoder = std::make_unique<FakeEncoder>();
+        FakeEncoder *fake = encoder.get();
+        fake->alwaysFail = true;
+        Rig rig(std::move(encoder));
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toInt(), 1);
+        QCOMPARE(fake->opens, 2); // opened, reopened once, then given up
+        QCOMPARE(fake->encodes, 2 * MacWorker::MaxLostPictures);
+        QTRY_COMPARE(rig.broker.state(), QLocalSocket::UnconnectedState);
+    }
+
+    void aLostPictureAsksForOneKeyframeAndCountsTowardTheSameLimit()
+    {
+        {
+            auto encoder = std::make_unique<FakeEncoder>();
+            FakeEncoder *fake = encoder.get();
+            fake->lostPictures = 2;
+            Rig rig(std::move(encoder));
+            QTRY_VERIFY(rig.lastFrame());
+            QTRY_COMPARE(fake->keyFrames, 2); // once per loss
+            QCOMPARE(fake->opens, 1);
+        }
+        auto encoder = std::make_unique<FakeEncoder>();
+        FakeEncoder *fake = encoder.get();
+        fake->alwaysLose = true;
+        Rig rig(std::move(encoder));
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toInt(), 1);
+        QCOMPARE(fake->opens, 2);
     }
 };
 
