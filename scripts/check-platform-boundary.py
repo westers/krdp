@@ -31,12 +31,7 @@ FORBIDDEN_PATH = re.compile(r"/proc/|/sys/class/")
 TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
 
 # Known uses that are allowed for now. An entry that no longer matches anything is an error, so the list only shrinks.
-PENDING = {
-    # plan 2: descriptor-pressure count; a platform without /proc reports "unknown".
-    "src/Server.cpp": ["/proc/"],
-    # plan 2: already guarded by KRDP_HAVE_SYSTEMD.
-    "src/SystemdNotify.cpp": ["systemd/sd-daemon.h"],
-}
+PENDING = {}
 
 
 def split(text):

@@ -3,9 +3,7 @@
 
 #include "SystemdNotify.h"
 
-#ifdef KRDP_HAVE_SYSTEMD
-#include <systemd/sd-daemon.h>
-#endif
+#include "platform/ServiceNotify.h"
 
 #include <algorithm>
 
@@ -20,14 +18,7 @@ SystemdNotify::SystemdNotify(QObject *parent)
 
 std::chrono::microseconds SystemdNotify::watchdogPeriod()
 {
-#ifdef KRDP_HAVE_SYSTEMD
-    uint64_t usec = 0;
-    // 0: keep the variables, so later checks and child processes still see them.
-    if (sd_watchdog_enabled(0, &usec) > 0 && usec > 0) {
-        return std::chrono::microseconds(static_cast<std::chrono::microseconds::rep>(usec));
-    }
-#endif
-    return std::chrono::microseconds::zero();
+    return Platform::serviceWatchdogPeriod();
 }
 
 std::chrono::milliseconds SystemdNotify::pingInterval(std::chrono::microseconds period)
@@ -39,14 +30,10 @@ std::chrono::milliseconds SystemdNotify::pingInterval(std::chrono::microseconds 
 
 bool SystemdNotify::ping()
 {
-#ifdef KRDP_HAVE_SYSTEMD
     if (watchdogPeriod() == std::chrono::microseconds::zero()) {
         return false;
     }
-    return sd_notify(0, "WATCHDOG=1") > 0;
-#else
-    return false;
-#endif
+    return Platform::serviceWatchdogPing();
 }
 
 bool SystemdNotify::start()

@@ -92,7 +92,7 @@ bool StallDetector::start()
         mine.sa_flags = SA_RESTART;
         m_signalInstalled = ::sigaction(backtraceSignal(), &mine, nullptr) == 0;
     } else {
-        qWarning() << "main-thread stall detector: SIGRTMIN+5 already has a handler; backtraces disabled";
+        qWarning().nospace() << "main-thread stall detector: " << Platform::stallBacktraceSignalName() << " already has a handler; backtraces disabled";
     }
     g_backtraceFd.store(m_config.backtraceFd);
 

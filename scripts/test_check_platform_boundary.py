@@ -2,11 +2,15 @@
 # SPDX-FileCopyrightText: 2026 Steve Westers
 # SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 """The boundary check must fail on planted leaks and pass on look-alikes."""
+import contextlib
+import importlib.util
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().with_name("check-platform-boundary.py")
 
@@ -54,12 +58,18 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_stale_pending_entry_fails(self):
-        # Without --no-pending the real PENDING list applies, and nothing in an empty tree matches it.
+        # A pending entry that matches nothing must fail, whatever the real list holds today.
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location("boundary", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.PENDING = {"src/Gone.cpp": ["/proc/"]}
+        output = io.StringIO()
         with tempfile.TemporaryDirectory() as directory:
-            result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--root", directory],
-                                    capture_output=True, text=True)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("STALE PENDING ENTRY", result.stdout)
+            with mock.patch.object(sys, "argv", [str(SCRIPT), "--root", directory]), contextlib.redirect_stdout(output):
+                code = module.main()
+        self.assertEqual(code, 1)
+        self.assertIn("STALE PENDING ENTRY", output.getvalue())
 
 
 if __name__ == "__main__":

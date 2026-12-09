@@ -70,10 +70,6 @@ include(${KRDP_PLATFORM_DIR}/platform.cmake)
 # OPT-055 K6: the tree is -fno-exceptions. These two translation units catch or read exceptions
 # (a failed pthread_create, an exception that reached std::terminate), so they keep them.
 set_source_files_properties(TerminateHandler.cpp SafeThread.cpp PROPERTIES COMPILE_OPTIONS -fexceptions)
-if(Systemd_FOUND)
-    target_link_libraries(KRdp PRIVATE Systemd::systemd)
-    set_source_files_properties(SystemdNotify.cpp PROPERTIES COMPILE_DEFINITIONS KRDP_HAVE_SYSTEMD)
-endif()
 
 ecm_qt_declare_logging_category(KRdp
     HEADER krdp_logging.h

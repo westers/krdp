@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "BrokerAuthentication.h"
 #include <Server.h>
+#include "PlatformPrimitives.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -175,9 +176,7 @@ Result readFile(const QString &path, bool required)
     }
     struct stat after{};
     if (::fstat(fd, &after) || after.st_size != before.st_size || after.st_uid != before.st_uid
-        || after.st_mode != before.st_mode || after.st_mtim.tv_sec != before.st_mtim.tv_sec
-        || after.st_mtim.tv_nsec != before.st_mtim.tv_nsec || after.st_ctim.tv_sec != before.st_ctim.tv_sec
-        || after.st_ctim.tv_nsec != before.st_ctim.tv_nsec) return failed();
+        || after.st_mode != before.st_mode || !Platform::sameFileTimes(after, before)) return failed();
     auto result = parse(contents, resolveAccount);
     if (result.policy) result.document = contents;
     return result;

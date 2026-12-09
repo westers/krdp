@@ -48,6 +48,21 @@ private Q_SLOTS:
         QVERIFY(WorkerSocketBinding::directoryAcceptable(dir, 1000, 1000)); // unprivileged broker: nothing to escalate
     }
 
+    void aServiceDirectoryIsOneOnlyItsOwnerCanChange()
+    {
+        struct stat dir{};
+        dir.st_mode = S_IFDIR | 0755;
+        dir.st_uid = 0;
+        QVERIFY(WorkerSocketBinding::serviceDirectoryAcceptable(dir, 0));
+        QVERIFY(!WorkerSocketBinding::serviceDirectoryAcceptable(dir, 501));
+        dir.st_mode = S_IFDIR | 0775;
+        QVERIFY(!WorkerSocketBinding::serviceDirectoryAcceptable(dir, 0)); // a group may replace the socket
+        dir.st_mode = S_IFDIR | 0757;
+        QVERIFY(!WorkerSocketBinding::serviceDirectoryAcceptable(dir, 0));
+        dir.st_mode = S_IFLNK | 0755;
+        QVERIFY(!WorkerSocketBinding::serviceDirectoryAcceptable(dir, 0));
+    }
+
     void tokenComparisonIsExactAndLengthChecked()
     {
         using WorkerSocketBinding::constantTimeEqual;

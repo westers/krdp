@@ -26,7 +26,13 @@ target_sources(KRdp PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/PipeWireAudioPlayback.cpp
     ${CMAKE_CURRENT_LIST_DIR}/MediaEndpointsLinux.cpp
     ${CMAKE_CURRENT_LIST_DIR}/CameraAvailabilityLinux.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/ServiceNotifyLinux.cpp
 )
+
+if(Systemd_FOUND)
+    target_link_libraries(KRdp PRIVATE Systemd::systemd)
+    set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/ServiceNotifyLinux.cpp PROPERTIES COMPILE_DEFINITIONS KRDP_HAVE_SYSTEMD)
+endif()
 
 target_link_libraries(KRdp PUBLIC
     Qt::DBus

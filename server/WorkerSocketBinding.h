@@ -16,6 +16,8 @@
 #include <QFile>
 #include <QString>
 
+#include <functional>
+
 #include "PlatformPrimitives.h"
 #include "SafeTreeRemoval.h"
 
@@ -39,6 +41,13 @@ inline bool directoryAcceptable(const struct stat &info, uid_t effectiveUid, uid
     return info.st_uid == workerUid && (info.st_mode & 077) == 0;
 }
 
+/// A directory a system service owns and serves a socket from (macOS): it belongs to \a owner and nobody else may
+/// create, remove or rename entries in it.
+inline bool serviceDirectoryAcceptable(const struct stat &info, uid_t owner)
+{
+    return S_ISDIR(info.st_mode) && info.st_uid == owner && (info.st_mode & 022) == 0;
+}
+
 /// Constant-time equality of two byte strings (the worker token). Lengths are not secret (the token is fixed size).
 inline bool constantTimeEqual(const QByteArray &a, const QByteArray &b)
 {
@@ -55,6 +64,17 @@ public:
     /// Opens the parent of \a socketPath without following a final link and verifies it. False with \a error set otherwise.
     bool open(const QString &socketPath, uid_t workerUid, QString *error)
     {
+        return openIf(socketPath,
+                      [workerUid](const struct stat &info) {
+                          return directoryAcceptable(info, ::geteuid(), workerUid);
+                      },
+                      QStringLiteral("the worker socket directory is not private to the worker's user"),
+                      error);
+    }
+
+    /// open() with another ownership rule; \a refusal is the error text when \a acceptable says no.
+    bool openIf(const QString &socketPath, const std::function<bool(const struct stat &)> &acceptable, const QString &refusal, QString *error)
+    {
         close();
         const QByteArray encoded = QFile::encodeName(socketPath);
         const qsizetype slash = encoded.lastIndexOf('/');
@@ -64,16 +84,13 @@ public:
         m_fd = SafeTreeRemoval::Fd(::open(encoded.left(slash).constData(), SafeTreeRemoval::DirFlags));
         struct stat info{};
         if (!m_fd.valid() || ::fstat(m_fd, &info) != 0) return fail(error, QStringLiteral("cannot open the worker socket directory"));
-        if (!directoryAcceptable(info, ::geteuid(), workerUid)) return fail(error, QStringLiteral("the worker socket directory is not private to the worker's user"));
+        if (!acceptable(info)) return fail(error, refusal);
         return true;
     }
 
     bool valid() const { return m_fd.valid(); }
     int fd() const { return m_fd; }
     const QByteArray &name() const { return m_name; }
-
-    /// The directory reached through the descriptor, whatever happened to its path since it was opened.
-    QByteArray socketPathViaDescriptor() const { return Platform::pathInDirectory(int(m_fd), m_name); }
 
     /// Removes a previous entry of that name (never following a link). Not an error when nothing is there.
     bool removeStale() const
@@ -95,22 +112,15 @@ public:
             fail(error, QStringLiteral("cannot remove the previous worker socket"));
             return -1;
         }
-        const QByteArray path = socketPathViaDescriptor();
-        sockaddr_un address{};
-        address.sun_family = AF_UNIX;
-        if (path.size() >= qsizetype(sizeof(address.sun_path))) {
-            fail(error, QStringLiteral("worker socket name too long"));
-            return -1;
-        }
-        std::memcpy(address.sun_path, path.constData(), size_t(path.size()) + 1);
         const int listener = Platform::listenerSocket();
         if (listener < 0) {
             fail(error, QStringLiteral("cannot create the worker socket"));
             return -1;
         }
         struct stat bound{};
-        bool ok = ::bind(listener, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) == 0;
-        const int bindError = errno;
+        // Bound through the held descriptor (per platform), never through the directory's path.
+        const int bindError = Platform::bindInDirectory(listener, int(m_fd), m_name);
+        bool ok = bindError == 0;
         if (ok) {
             // From here a socket file of ours exists: remember which one so every failure (and close()) removes only that.
             ok = ::fstatat(m_fd, m_name.constData(), &bound, AT_SYMLINK_NOFOLLOW) == 0 && S_ISSOCK(bound.st_mode);

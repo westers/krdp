@@ -7,7 +7,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <dirent.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/resource.h>
@@ -17,6 +16,8 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+
+#include "PlatformPrimitives.h"
 
 #include <QCoreApplication>
 #include <QSocketNotifier>
@@ -84,7 +85,7 @@ public:
             watchDuplicate = -1;
         }
     }
-    DIR *fdDir = nullptr; // kept open: /proc/self/fd cannot be opened at EMFILE
+    Platform::DescriptorCounter descriptors;
 
     void endAcceptEpisode()
     {
@@ -122,19 +123,6 @@ constexpr std::chrono::milliseconds kAcceptBackoffMax = std::chrono::seconds(10)
 constexpr std::chrono::seconds kAcceptBackoffReset = std::chrono::seconds(60);
 constexpr std::chrono::minutes kPressureWarningInterval = std::chrono::minutes(10);
 
-int openFileDescriptorCount(DIR *dir)
-{
-    if (!dir) {
-        return -1;
-    }
-    ::rewinddir(dir);
-    int count = 0;
-    while (::readdir(dir)) {
-        ++count;
-    }
-    return count - 3; // ".", ".." and the directory stream itself
-}
-
 rlim_t softFileLimit()
 {
     rlimit limit{};
@@ -149,7 +137,6 @@ Server::Server(QObject *parent)
     winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT);
     WTSRegisterWtsApiFunctionTable(FreeRDP_InitWtsApi());
 
-    d->fdDir = ::opendir("/proc/self/fd");
     d->acceptRetry.setSingleShot(true);
     connect(&d->acceptRetry, &QTimer::timeout, this, [this]() {
         d->acceptResumed = true;
@@ -182,7 +169,7 @@ Server::Server(QObject *parent)
         // K3.2: warn once per interval when descriptors run short.
         const rlim_t limit = softFileLimit();
         if (limit != RLIM_INFINITY && limit > 0) {
-            const int open = openFileDescriptorCount(d->fdDir);
+            const int open = d->descriptors.count();
             if (open >= 0 && qulonglong(open) * 10 >= qulonglong(limit) * 8 && (!d->pressureWarned || now - d->lastPressureWarning >= kPressureWarningInterval)) {
                 d->pressureWarned = true;
                 d->lastPressureWarning = now;
@@ -201,7 +188,7 @@ Server::Server(QObject *parent)
         // error this is not EMFILE: Qt 6 reports a stale error after draining
         // the backlog that followed an earlier one, and pauses again. Resume
         // soon and silently; an open episode is over.
-        const int openFds = openFileDescriptorCount(d->fdDir);
+        const int openFds = d->descriptors.count();
         const rlim_t limit = softFileLimit();
         const bool headroom = openFds >= 0 && limit != RLIM_INFINITY && qulonglong(openFds) + 4 <= qulonglong(limit);
         if (d->acceptedSinceError > 0 && headroom) {
@@ -246,7 +233,7 @@ void Server::ensureAcceptWatch()
         // Cheap when descriptors are available. A failing accept needs one
         // free descriptor for the connection (Qt's reserved spare is not ours
         // to count on).
-        const int openFds = openFileDescriptorCount(d->fdDir);
+        const int openFds = d->descriptors.count();
         const rlim_t limit = softFileLimit();
         if (openFds < 0 || limit == RLIM_INFINITY || qulonglong(openFds) + 2 <= qulonglong(limit)) {
             return;
@@ -289,10 +276,6 @@ Server::~Server()
     StallPhase stallPhase("~Server");
     stop();
     d->acceptRetry.stop();
-    if (d->fdDir) {
-        ::closedir(d->fdDir);
-        d->fdDir = nullptr;
-    }
     // Join every session first: each one hands its playback endpoint to the
     // background stop queue on close (AUD-D1). Then let those jobs restore
     // the host's default sink before the process can exit.

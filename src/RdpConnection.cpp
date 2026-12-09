@@ -66,6 +66,7 @@
 #include "VideoStream.h"
 
 #include <KUser>
+#include "PlatformPrimitives.h"
 #include <QScopeGuard>
 #include "SafeThread.h"
 #include "StallPhase.h"
@@ -1501,13 +1502,27 @@ void RdpConnection::initialize()
         return;
     }
     fail.dismiss();
-    pthread_setname_np(d->thread.native_handle(), "krdp_session");
+}
+
+/**
+ * Services the channel manager. FreeRDP's own wrapper always lets it open drdynvc (the Linux rule); on macOS an
+ * automatic open before the client has joined the channel leaves the manager in INITIALIZED without ever sending
+ * the capability request, so there it opens only once the client has joined.
+ */
+static BOOL checkChannelManager(HANDLE manager)
+{
+    const bool autoOpen = Platform::autoOpenDynamicChannel([manager]() {
+        return WTSVirtualChannelManagerIsChannelJoined(manager, DRDYNVC_SVC_CHANNEL_NAME) != FALSE;
+    });
+    return WTSVirtualChannelManagerCheckFileDescriptorEx(manager, autoOpen ? TRUE : FALSE);
 }
 
 void RdpConnection::run(std::stop_token stopToken)
 {
     auto context = reinterpret_cast<PeerContext *>(d->peer->context);
     auto channelEvent = WTSVirtualChannelManagerGetEventHandle(context->virtualChannelManager);
+    // macOS can only name the calling thread, so the session thread names itself.
+    Platform::nameCurrentThread("krdp_session");
 
     d->sessionThreadId.store(std::this_thread::get_id());
     setState(State::Running);
@@ -1548,7 +1563,7 @@ void RdpConnection::run(std::stop_token stopToken)
         // Its channel PDUs never got past the gate, so there is nothing to
         // read; only the channel manager's own queue is still serviced.
         if (!d->authenticated.load()) {
-            if (WaitForSingleObject(channelEvent, 0) == WAIT_OBJECT_0 && WTSVirtualChannelManagerCheckFileDescriptor(context->virtualChannelManager) != TRUE) {
+            if (WaitForSingleObject(channelEvent, 0) == WAIT_OBJECT_0 && checkChannelManager(context->virtualChannelManager) != TRUE) {
                 qCWarning(KRDP) << "Unable to check Virtual Channel Manager file descriptor, closing connection";
                 break;
             }
@@ -1573,7 +1588,7 @@ void RdpConnection::run(std::stop_token stopToken)
             }
         }
 
-        if (WaitForSingleObject(channelEvent, 0) == WAIT_OBJECT_0 && WTSVirtualChannelManagerCheckFileDescriptor(context->virtualChannelManager) != TRUE) {
+        if (WaitForSingleObject(channelEvent, 0) == WAIT_OBJECT_0 && checkChannelManager(context->virtualChannelManager) != TRUE) {
             qCWarning(KRDP) << "Unable to check Virtual Channel Manager file descriptor, closing connection";
             break;
         }
