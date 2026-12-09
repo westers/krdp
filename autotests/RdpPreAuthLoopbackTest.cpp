@@ -97,8 +97,19 @@ private:
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert(QStringLiteral("XDG_RUNTIME_DIR"), m_dir.path());
         probe.setProcessEnvironment(environment);
+#ifdef Q_OS_MACOS
+        // QProcess turns every argument into NFD on macOS (QFile::encodeName), so a precomposed Greek alias would reach
+        // the probe decomposed and never equal the configured alias. The environment is passed byte-exact.
+        environment.insert(QStringLiteral("KRDP_TEST_USER"), username);
+        environment.insert(QStringLiteral("KRDP_TEST_PASSWORD"), password);
+        probe.setProcessEnvironment(environment);
+        probe.start(QStringLiteral("/bin/sh"),
+                    {QStringLiteral("-c"), QStringLiteral("exec \"$0\" 127.0.0.1 \"$1\" \"$KRDP_TEST_USER\" \"$KRDP_TEST_PASSWORD\" --query --timeout 10"),
+                     QStringLiteral(KRDPCTL_PROBE), QString::number(port)});
+#else
         probe.start(QStringLiteral(KRDPCTL_PROBE),
                     {QStringLiteral("127.0.0.1"), QString::number(port), username, password, QStringLiteral("--query"), QStringLiteral("--timeout"), QStringLiteral("10")});
+#endif
         if (!probe.waitForStarted(5000)) {
             return -1;
         }

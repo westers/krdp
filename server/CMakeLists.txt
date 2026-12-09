@@ -3,6 +3,12 @@
 
 add_definitions(-DTRANSLATION_DOMAIN=\"farside-server\")
 
+if(APPLE)
+    # The macOS broker and worker; the shared sources of this directory are compiled from there.
+    add_subdirectory(mac)
+    return()
+endif()
+
 add_library(KRdpBrokerHostSettings STATIC BrokerHostSettings.cpp)
 set_target_properties(KRdpBrokerHostSettings PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(KRdpBrokerHostSettings PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)

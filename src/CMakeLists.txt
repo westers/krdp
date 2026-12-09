@@ -117,4 +117,6 @@ endif()
 
 ecm_qt_install_logging_categories(EXPORT KRdp FILE farside.categories DESTINATION ${KDE_INSTALL_LOGGINGCATEGORIESDIR})
 
-add_subdirectory(kcm)
+if(NOT APPLE)
+    add_subdirectory(kcm)
+endif()

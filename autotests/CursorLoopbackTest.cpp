@@ -25,6 +25,7 @@
 #include "RdpConnection.h"
 #include "Server.h"
 #include "VideoStream.h"
+#include <unistd.h>
 
 using namespace KRdp;
 using Shape = ConsoleWorkerWire::CursorShape;
@@ -76,7 +77,7 @@ private Q_SLOTS:
         // The broker's endpoint and a fake worker on its socket.
         ConsoleWorkerEndpoint endpoint;
         const QByteArray token(24, 't');
-        QVERIFY(endpoint.listen(m_dir.filePath(QStringLiteral("worker.sock")), {ConsoleSeat::Adapter::VirtualUser, QStringLiteral("v1"), 1000}, token));
+        QVERIFY(endpoint.listen(m_dir.filePath(QStringLiteral("worker.sock")), {ConsoleSeat::Adapter::VirtualUser, QStringLiteral("v1"), quint32(getuid())}, token));
         QLocalSocket worker;
         worker.connectToServer(endpoint.socketName());
         QVERIFY(worker.waitForConnected(1000));
@@ -84,7 +85,7 @@ private Q_SLOTS:
             worker.write(bytes);
             worker.flush();
         });
-        outbox.hello({QStringLiteral("v1"), 1000, token});
+        outbox.hello({QStringLiteral("v1"), quint32(getuid()), token});
         outbox.ready();
         QTRY_VERIFY(endpoint.ready());
 

@@ -165,7 +165,7 @@ void ConsoleWorkerEndpointTest::authenticatesThenForwardsFrames()
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     ConsoleWorkerEndpoint endpoint;
-    const ConsoleHandoff::Target target{ConsoleSeat::Adapter::PhysicalUser, QStringLiteral("3"), 1000};
+    const ConsoleHandoff::Target target{ConsoleSeat::Adapter::PhysicalUser, QStringLiteral("3"), quint32(getuid())};
     const QByteArray token(24, 't');
     QVERIFY(endpoint.listen(directory.filePath(QStringLiteral("worker.sock")), target, token));
     const ConsoleWorkerWire::Resize resize{11, 42, QStringLiteral("DP-1"), QSize(1280, 720), 1};
@@ -220,7 +220,7 @@ void ConsoleWorkerEndpointTest::authenticatesThenForwardsFrames()
     QLocalSocket worker;
     worker.connectToServer(endpoint.socketName());
     QVERIFY(worker.waitForConnected(1000));
-    worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Hello{QStringLiteral("3"), 1000, token}));
+    worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Hello{QStringLiteral("3"), quint32(getuid()), token}));
     QVERIFY(worker.waitForBytesWritten(1000));
     QTest::qWait(20);
     QCOMPARE(ready, 0);
@@ -408,7 +408,7 @@ void ConsoleWorkerEndpointTest::rejectsFramesBeforeCaptureReady()
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     ConsoleWorkerEndpoint endpoint;
-    const ConsoleHandoff::Target target{ConsoleSeat::Adapter::PhysicalUser, QStringLiteral("3"), 1000};
+    const ConsoleHandoff::Target target{ConsoleSeat::Adapter::PhysicalUser, QStringLiteral("3"), quint32(getuid())};
     const QByteArray token(24, 't');
     QVERIFY(endpoint.listen(directory.filePath(QStringLiteral("worker.sock")), target, token));
     int errors = 0;
@@ -420,7 +420,7 @@ void ConsoleWorkerEndpointTest::rejectsFramesBeforeCaptureReady()
     VideoFrame premature;
     premature.size = QSize(1, 1);
     premature.data = "not-ready";
-    worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Hello{QStringLiteral("3"), 1000, token}) + ConsoleWorkerWire::frame(premature));
+    worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Hello{QStringLiteral("3"), quint32(getuid()), token}) + ConsoleWorkerWire::frame(premature));
     QVERIFY(worker.waitForBytesWritten(1000));
     QTRY_COMPARE(errors, 1);
     QVERIFY(!endpoint.ready());
@@ -431,7 +431,7 @@ void ConsoleWorkerEndpointTest::rejectsTakeoverBeforeCaptureReady()
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     ConsoleWorkerEndpoint endpoint;
-    const ConsoleHandoff::Target target{ConsoleSeat::Adapter::PhysicalUser, QStringLiteral("3"), 1000};
+    const ConsoleHandoff::Target target{ConsoleSeat::Adapter::PhysicalUser, QStringLiteral("3"), quint32(getuid())};
     const QByteArray token(24, 't');
     QVERIFY(endpoint.listen(directory.filePath(QStringLiteral("worker.sock")), target, token));
     QSignalSpy errors(&endpoint, &ConsoleWorkerEndpoint::protocolError);
@@ -439,7 +439,7 @@ void ConsoleWorkerEndpointTest::rejectsTakeoverBeforeCaptureReady()
     QLocalSocket worker;
     worker.connectToServer(endpoint.socketName());
     QVERIFY(worker.waitForConnected(1000));
-    worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Hello{QStringLiteral("3"), 1000, token})
+    worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Hello{QStringLiteral("3"), quint32(getuid()), token})
                  + ConsoleWorkerWire::frame(ConsoleWorkerWire::ControlState{42, true}, ConsoleWorkerWire::Kind::LocalTakeover));
     QVERIFY(worker.waitForBytesWritten(1000));
     QTRY_COMPARE(errors.count(), 1);

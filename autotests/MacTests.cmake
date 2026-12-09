@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 Steve Westers
+# SPDX-License-Identifier: BSD-2-Clause
+# The tests built on macOS. Everything else in CMakeLists.txt needs Linux (--wrap, PipeWire, logind, D-Bus).
+
+# Not built on macOS: DeviceControlTest asserts the Linux camera-bridge repair text (v4l2loopback-dkms) and
+# ServerConnectionAdmissionTest binds 127.0.0.2-4, which macOS lo0 lacks without sudo.
+function(krdp_mac_test name)
+    cmake_parse_arguments(T "" "" "SOURCES;LINK" ${ARGN})
+    add_executable(${name} ${name}.cpp ${T_SOURCES})
+    target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/server/mac ${CMAKE_BINARY_DIR}/src)
+    target_include_directories(${name} SYSTEM PRIVATE ${FreeRDP_INCLUDE_DIR} ${WinPR_INCLUDE_DIR})
+    target_link_libraries(${name} PRIVATE Qt6::Test Qt6::Core ${T_LINK})
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 180)
+endfunction()
+
+foreach(name ClientQualityTest AdaptiveQualityTest CodecPolicyTest CodecSelectionTest PamConversationTest SessionCloseGateTest
+        ConsoleHandoffTest EncoderSelectionTest LinkEvidenceTest SlowLinkReplayTest PlatformPrimitivesTest)
+    krdp_mac_test(${name})
+endforeach()
+foreach(name KrdpctlV2Test CodecRequestTest VideoCodecHostTest VideoStreamCodecTest StatsRequestTest MediaEndpointsTest)
+    krdp_mac_test(${name} LINK KRdp)
+endforeach()
+krdp_mac_test(LayoutControlTest SOURCES ${CMAKE_SOURCE_DIR}/src/LayoutControl.cpp)
+krdp_mac_test(SafeThreadTest SOURCES ${CMAKE_SOURCE_DIR}/src/SafeThread.cpp)
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/SafeThread.cpp PROPERTIES COMPILE_OPTIONS -fexceptions)
+krdp_mac_test(PasswordScrubTest LINK freerdp winpr)
+krdp_mac_test(PreAuthChannelGateTest LINK KRdp freerdp winpr)
+krdp_mac_test(ConnectionAdmissionTest LINK Qt6::Network)
+krdp_mac_test(ConsoleWorkerWireTest LINK Qt6::Gui)
+krdp_mac_test(ConsoleInputStateTest LINK Qt6::Gui)
+krdp_mac_test(BrokerControlRecordsTest LINK Qt6::Gui KRdp)
+krdp_mac_test(BrokerStartupChecksTest LINK KRdpHostTls Qt6::Network OpenSSL::Crypto)
+krdp_mac_test(BrokerAuthenticationTest LINK KRdpBrokerAuthentication)
+krdp_mac_test(ServerCertificateTest LINK KRdpServerCertificate freerdp winpr)
+krdp_mac_test(ConsoleWorkerEndpointTest LINK KRdpWorkerEndpoint Qt6::Gui Qt6::Network)
+krdp_mac_test(WorkerSocketBindingTest LINK KRdpWorkerEndpoint Qt6::Gui Qt6::Network)
+krdp_mac_test(LinkStatisticsTest LINK KRdp Qt6::Network)
+
+# A real libfreerdp client against the real Server on 127.0.0.1: TLS, channels (drdynvc), video, cursor.
+if(TARGET krdpctl-probe)
+    foreach(name RdpPreAuthLoopbackTest VideoFlowLoopbackTest CursorLoopbackTest)
+        krdp_mac_test(${name} LINK KRdpWorkerEndpoint KRdp Qt6::Gui Qt6::Network)
+        target_compile_definitions(${name} PRIVATE KRDPCTL_PROBE="$<TARGET_FILE:krdpctl-probe>")
+        add_dependencies(${name} krdpctl-probe)
+    endforeach()
+endif()

@@ -36,32 +36,37 @@ option(BUILD_PLASMA_SESSION "Build support for Plasma Screencasting extensions" 
 option(INSTALL_DIAGNOSTIC_PROBES "Install the krdp-*-probe diagnostic tools (they are always built)" OFF)
 option(KRDP_BUILD_SYSTEM_PACKAGE "Install layout of the farside-server system deb (set only by scripts/package-farside.sh)" OFF)
 
-find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED Core Quick Gui Network DBus WaylandClient Qml)
-
-if (Qt6Gui_VERSION VERSION_GREATER_EQUAL "6.10.0")
-    find_package(Qt6GuiPrivate REQUIRED NO_MODULE)
+if(APPLE)
+    find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED Core Gui Network)
+    find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config CoreAddons)
+else()
+    find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED Core Quick Gui Network DBus WaylandClient Qml)
+    if (Qt6Gui_VERSION VERSION_GREATER_EQUAL "6.10.0")
+        find_package(Qt6GuiPrivate REQUIRED NO_MODULE)
+    endif()
+    find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config KCMUtils I18n CoreAddons GuiAddons GlobalAccel)
 endif()
-
-find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config KCMUtils I18n CoreAddons GuiAddons GlobalAccel)
 
 find_package(FreeRDP 3.1 REQUIRED)
 find_package(WinPR 3.1 REQUIRED)
 find_package(FreeRDP-Server 3.1 REQUIRED)
-find_package(KPipeWire 5.27.80 REQUIRED)
-find_package(XKB REQUIRED)
+if(NOT APPLE)
+    find_package(KPipeWire 5.27.80 REQUIRED)
+    find_package(XKB REQUIRED)
 
-find_package(Qt6Keychain CONFIG)
-set_package_properties(Qt6Keychain PROPERTIES
-                                   DESCRIPTION "Provides support for secure credentials storage"
-                                   URL "https://github.com/frankosterfeld/qtkeychain"
-				   TYPE REQUIRED)
+    find_package(Qt6Keychain CONFIG)
+    set_package_properties(Qt6Keychain PROPERTIES
+        DESCRIPTION "Provides support for secure credentials storage"
+        URL "https://github.com/frankosterfeld/qtkeychain"
+        TYPE REQUIRED)
 
-if(BUILD_PLASMA_SESSION)
-    find_package(PlasmaWaylandProtocols REQUIRED)
+    if(BUILD_PLASMA_SESSION)
+        find_package(PlasmaWaylandProtocols REQUIRED)
+    endif()
+
+    find_package(Systemd 254 QUIET)
+    set_package_properties(Systemd PROPERTIES TYPE OPTIONAL PURPOSE "If available, used by KCM to integrate with systemd to enable/disable the service and show logs")
 endif()
-
-find_package(Systemd 254 QUIET)
-set_package_properties(Systemd PROPERTIES TYPE OPTIONAL PURPOSE "If available, used by KCM to integrate with systemd to enable/disable the service and show logs")
 
 # The system package keeps libKRdp and the private KPipeWire out of the public
 # library path: both are fork-private ABIs that must not shadow the distro's
@@ -91,9 +96,11 @@ set_package_properties(PAM PROPERTIES DESCRIPTION "PAM Libraries"
                        TYPE REQUIRED
                        PURPOSE "Required for authentication"
                       )
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(PipeWire REQUIRED IMPORTED_TARGET libpipewire-0.3)
-pkg_check_modules(AVCodec REQUIRED IMPORTED_TARGET libavcodec libavutil)
+if(NOT APPLE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(PipeWire REQUIRED IMPORTED_TARGET libpipewire-0.3)
+    pkg_check_modules(AVCodec REQUIRED IMPORTED_TARGET libavcodec libavutil)
+endif()
 
 set(EXCLUDE_DEPRECATED_BEFORE_AND_AT 0 CACHE STRING "Control the range of deprecated API excluded from the build [default=0].")
 
@@ -108,10 +115,14 @@ ecm_set_disabled_deprecation_versions(QT 6.7.0
 # Platform layer: src/platform/<name>/ implements what src/ declares (docs/testing.md, PlatformBoundaryCheck).
 if(APPLE)
     set(KRDP_PLATFORM mac)
+    set(KRDP_SERVICE_NOTIFY_FILE ServiceNotifyMac.cpp)
 else()
     set(KRDP_PLATFORM linux)
+    set(KRDP_SERVICE_NOTIFY_FILE ServiceNotifyLinux.cpp)
 endif()
 set(KRDP_PLATFORM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/${KRDP_PLATFORM})
+# The platform's service-manager watchdog source, for the tests that compile SystemdNotify.cpp on their own.
+set(KRDP_SERVICE_NOTIFY_SOURCE ${KRDP_PLATFORM_DIR}/${KRDP_SERVICE_NOTIFY_FILE})
 if(NOT EXISTS ${KRDP_PLATFORM_DIR}/platform.cmake)
     message(FATAL_ERROR "Farside has no platform layer for ${KRDP_PLATFORM}")
 endif()
