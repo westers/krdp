@@ -56,3 +56,5 @@ add_custom_command(TARGET MacPeerCodeCheckHardenedTest POST_BUILD
     VERBATIM)
 
 krdp_mac_test(MacConsoleSeatTest LINK KRdpMacHost)
+
+krdp_mac_test(MacVtEncoderTest LINK KRdpMacWorker)
