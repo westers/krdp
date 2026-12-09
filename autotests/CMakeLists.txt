@@ -578,6 +578,10 @@ add_executable(AbstractSessionHooksTest AbstractSessionHooksTest.cpp)
 target_link_libraries(AbstractSessionHooksTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
 add_test(NAME AbstractSessionHooksTest COMMAND AbstractSessionHooksTest)
 
+add_executable(PipeWireCursorTest PipeWireCursorTest.cpp)
+target_link_libraries(PipeWireCursorTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui KRdp)
+add_test(NAME PipeWireCursorTest COMMAND PipeWireCursorTest)
+
 add_executable(ConsoleHostControllerTest ConsoleHostControllerTest.cpp)
 target_link_libraries(ConsoleHostControllerTest PRIVATE KRdpConsoleHost KRdpWorkerEndpoint KRdpWorkerSession KRdpConsoleSeat)
 target_include_directories(ConsoleHostControllerTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server)
