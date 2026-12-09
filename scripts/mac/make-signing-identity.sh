@@ -10,7 +10,9 @@ NAME="Farside Local Signing"
 KEYCHAIN="$HOME/Library/Keychains/farside-signing.keychain-db"
 
 if [ -e "$KEYCHAIN" ]; then
-    echo "The keychain $KEYCHAIN already exists. Remove it yourself first if you want a new identity." >&2
+    echo "The keychain $KEYCHAIN already exists (a new identity needs a new keychain). To start over, run:" >&2
+    echo "  security delete-keychain \"$KEYCHAIN\"" >&2
+    echo "then run this script again. (This only deletes that one keychain file.)" >&2
     exit 1
 fi
 
@@ -32,15 +34,19 @@ keyUsage = critical,digitalSignature
 extendedKeyUsage = critical,codeSigning
 CNF
 
-# /usr/bin/openssl (LibreSSL) writes a PKCS#12 that `security import` accepts; Homebrew's OpenSSL 3 needs -legacy.
+# /usr/bin/openssl (LibreSSL) writes a PKCS#12 that `security import` accepts. The export password must be NON-EMPTY:
+# `security import` fails with "MAC verification failed" on an empty one. It is random, lives only in this shell's
+# environment for the openssl calls (never in their arguments), and protects only the temporary file deleted at exit.
+P12PW=$(/usr/bin/openssl rand -hex 16)
+export P12PW
 /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -config "$WORK/openssl.cnf" -keyout "$WORK/key.pem" -out "$WORK/cert.pem"
-/usr/bin/openssl pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -name "$NAME" -out "$WORK/identity.p12" -passout pass:
+/usr/bin/openssl pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -name "$NAME" -out "$WORK/identity.p12" -passout env:P12PW
 
 echo "Choose a password for the new keychain (you type it twice):"
 security create-keychain "$KEYCHAIN"
 security set-keychain-settings "$KEYCHAIN"   # no -l, -u or -t: no auto-lock (no idle timeout, no lock on sleep); Steve's decision 2026-12-09
 security unlock-keychain "$KEYCHAIN"
-security import "$WORK/identity.p12" -k "$KEYCHAIN" -P "" -T /usr/bin/codesign
+security import "$WORK/identity.p12" -k "$KEYCHAIN" -P "$P12PW" -T /usr/bin/codesign
 echo "Type the keychain password once more so codesign may use the key without asking each time:"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s "$KEYCHAIN" >/dev/null
 
