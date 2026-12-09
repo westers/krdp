@@ -5,6 +5,9 @@
 #include <QTest>
 
 #include "platform/LinkStatistics.h"
+#ifdef Q_OS_MACOS
+#include "platform/mac/LinkStatisticsMac.h"
+#endif
 
 using namespace KRdp;
 
@@ -18,6 +21,14 @@ private Q_SLOTS:
         QVERIFY(!Platform::tcpInfo(-1));
     }
 
+#ifdef Q_OS_MACOS
+    void aSubMillisecondRoundTripIsUnknownNotInvented()
+    {
+        QCOMPARE(Platform::smoothedRttUs(0), qint64(0));
+        QCOMPARE(Platform::smoothedRttUs(3), qint64(3000));
+    }
+#endif
+
     void connectedSocketReportsAndClosedOneDoesNot()
     {
         QTcpServer server;
@@ -29,7 +40,11 @@ private Q_SLOTS:
         QVERIFY(Platform::socketQueuedBytes(socket) >= 0);
         const auto info = Platform::tcpInfo(socket);
         QVERIFY(info);
+#ifdef Q_OS_MACOS
+        QVERIFY(info->rttUs >= 0); // loopback is below macOS's 1 ms resolution: 0 = unknown, never invented
+#else
         QVERIFY(info->rttUs > 0);
+#endif
         client.abort();
         QCOMPARE(Platform::socketQueuedBytes(socket), qint64(-1));
         QVERIFY(!Platform::tcpInfo(socket));

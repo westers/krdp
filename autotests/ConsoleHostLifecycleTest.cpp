@@ -95,6 +95,20 @@ class ConsoleHostLifecycleTest : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void zeroReadyLimitStopsARunningReadyTimer()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setWorkerReadyLimit(60000);
+        host.m_readyDeadline.start();
+        QVERIFY(host.m_readyDeadline.isActive());
+        host.setWorkerReadyLimit(0);
+        QVERIFY(!host.m_readyDeadline.isActive());
+        QCOMPARE(host.m_readyDeadline.interval(), 0);
+    }
+
     void drainDeadlineTerminatesThenKillsWithoutOverlap()
     {
         QTemporaryDir runtime;

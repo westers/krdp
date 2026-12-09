@@ -38,6 +38,9 @@ krdp_mac_test(WorkerSocketBindingTest LINK KRdpWorkerEndpoint Qt6::Gui Qt6::Netw
 krdp_mac_test(LinkStatisticsTest LINK KRdp Qt6::Network)
 
 # A real libfreerdp client against the real Server on 127.0.0.1: TLS, channels (drdynvc), video, cursor.
+if(NOT TARGET krdpctl-probe)
+    message(FATAL_ERROR "krdpctl-probe is not a target: the loopback tests (RdpPreAuthLoopbackTest, VideoFlowLoopbackTest, CursorLoopbackTest) would be dropped silently")
+endif()
 if(TARGET krdpctl-probe)
     foreach(name RdpPreAuthLoopbackTest VideoFlowLoopbackTest CursorLoopbackTest)
         krdp_mac_test(${name} LINK KRdpWorkerEndpoint KRdp Qt6::Gui Qt6::Network)
@@ -60,3 +63,6 @@ krdp_mac_test(MacConsoleSeatTest LINK KRdpMacHost)
 krdp_mac_test(MacVtEncoderTest LINK KRdpMacWorker)
 
 krdp_mac_test(MacWorkerTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::Gui Qt6::Network)
+
+# The Mac seam wired together: real ConsoleHostController + MacWorkerGate + MacWorker over a real socket (stub signature check).
+krdp_mac_test(MacWorkerSeamTest LINK KRdpConsoleHost KRdpMacHost KRdpMacWorker KRdpWorkerEndpoint KRdp Qt6::Gui Qt6::Network)

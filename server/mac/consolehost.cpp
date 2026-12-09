@@ -5,6 +5,8 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 #include <sys/resource.h>
@@ -33,8 +35,14 @@
 int main(int argc, char **argv)
 {
     // This process holds sign-in passwords and the TLS key: no core file may contain them.
+    // A broken pipe is an ordinary error on a socket, not a reason to die.
+    ::signal(SIGPIPE, SIG_IGN);
     const rlimit noCore{0, 0};
-    ::setrlimit(RLIMIT_CORE, &noCore);
+    if (::setrlimit(RLIMIT_CORE, &noCore) != 0) {
+        // A root process with passwords and the TLS key must not run with core files possible.
+        std::fprintf(stderr, "farside-console-host: cannot disable core files: %s\n", std::strerror(errno));
+        return 1;
+    }
     QCoreApplication application(argc, argv);
     KRdp::installTerminateHandler("farside-console-host");
     KRdp::StallDetector stallDetector(&application);
@@ -48,7 +56,7 @@ int main(int argc, char **argv)
     const QCommandLineOption runtimeOption(QStringLiteral("runtime-directory"), QStringLiteral("Root-owned worker socket directory."),
                                            QStringLiteral("path"), QStringLiteral("/private/var/run/farside"));
     parser.addOption(workerOption);
-    KRdp::BrokerCommandLine::addCommonOptions(parser, KRdp::BrokerCommandLine::Route::Console, {runtimeOption});
+    KRdp::BrokerCommandLine::addCommonOptions(parser, KRdp::BrokerCommandLine::Route::Console, {runtimeOption}, "3391");
     parser.process(application);
 
     if (geteuid() != 0) {
@@ -65,8 +73,6 @@ int main(int argc, char **argv)
     if (!common || parser.value(workerOption).isEmpty() || common->certificate.isEmpty() || common->certificateKey.isEmpty()) {
         parser.showHelp(1);
     }
-    // The shared option table still says 3389; the Console route is 3391.
-    if (!parser.isSet(QStringLiteral("port"))) common->port = 3391;
     if (!KRdp::BrokerStartupChecks::validAddressAndTlsPaths(common->address, common->certificate, common->certificateKey)) {
         qCritical("%s", KRdp::BrokerStartupChecks::invalidOptionsMessage(false));
         return 1;
@@ -123,7 +129,11 @@ int main(int argc, char **argv)
     certificateRenewal.start();
     // Self-pipe: QCoreApplication::quit() is not async-signal-safe.
     static int signalPipe[2] = {-1, -1};
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, signalPipe) == 0) {
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, signalPipe) != 0) {
+        // Without the pipe SIGINT/SIGTERM would not stop us cleanly (the default action would kill us mid-write).
+        qCritical("cannot create the signal pipe: %s", std::strerror(errno));
+        return 1;
+    } else {
         struct sigaction action{};
         action.sa_handler = [](int) {
             const int saved = errno;

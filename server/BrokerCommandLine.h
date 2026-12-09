@@ -53,8 +53,9 @@ inline QString text(const char *latin1)
  * authentication-policy, certificate, certificate-key, address, port, then \a afterPort (the Console's
  * `--runtime-directory`), then prefer-audio-quality (Console: before the quality options, Virtual: after
  * adaptive-quality), quality, client-quality-max, adaptive-quality, and the media, encoder and clipboard options.
+ * \a consolePort is the Console's default port (the macOS broker passes 3391; the Linux table stays 3389).
  */
-inline void addCommonOptions(QCommandLineParser &parser, Route route, const QList<QCommandLineOption> &afterPort = {})
+inline void addCommonOptions(QCommandLineParser &parser, Route route, const QList<QCommandLineOption> &afterPort = {}, const char *consolePort = "3389")
 {
     using Detail::option;
     using Detail::text;
@@ -62,13 +63,16 @@ inline void addCommonOptions(QCommandLineParser &parser, Route route, const QLis
     const QString audioPriorityHelp = console
         ? text("Default to audio-first congestion steering for the controlling client: true or false (live client overrides allowed).")
         : text("Default to audio-first congestion steering for the attached client: true or false (live client overrides allowed).");
+    // Linux keeps its help text; a Console with another default (macOS: 3391) says so, since Qt does not print defaults.
+    const QString portHelp = QLatin1String(consolePort) == QLatin1String("3389") ? text("Listen port.")
+                                                                                  : text("Listen port (default ") + QLatin1String(consolePort) + QLatin1Char(')') + QLatin1Char('.');
     const QCommandLineOption audioPriority = option("prefer-audio-quality", audioPriorityHelp, "enabled", "false");
 
     parser.addOption(option("authentication-policy", text("Root-owned shared Console/Virtual authentication policy; restart to reload."), "path", "/etc/farside/authentication.json"));
     parser.addOption(option("certificate", console ? text("TLS certificate.") : text("Absolute TLS certificate path."), "path"));
     parser.addOption(option("certificate-key", console ? text("TLS private key.") : text("Absolute TLS private-key path."), "path"));
     parser.addOption(option("address", console ? text("Listen address.") : text("Numeric listen address."), "address", "0.0.0.0"));
-    parser.addOption(option("port", console ? text("Listen port.") : text("Listen port, independent of the physical-console listener."), "port", console ? "3389" : "3395"));
+    parser.addOption(option("port", console ? portHelp : text("Listen port, independent of the physical-console listener."), "port", console ? consolePort : "3395"));
     parser.addOptions(afterPort);
     if (console) parser.addOption(audioPriority);
     parser.addOption(option("quality", text("Maximum video quality, 0 to 100."), "quality", "80"));

@@ -6,6 +6,9 @@
 #include <QCoreApplication>
 #include <QTimer>
 
+#include <cerrno>
+#include <csignal>
+#include <cstring>
 #include <memory>
 
 #include <sys/resource.h>
@@ -37,8 +40,9 @@ private:
 int main(int argc, char **argv)
 {
     // The worker's memory holds the screen: no core files.
+    ::signal(SIGPIPE, SIG_IGN); // a vanished broker is a write error, not a signal death
     const rlimit noCore{0, 0};
-    ::setrlimit(RLIMIT_CORE, &noCore);
+    if (::setrlimit(RLIMIT_CORE, &noCore) != 0) qWarning("cannot disable core files: %s", std::strerror(errno));
     QCoreApplication application(argc, argv);
     application.setApplicationName(QStringLiteral("farside-worker"));
     QCommandLineParser parser;

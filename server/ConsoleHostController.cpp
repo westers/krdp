@@ -846,6 +846,7 @@ QString ConsoleHostController::refusalMessage(bool seatChanged) const
 void ConsoleHostController::setWorkerReadyLimit(int milliseconds)
 {
     m_readyDeadline.setInterval(milliseconds);
+    if (milliseconds <= 0) m_readyDeadline.stop(); // "waits for ever" also ends a wait already running
 }
 
 void ConsoleHostController::armReadyDeadline()

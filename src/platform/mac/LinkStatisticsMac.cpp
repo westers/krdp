@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Steve Westers
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "../LinkStatistics.h"
+#include "LinkStatisticsMac.h"
 
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -26,8 +27,8 @@ std::optional<TcpInfo> tcpInfo(qintptr socket)
         return std::nullopt;
     }
     TcpInfo info;
-    // Milliseconds here; a round trip below the resolution reads 0, which would mean "unknown".
-    info.rttUs = raw.tcpi_srtt ? qint64(raw.tcpi_srtt) * 1000 : 500;
+    // Milliseconds here; a round trip below the resolution reads 0 = unknown (no invented value).
+    info.rttUs = smoothedRttUs(raw.tcpi_srtt);
     info.rttVarUs = qint64(raw.tcpi_rttvar) * 1000;
     info.totalRetransmits = raw.tcpi_txretransmitpackets;
     return info; // no delivery rate, minimum RTT or busy times on macOS

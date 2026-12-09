@@ -12,7 +12,7 @@ namespace KRdp
 {
 /** What the kernel says about a connection's TCP socket. */
 struct TcpInfo {
-    qint64 rttUs = 0; ///< smoothed round-trip time
+    qint64 rttUs = 0; ///< smoothed round-trip time; 0 = unknown
     qint64 rttVarUs = 0; ///< its mean deviation (jitter)
     quint64 totalRetransmits = 0; ///< segments retransmitted since the connection opened
     /// AUD-FIX12: the kernel's latest delivery-rate sample (tcpi_delivery_rate, bytes/s; 0 = none)

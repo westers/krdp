@@ -133,6 +133,7 @@ public:
 private:
     friend class ConsoleHostControllerTest;
     friend class ConsoleHostLifecycleTest;
+    friend class MacWorkerSeamTest;
     struct Client {
         ConsoleControl::Id id = 0;
         // Server deletes the connection inside its own Closed emission, before

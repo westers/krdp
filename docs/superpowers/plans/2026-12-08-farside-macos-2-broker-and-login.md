@@ -4936,8 +4936,13 @@ An agent prepares; **Steve** runs anything with `sudo`. Terminal 1 on the Mac, l
 ```bash
 sudo ~/dev/farside-spike/m2/build/bin/farside-console-host \
   --worker ~/dev/farside-spike/m2/build/bin/farside-worker.app \
-  --certificate /private/var/root/farside-test/server.crt --certificate-key /private/var/root/farside-test/server.key
+  --certificate /private/var/root/farside-test/server.crt --certificate-key /private/var/root/farside-test/server.key \
+  --address 192.168.48.20
 ```
+
+`--address 192.168.48.20` is required (ruling C11): the live-test broker is a root process with PAM sign-in, no rate limit and an ad hoc signed worker, so it binds the Mac's LAN address only, never all interfaces. The port defaults to 3391.
+
+Operating notes: start terminal 1 (the broker) before terminal 2 (the worker). Rebuilding the worker bundle changes its code hash (cdhash), so restart the broker after every rebuild. Per-user settings are off on macOS (no `setUserSettingsReader`), so the host-wide quality and codec policy applies. Check the first-picture delay at L3: the default `MonitorCapturePolicy` could hold frames for up to 3 s because the Mac worker never answers a `TopologyQuery`.
 
 Terminal 2, same user, no `sudo` (the loop stands in for launchd, plan 3):
 
