@@ -38,3 +38,15 @@ set_target_properties(farside-console-host PROPERTIES MACOSX_BUNDLE OFF)
 
 target_sources(KRdpMacWorker PRIVATE VtEncoder.cpp TestPatternSource.cpp)
 target_link_libraries(KRdpMacWorker PUBLIC KRdp "-framework CoreFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework VideoToolbox")
+
+target_sources(KRdpMacWorker PRIVATE MacWorker.cpp)
+target_link_libraries(KRdpMacWorker PUBLIC Qt6::Gui Qt6::Network)
+
+set(FARSIDE_CODESIGN_IDENTITY "-" CACHE STRING "codesign identity of the capture worker (- = ad hoc)")
+add_executable(farside-worker MACOSX_BUNDLE workermain.cpp)
+target_link_libraries(farside-worker PRIVATE KRdpMacWorker KRdp Qt6::Core)
+set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
+add_custom_command(TARGET farside-worker POST_BUILD
+    COMMAND codesign --force --sign "${FARSIDE_CODESIGN_IDENTITY}" --options runtime
+            --entitlements ${CMAKE_CURRENT_SOURCE_DIR}/worker.entitlements $<TARGET_BUNDLE_DIR:farside-worker>
+    VERBATIM)

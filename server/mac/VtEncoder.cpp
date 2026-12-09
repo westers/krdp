@@ -138,10 +138,14 @@ bool VtEncoder::encode(CVPixelBufferRef image, qint64 timeUs)
     const OSStatus status = VTCompressionSessionEncodeFrameWithOutputHandler(
         m_session, image, CMTimeMake(timeUs, 1000000), kCMTimeInvalid, options, nullptr,
         ^(OSStatus result, VTEncodeInfoFlags, CMSampleBufferRef sample) {
-            if (result != noErr || !sample || !output) return;
+            if (!output) return;
+            if (result != noErr || !sample) {
+                output({}, false); // a lost picture: the next one would reference it
+                return;
+            }
             const bool key = isKeyFrame(sample);
             const QByteArray data = annexB(sample, hevc, key);
-            if (!data.isEmpty()) output(data, key);
+            output(data, data.isEmpty() ? false : key); // empty data: a sample that could not be converted
         });
     if (options) CFRelease(options);
     if (status != noErr) return false;

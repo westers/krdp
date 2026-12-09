@@ -58,3 +58,5 @@ add_custom_command(TARGET MacPeerCodeCheckHardenedTest POST_BUILD
 krdp_mac_test(MacConsoleSeatTest LINK KRdpMacHost)
 
 krdp_mac_test(MacVtEncoderTest LINK KRdpMacWorker)
+
+krdp_mac_test(MacWorkerTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::Gui Qt6::Network)

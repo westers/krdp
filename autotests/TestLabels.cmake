@@ -70,7 +70,7 @@ set(KRDP_TEST_LABEL_daemon
     VirtualSessionAudioPulseTest VirtualSessionBusTest VirtualSessionLockConfigTest
     VirtualSessionLoginRecoveryTest VirtualSessionLoginTest VirtualSystemBusLauncherTest WorkerEndToEndTest)
 set(KRDP_TEST_LABEL_gpu
-    MacVtEncoderTest
+    MacVtEncoderTest MacWorkerTest
     DeviceToggleLoopTest DmaBufHandlerLeakTest EncoderSupportTest RenderAccessTest SoftwareEncodeSessionTest
     VirtualSessionHostControllerTest WorkerEndToEndTest)
 set(KRDP_TEST_LABEL_root)

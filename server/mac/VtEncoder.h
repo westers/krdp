@@ -25,7 +25,7 @@ public:
         quint8 quality = 80;
         VideoCodec codec = VideoCodec::Avc420; ///< Avc420 or Hevc
     };
-    /** Called on a VideoToolbox thread. Keyframes start with their parameter sets. */
+    /** Called on a VideoToolbox thread. Keyframes start with their parameter sets. Empty \a annexB: a picture was lost. */
     using Output = std::function<void(const QByteArray &annexB, bool keyFrame)>;
 
     VtEncoder() = default;
