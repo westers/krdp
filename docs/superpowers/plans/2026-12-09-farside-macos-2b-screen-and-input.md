@@ -27,7 +27,7 @@
 - Hal (this workstation): build and `ctest -L unit` / `-L loopback` only. Never the daemon, gpu or full sets. Never touch `~/dev/krdp/build`, `~/dev/krdp/.deps`, installed services or `~/.config`.
 - Full suite on Sol only (`ssh -o BatchMode=yes sol`). Never touch Sol's apt packages or holds.
 - Mac (`westers@192.168.48.20`): no agent uses sudo, starts GUI apps, loads launchd jobs, captures the screen, posts input events, changes permissions, trust or keychains. Work only under `~/dev/farside-spike/`. Steps that need any of those are marked **Steve**. Unit tests never capture the screen or post input: they use fakes. (`Permissions::system().check()` only reads state and never prompts.)
-- Every new test is added to `autotests/TestLabels.cmake` (Mac tests in the Mac lists next to `MacWorkerTest`).
+- Every new test is added to `autotests/TestLabels.cmake`: tests that need no hardware (including the Mac ones that only read state or use fakes) in the `unit` list, tests that need the hardware encoder (like `MacWorkerTest`) in the `gpu` list.
 - Every commit message ends with:
 
 ```
@@ -38,8 +38,11 @@ Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM
 2b adds these constraints:
 
 - The signing identity's private key never leaves the Mac, is never in a repository, an argument list, a log or this plan. Passwords for keychains are typed by Steve at a prompt, never passed on a command line.
-- Nothing logs key codes, characters typed, or clipboard text. A test (Task 9, 2b-ii) pins this for the input path.
+- Nothing logs key codes, characters typed, or clipboard text. A test (Task 14, 2b-ii) pins this for the input path.
 - The hand-loaded LaunchAgent for testing lives in `~/dev/farside-spike/m2/agent/`, not in `~/Library/LaunchAgents`. An installed service is plan 3.
+- **Steve-only steps.** A step marked **Steve** is run by Steve himself with the exact command given in the step. An agent never runs it and never substitutes another command. This covers everything that uses `sudo`; changes a trust setting or a keychain; unlocks a keychain; loads, unloads, kicks or kills a launchd job (`launchctl bootstrap|bootout|kickstart|kill`); starts the broker, or the worker in capture mode; answers a macOS permission prompt; captures the screen; posts input; locks the Mac; or installs a client build on any host. An agent may read state (`launchctl print`, `codesign -d`, `codesign --verify`, `security find-identity`, `security show-keychain-info`, `plutil -lint`) and may render files under `~/dev/farside-spike/m2/`. When the next step is a Steve step, the agent stops, names it, and waits. The list per task is under "Steve-needed steps" below.
+- **Patch scripts check before they write.** Every `patch_*.py` in this plan checks that each anchor text occurs exactly once before it changes anything, writes the files only after every check passed, and otherwise exits with `anchor found N times (need exactly 1) in <file>: <start of anchor>`, leaving the tree untouched. When a script stops, read the file and make the same edit by hand; never run a script a second time on a half-edited tree.
+- **A task that patches lines an earlier task edited is anchored on the earlier task's result** (Task 4's `patch_worker.py` anchors on the text Task 2 step 4 leaves behind).
 
 ## Common commands
 
@@ -89,6 +92,8 @@ To run one Mac test, append `-R '^MacWorkerTest$'` to the `ctest` line. The shor
 
 Verified on the Mac (compile-only, in a scratch folder, removed afterwards): every new `server/mac/` source and test in this plan passes `clang -fsyntax-only` with the project's real compile flags (taken from `ninja -t commands`), including the MacWorker/VtEncoder patches applied to copies of the 2a files; and every Apple API named here exists in the macOS SDK headers with the signature used (ScreenCaptureKit `SCStreamConfiguration` properties, `SCScreenshotManager captureSampleBufferWithFilter:`, `SCStreamErrorUserDeclined`, `CGRequestScreenCaptureAccess`, `CGPreflightScreenCaptureAccess`, `CGRequestPostEventAccess`, `CGPreflightPostEventAccess`, `AXIsProcessTrustedWithOptions`, `CGEventCreateScrollWheelEvent2`, `CGEventKeyboardSetUnicodeString`, `CGDisplayRegisterReconfigurationCallback`, `IsSecureEventInputEnabled`; `NSCursor.currentSystemCursor` is deprecated and is not used).
 
+Amendment after the pre-flight scan (2026-12-09): the parts rewritten to resolve it were NOT compiled or syntax-checked: `OwnerGate.h` and `MacOwnerGateTest`, the proxy-gate version of `ScreenCaptureKitStream.mm`, the `PermissionKind` grant interface of `Permissions`, the `PeerCodeCheck` helpers, the `Rig` before-start hook, and the new Task 3 and Task 8 tests. What was checked, on copies of the 2a files on Hal with no build: every embedded `patch_*.py` parses, and its anchors each match exactly once in the real 2a files (with Task 2 step 4 applied for `patch_worker.py`).
+
 NOT verified (nothing was run, linked or executed): any behaviour of ScreenCaptureKit, TCC, codesign with a self-signed certificate, CGEvent, or the new tests' pass/fail. Every "Expected:" below is a prediction until its step runs. The risks that need the real Mac are listed per task and again in "Gaps and risks".
 
 ## Review Focus
@@ -107,16 +112,17 @@ Created (2b-i):
 - `server/mac/CaptureSupervisor.h/.cpp`: restart, watchdog, snapshot, resend, display-change debounce. No macOS API.
 - `server/mac/ScreenCaptureKitStream.h/.mm`: the ScreenCaptureKit stream (ObjC++, ARC).
 - `server/mac/ScreenCaptureKitSource.h/.cpp`: `FrameSource` = supervisor + display-reconfiguration callback.
-- `server/mac/Permissions.h/.cpp`: `PermissionState`, `Permissions` (system implementation, never prompts except `request()`).
+- `server/mac/OwnerGate.h`: header-only gate through which ScreenCaptureKit's threads post work to the stream object and can never reach it once it is torn down.
+- `server/mac/Permissions.h/.cpp`: `PermissionState`, `Permissions` (system implementation, never prompts except `request(kind)`).
 - `scripts/mac/make-signing-identity.sh`, `scripts/mac/farside-agent.sh`, `scripts/mac/worker.agent.plist.in`, `scripts/mac/grant.agent.plist.in`.
-- Tests: `autotests/MacCaptureSupervisorTest.cpp`, `autotests/MacPermissionsTest.cpp`, `autotests/MacPeerCodeCheckIdentityTest.cpp`.
+- Tests: `autotests/MacCaptureSupervisorTest.cpp`, `autotests/MacPermissionsTest.cpp`, `autotests/MacPeerCodeCheckIdentityTest.cpp`, `autotests/MacOwnerGateTest.cpp`.
 
 Modified (2b-i):
 
 - `server/mac/FrameSource.h` (`Failure`, `resend`), `TestPatternSource.cpp/.h`, `MacWorker.h/.cpp`, `workermain.cpp`, `VtEncoder.h/.cpp`, `PeerCodeCheck.h/.cpp`, `consolehost.cpp`, `CMakeLists.txt`, `autotests/MacTests.cmake`, `autotests/TestLabels.cmake`, `autotests/MacWorkerTest.cpp`, `autotests/MacVtEncoderTest.cpp`, `autotests/MacPeerCodeCheckTest.cpp`.
 - Shared: `server/ConsoleWorkerWire.h` (one constant), `server/ConsoleWorkerEndpoint.h/.cpp`, `server/ConsoleHostController.h/.cpp`, `autotests/ConsoleWorkerEndpointTest.cpp`, `autotests/ConsoleHostLifecycleTest.cpp`.
 - Client repo: `src/ui/ErrorText.cpp`, `src/ui/App.cpp`, `src/ui/SessionModel.h`, `src/ui/SessionModelControl.cpp`, `autotests/ErrorTextTest.cpp`.
-- Contract text: `/home/westers/dev/farside/KRDPCTL-V2-CONTRACT.md` (outside the worktree; Task 3 step 7 edits it, as a note for Steve to commit in `~/dev/farside` since that folder is not a git repository this agent can commit to).
+- Contract text: `/home/westers/dev/farside/KRDPCTL-V2-CONTRACT.md` (outside the worktree; Task 3 step 8 edits it, as a note for Steve to commit in `~/dev/farside` since that folder is not a git repository this agent can commit to).
 
 2b-ii (outlined at the end): `server/mac/MacKeymap.h/.cpp`, `server/mac/InputPlanner.h/.cpp`, `server/mac/CGEventInputSink.h/.mm`, `src/PressedInputTracker` use in the worker, `server/mac/KeyboardLayout.h/.mm` (TIS), and their tests.
 
@@ -177,11 +183,30 @@ Where each task is built and tested, and what stays untested:
 | 3 Reasons (shared) | Linux sets on Hal, Mac build of the shared libraries | the client showing the text (Task 8, G7) |
 | 4 Permissions + MacWorker | Mac, fakes | real TCC answers |
 | 5 VtEncoder hardening | Mac (needs the hardware encoder: `gpu` label) | sleep/wake and long runs |
-| 6 ScreenCaptureKit stream | Mac compile and link only | everything real (gate A) |
+| 6 ScreenCaptureKit stream | Mac compile and link; `MacOwnerGateTest` (no screen) | everything real (gate A) |
 | 7 Small Console fixes (shared) | Linux sets on Hal, Mac build | none beyond the tests |
 | 8 Client display | Hal, client unit test | the client against a Mac server (G7) |
 | 9 LaunchAgent scripts | Mac, `render` and `status` only | `load`, `grant` (Steve) |
 | 10 Gate A | Mac live with Steve | see "What Steve still cannot do" |
+
+**Steve-needed steps** (everything else in 2b-i an agent can do alone; its Mac access is read-only apart from `~/dev/farside-spike/`). `$FA` is `~/dev/farside-spike/m2/src/scripts/mac/farside-agent.sh`.
+
+| Task | Step | What Steve does (exact command) |
+|---|---|---|
+| 1 | 9a | At the Mac, in a terminal: `~/dev/farside-spike/m2/src/scripts/mac/make-signing-identity.sh` (he types the keychain password at its two prompts). |
+| 1 | 9b | Only if the keychain is locked or `codesign` over ssh says `errSecInternalComponent` / "User interaction is not allowed": at the Mac `security unlock-keychain ~/Library/Keychains/farside-signing.keychain-db` (password at the prompt); if the agent's ssh session still cannot sign, Steve runs the signed build himself (command in step 9). |
+| 1 | 9c | Only if `codesign` says the certificate is not trusted (expect to need it): `security add-trusted-cert -p codeSign -k ~/Library/Keychains/farside-signing.keychain-db ~/farside-signing-cert.pem` (a trust change; macOS may show an authorisation dialog). |
+| 3 | 8 | Commits the edit of `/home/westers/dev/farside/KRDPCTL-V2-CONTRACT.md` (that folder is not a repository the agent commits to). |
+| 8 | 5 | Nothing to run. Whether a client with this change is built and installed on Hal or Buzz is his decision alone; agents never install a client. |
+| 9 | 3 | None: the agent runs `render` and `status` only. `load`, `unload`, `grant` are his, used in Task 10. |
+| 10 | G2 | `$FA grant`, three times (see G2), and answering the macOS prompts in System Settings. |
+| 10 | G3 | The broker with `sudo` (command in G3), then `$FA load`. |
+| 10 | G4 | Starts the client on Hal and connects. |
+| 10 | G7 | Switches Screen Recording off and on for Farside Worker in System Settings; `launchctl kickstart -k gui/$(id -u)/io.github.westers.farside.worker.test`. |
+| 10 | G8 | `launchctl kill SIGTERM gui/$(id -u)/io.github.westers.farside.worker.test`. |
+| 10 | G9, G10 | Changes the display resolution; `caffeinate -d -t 900` in a second terminal, then Control-Command-Q to lock the Mac. |
+| 10 | G11 | `$FA unload` before the agent rebuilds, `$FA load` after. |
+| 10 | G12 | `$FA unload`; `launchctl bootout gui/$(id -u)/io.github.westers.farside.worker.grant`; Ctrl-C the broker; optionally `security lock-keychain ~/Library/Keychains/farside-signing.keychain-db`. |
 
 ---
 
@@ -244,7 +269,8 @@ security import "$WORK/identity.p12" -k "$KEYCHAIN" -P "" -T /usr/bin/codesign
 echo "Type the keychain password once more so codesign may use the key without asking each time:"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s "$KEYCHAIN" >/dev/null
 
-[ "${KEEP_CERT:-}" = 1 ] && cp "$WORK/cert.pem" "$HOME/farside-signing-cert.pem"
+cp "$WORK/cert.pem" "$HOME/farside-signing-cert.pem"   # the PUBLIC certificate only (never the key): for the trust fallback and for checks
+security show-keychain-info "$KEYCHAIN"                 # read-only: must say "no-timeout" (Steve's no-auto-lock decision, D12)
 HASH=$(/usr/bin/openssl x509 -in "$WORK/cert.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
 echo
 echo "Identity: $NAME"
@@ -254,10 +280,10 @@ echo
 echo "Build with:  -DFARSIDE_CODESIGN_IDENTITY=\"$NAME\" -DFARSIDE_CODESIGN_KEYCHAIN=\"$KEYCHAIN\""
 echo "Test with:   FARSIDE_TEST_CODESIGN_IDENTITY=\"$NAME\" FARSIDE_TEST_CODESIGN_KEYCHAIN=\"$KEYCHAIN\""
 echo "If codesign says the certificate is not trusted, the (Steve-only) fallback is:"
-echo "  security add-trusted-cert -p codeSign -k \"$KEYCHAIN\" ~/farside-signing-cert.pem   (the file exists only if you ran this script with KEEP_CERT=1)"
+echo "  security add-trusted-cert -p codeSign -k \"$KEYCHAIN\" \"$HOME/farside-signing-cert.pem\""
 ```
 
-With `KEEP_CERT=1` the script saves the public certificate (never the key; `key.pem` is deleted with `$WORK`) to `~/farside-signing-cert.pem` for the trust fallback.
+The script always saves the public certificate (never the key; `key.pem` is deleted with `$WORK`) to `~/farside-signing-cert.pem`, for the trust fallback and for checks, and prints the keychain's timeout setting (`no-timeout` expected).
 
 - [ ] **Step 2: Syntax-check it.** Run: `bash -n scripts/mac/make-signing-identity.sh && chmod 755 scripts/mac/make-signing-identity.sh`. Expected: no output.
 
@@ -293,7 +319,7 @@ new='''    // This test binary is only linker-signed (ad hoc): its requirement i
     }
 
     void notASocketHasNoPeer()'''
-assert old in s
+if s.count(old)!=1: raise SystemExit("anchor found %d times (need exactly 1) in %s: %s"%(s.count(old),p,old[:70]))
 open(p,'w').write(s.replace(old,new,1))
 ```
 
@@ -404,51 +430,34 @@ and in `autotests/TestLabels.cmake` add `MacPeerCodeCheckIdentityTest` to the `u
 
 - [ ] **Step 4: Run to verify they fail to build.** Sync, build and test on the Mac. Expected: compile error `no member named 'designatedRequirement' in namespace 'KRdp::PeerCodeCheck'`.
 
-- [ ] **Step 5: Implement the helpers.** In `server/mac/PeerCodeCheck.h` add inside the namespace:
+- [ ] **Step 5: Implement the helpers.** `PeerCodeCheck.cpp` already has `Ref<T>` and `fail(...)` in its anonymous namespace, and `matches()` builds the same static code and requirement inline. Reuse them: never define them a second time (a reopened unnamed namespace is the same namespace, so a second definition does not compile and the 2a behaviour must not change). The shared lines move into two helpers, `staticCodeAt` and `requirementOf`, which `matches()` then also uses with identical error texts, and the two new functions are added. Apply `patch_peercheck.py` (`python3 patch_peercheck.py server/mac`; it checks every anchor once before it writes, see Global Constraints):
 
-```cpp
-/** The designated requirement of the signed code at \a path, as text ("identifier ... and certificate leaf = H\"...\""). Empty, with \a error set, when unsigned or unreadable. */
+```python
+import sys
+d=sys.argv[1]
+h=d+'/PeerCodeCheck.h'
+c=d+'/PeerCodeCheck.cpp'
+texts={}
+def sub(path, old, new):
+    s=texts[path] if path in texts else open(path).read()
+    if s.count(old)!=1: raise SystemExit("anchor found %d times (need exactly 1) in %s: %s"%(s.count(old),path,old[:70]))
+    texts[path]=s.replace(old,new,1)
+
+sub(h,'''bool matches(const Peer &peer, const QString &referencePath, bool requireHardenedRuntime, QString *error);
+}''','''bool matches(const Peer &peer, const QString &referencePath, bool requireHardenedRuntime, QString *error);
+
+/** The designated requirement of the signed code at \\a path, as text. Empty, with \\a error set, when unsigned or unreadable. */
 QString designatedRequirement(const QString &path, QString *error);
 
-/** True when the code at \a candidatePath satisfies the designated requirement of the code at \a referencePath (a static check of the files). */
+/** True when the code at \\a candidatePath satisfies the designated requirement of the code at \\a referencePath (a static check of the files). */
 bool staticMatches(const QString &candidatePath, const QString &referencePath, QString *error);
-```
+}''')
 
-In `server/mac/PeerCodeCheck.cpp` add the following at the end of the `KRdp::PeerCodeCheck` namespace, reusing its existing anonymous-namespace helpers if they match (`Ref`, `fail`); if the 2a file names them differently, keep these local definitions in a new anonymous namespace and do not touch the existing code. Add `#include <QFile>` if missing:
-
-```cpp
-#include "PeerCodeCheck.h"
-#include <QFile>
-#include <CoreFoundation/CoreFoundation.h>
-#include <Security/Security.h>
-namespace KRdp::PeerCodeCheck
-{
-namespace
-{
-template<typename T>
-struct Ref {
-    T value = nullptr;
-    ~Ref()
-    {
-        if (value) CFRelease(value);
-    }
-};
-bool fail(QString *error, const QString &what, OSStatus status)
-{
-    if (error) *error = QStringLiteral("%1 (status %2)").arg(what).arg(int(status));
-    return false;
+# The end of the file first: its anchor ("return true" at the end of matches()) must be found before the helpers add another one.
+sub(c,'''    return true;
 }
-/** The static code at \a path and its designated requirement. */
-bool requirementOf(const QString &path, Ref<SecStaticCodeRef> &code, Ref<SecRequirementRef> &requirement, QString *error)
-{
-    const QByteArray encoded = QFile::encodeName(path);
-    Ref<CFURLRef> url{CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8 *>(encoded.constData()), encoded.size(), false)};
-    OSStatus status = url.value ? SecStaticCodeCreateWithPath(url.value, kSecCSDefaultFlags, &code.value) : errSecParam;
-    if (status != errSecSuccess) return fail(error, QStringLiteral("cannot read the signature of %1").arg(path), status);
-    status = SecCodeCopyDesignatedRequirement(code.value, kSecCSDefaultFlags, &requirement.value);
-    if (status != errSecSuccess) return fail(error, QStringLiteral("%1 is not signed").arg(path), status);
-    return true;
 }
+''','''    return true;
 }
 
 QString designatedRequirement(const QString &path, QString *error)
@@ -471,19 +480,60 @@ bool staticMatches(const QString &candidatePath, const QString &referencePath, Q
     Ref<SecRequirementRef> requirement;
     if (!requirementOf(referencePath, reference, requirement, error)) return false;
     Ref<SecStaticCodeRef> candidate;
-    Ref<SecRequirementRef> unused;
-    const QByteArray encoded = QFile::encodeName(candidatePath);
-    Ref<CFURLRef> url{CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8 *>(encoded.constData()), encoded.size(), false)};
-    OSStatus status = url.value ? SecStaticCodeCreateWithPath(url.value, kSecCSDefaultFlags, &candidate.value) : errSecParam;
-    if (status != errSecSuccess) return fail(error, QStringLiteral("cannot read the signature of %1").arg(candidatePath), status);
-    status = SecStaticCodeCheckValidity(candidate.value, kSecCSDefaultFlags, requirement.value);
+    if (!staticCodeAt(candidatePath, candidate, error)) return false;
+    const OSStatus status = SecStaticCodeCheckValidity(candidate.value, kSecCSDefaultFlags, requirement.value);
     if (status != errSecSuccess) return fail(error, QStringLiteral("%1 does not satisfy the requirement of %2").arg(candidatePath, referencePath), status);
     return true;
 }
 }
+''')
+# The two helpers, inside the existing anonymous namespace, after fail().
+sub(c,'''    return false;
+}
+}
+
+std::optional<Peer> peerOf(int socket)''','''    return false;
+}
+
+/** The static code at \\a path (released by its Ref). */
+bool staticCodeAt(const QString &path, Ref<SecStaticCodeRef> &code, QString *error)
+{
+    const QByteArray encoded = QFile::encodeName(path);
+    Ref<CFURLRef> url{CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8 *>(encoded.constData()), encoded.size(), false)};
+    const OSStatus status = url.value ? SecStaticCodeCreateWithPath(url.value, kSecCSDefaultFlags, &code.value) : errSecParam;
+    if (status != errSecSuccess) return fail(error, QStringLiteral("cannot read the signature of %1").arg(path), status);
+    return true;
+}
+
+/** The static code at \\a path and its designated requirement. */
+bool requirementOf(const QString &path, Ref<SecStaticCodeRef> &code, Ref<SecRequirementRef> &requirement, QString *error)
+{
+    if (!staticCodeAt(path, code, error)) return false;
+    const OSStatus status = SecCodeCopyDesignatedRequirement(code.value, kSecCSDefaultFlags, &requirement.value);
+    if (status != errSecSuccess) return fail(error, QStringLiteral("%1 is not signed").arg(path), status);
+    return true;
+}
+}
+
+std::optional<Peer> peerOf(int socket)''')
+# matches(): use the helpers (same error texts as before).
+sub(c,'''    const QByteArray path = QFile::encodeName(referencePath);
+    Ref<CFURLRef> url{CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8 *>(path.constData()), path.size(), false)};
+    Ref<SecStaticCodeRef> reference;
+    OSStatus status = url.value ? SecStaticCodeCreateWithPath(url.value, kSecCSDefaultFlags, &reference.value) : errSecParam;
+    if (status != errSecSuccess) return fail(error, QStringLiteral("cannot read the signature of %1").arg(referencePath), status);
+    Ref<SecRequirementRef> requirement;
+    status = SecCodeCopyDesignatedRequirement(reference.value, kSecCSDefaultFlags, &requirement.value);
+    if (status != errSecSuccess) return fail(error, QStringLiteral("%1 is not signed").arg(referencePath), status);
+''','''    Ref<SecStaticCodeRef> reference;
+    Ref<SecRequirementRef> requirement;
+    if (!requirementOf(referencePath, reference, requirement, error)) return false;
+    OSStatus status = errSecSuccess;
+''')
+for path,text in texts.items(): open(path,'w').write(text)
 ```
 
-(The file above starts with its own includes and a `Ref`/`fail`/`requirementOf` helper block and the two functions; merge the includes, keep the helpers in an anonymous namespace, and write the first function's signature as `QString designatedRequirement(const QString &path, QString *error)`.)
+(`QFile` and the CoreFoundation and Security headers are already included by the file. The doc comments are written inside a Python string, so `\\a` in the script is `\a` in the header.)
 
 - [ ] **Step 6: Run the tests.** Sync, build and test on the Mac, `-R 'MacPeerCodeCheck'`. Expected: `MacPeerCodeCheckTest` passes (the test binary is ad hoc signed by the linker, so its requirement contains `cdhash`), `MacPeerCodeCheckHardenedTest` still passes, `MacPeerCodeCheckIdentityTest` shows `SKIPPED` ("FARSIDE_TEST_CODESIGN_IDENTITY is not set").
 
@@ -506,11 +556,11 @@ add_custom_command(TARGET farside-worker POST_BUILD
             --entitlements ${CMAKE_CURRENT_SOURCE_DIR}/worker.entitlements $<TARGET_BUNDLE_DIR:farside-worker>
     VERBATIM)
 add_custom_command(TARGET farside-console-host POST_BUILD
-    COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.console-host --options runtime $<TARGET_FILE:farside-console-host>
+    COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.console-host $<TARGET_FILE:farside-console-host>
     VERBATIM)
 ```
 
-Check the worker's bundle identifier in `worker-Info.plist.in` first and use that exact string for `--identifier` (an explicit identifier must equal it, or the requirement will name a different one than the bundle). If the broker was unsigned until now (2a: check with `codesign -dv build/bin/farside-console-host`), `--options runtime` on it is new: the broker loads Homebrew Qt as well, so give it the same entitlement file instead of none: `--entitlements ${CMAKE_CURRENT_SOURCE_DIR}/worker.entitlements`.
+Check the worker's bundle identifier in `worker-Info.plist.in` first and use that exact string for `--identifier` (an explicit identifier must equal it, or the requirement will name a different one than the bundle). The broker is signed with the identity and its identifier **only: no `--options runtime` and no entitlements**. It is unsigned today (2a; check with `codesign -dv build/bin/farside-console-host`), so this changes nothing about how it starts. It loads Homebrew's Qt, which a hardened runtime without `disable-library-validation` would refuse, and D1 justifies that entitlement for the worker only (a root process with it would be the risk spec 5 rules out). Experiment E4 (step 9) records what the hardened runtime would do, for Steve's decision; it is not applied.
 
 - [ ] **Step 8: Broker startup check.** In `server/mac/consolehost.cpp`, right after the worker path is resolved (search for where `--worker` is read), add:
 
@@ -531,8 +581,14 @@ Check the worker's bundle identifier in `worker-Info.plist.in` first and use tha
 
 (`workerPath` stands for whatever variable 2a's `consolehost.cpp` holds the `--worker` bundle path in; use the real name.)
 
-- [ ] **Step 9: Build, test, then Steve's part.** Sync, build and test on the Mac: all pass, Identity test skipped. Then **Steve** (at the Mac, terminal) runs `scripts/mac/make-signing-identity.sh` and types the passwords at the prompts. Afterwards the agent can verify (read-only): `security find-identity -v -p codesigning ~/Library/Keychains/farside-signing.keychain-db` shows "Farside Local Signing". Then the agent reconfigures with `-DFARSIDE_CODESIGN_IDENTITY="Farside Local Signing" -DFARSIDE_CODESIGN_KEYCHAIN=$HOME/Library/Keychains/farside-signing.keychain-db` (Steve unlocks the keychain first if it is locked, e.g. after a login: `security unlock-keychain` prompts; with no auto-lock it then stays unlocked), builds, and runs `FARSIDE_TEST_CODESIGN_IDENTITY="Farside Local Signing" FARSIDE_TEST_CODESIGN_KEYCHAIN=... ctest -R MacPeerCodeCheckIdentityTest --output-on-failure`. Expected: 3 tests pass and the log shows the requirement with `certificate leaf`.
-  - **E1** record `codesign -d -r- build/bin/farside-worker.app` (the requirement). **E2** rebuild (touch a source), record again: identical text expected. **E3** edit a scratch copy of `worker.entitlements` to remove `disable-library-validation`, sign a scratch copy of the bundle, run `build/bin/farside-worker.app/Contents/MacOS/farside-worker --help`; record whether it starts (prediction: it fails to load Qt from Homebrew). Do not change the real entitlements file. If trust is needed (codesign errors with "not trusted"/"no identity"), stop and report it; the trust command is a Steve step (D1).
+- [ ] **Step 9: Build, test, then Steve's part.**
+  1. The agent: sync, build and test on the Mac: all pass, Identity test skipped.
+  2. **Steve (9a)**, at the Mac in a terminal: `~/dev/farside-spike/m2/src/scripts/mac/make-signing-identity.sh`, typing the keychain password at its prompts. It prints the SHA-1 and saves the public certificate to `~/farside-signing-cert.pem`. The agent waits.
+  3. The agent checks, read-only, WITHOUT `-v` (`-v` lists only trusted identities and would hide an untrusted self-signed one): `security find-identity -p codesigning ~/Library/Keychains/farside-signing.keychain-db` must list "Farside Local Signing" (a `CSSMERR_TP_NOT_TRUSTED` note is expected and not a failure by itself); `security show-keychain-info ~/Library/Keychains/farside-signing.keychain-db` must say `no-timeout` (D12; it only reads).
+  4. Keychain unlock is per login session: what Steve unlocked in his terminal may not be usable from the agent's ssh session. The agent configures with `-DFARSIDE_CODESIGN_IDENTITY="Farside Local Signing" -DFARSIDE_CODESIGN_KEYCHAIN=$HOME/Library/Keychains/farside-signing.keychain-db` and builds. If `codesign` fails with `errSecInternalComponent` or "User interaction is not allowed", the agent stops and reports. **Steve (9b)** then unlocks in his own terminal, `security unlock-keychain ~/Library/Keychains/farside-signing.keychain-db` (password at the prompt), and, if the agent's session still cannot sign, runs the signed build himself: `cd ~/dev/farside-spike && source ./env.sh && export CMAKE_PREFIX_PATH=$S/prefix-server:$CMAKE_PREFIX_PATH && cmake -S m2/src -B m2/build -DFARSIDE_CODESIGN_IDENTITY="Farside Local Signing" -DFARSIDE_CODESIGN_KEYCHAIN=$HOME/Library/Keychains/farside-signing.keychain-db && cmake --build m2/build -j8`.
+  5. If `codesign` says the certificate is not trusted, or `codesign --verify` fails for that reason, the agent stops and reports. **Steve (9c)** runs the trust fallback (it changes a trust setting, macOS may ask for authorisation): `security add-trusted-cert -p codeSign -k ~/Library/Keychains/farside-signing.keychain-db ~/farside-signing-cert.pem`. Expect to need it: plan for this pause.
+  6. The agent verifies the signed products without `-v`: `codesign --verify --strict --verbose=2 build/bin/farside-worker.app build/bin/farside-console-host` (exit 0), `codesign -d -r- build/bin/farside-worker.app` (requirement text with `certificate leaf`), `build/bin/farside-console-host --help` (the broker still starts: it has no hardened runtime), then runs `FARSIDE_TEST_CODESIGN_IDENTITY="Farside Local Signing" FARSIDE_TEST_CODESIGN_KEYCHAIN=$HOME/Library/Keychains/farside-signing.keychain-db ctest -R MacPeerCodeCheckIdentityTest --output-on-failure`. Expected: 3 tests pass and the log shows the requirement with `certificate leaf`.
+  - **E1** record `codesign -d -r- build/bin/farside-worker.app` (the requirement). **E2** rebuild (touch a source), record again: identical text expected. **E3** edit a scratch copy (under `~/dev/farside-spike/m2/scratch/`) of `worker.entitlements` to remove `disable-library-validation`, sign a scratch copy of the bundle, run `<scratch bundle>/Contents/MacOS/farside-worker --help`; record whether it starts (prediction: it fails to load Qt from Homebrew). **E4** sign a scratch copy of `farside-console-host` with `--options runtime` and no entitlement and run `--help` on it; record the result (prediction: the same load failure), for Steve's decision about the broker. Do not change the real entitlements file or the real build products in E3 and E4.
 
 - [ ] **Step 10: Commit.**
 
@@ -548,7 +604,7 @@ git commit -m "feat(mac): signing identity script, requirement helpers, signed b
 ### Task 2: FrameSource failures and resend, the CaptureSupervisor
 
 **Files:**
-- Modify: `server/mac/FrameSource.h`, `server/mac/TestPatternSource.cpp`, `server/mac/CMakeLists.txt`, `autotests/MacTests.cmake`, `autotests/TestLabels.cmake`
+- Modify: `server/mac/FrameSource.h`, `server/mac/TestPatternSource.cpp`, `server/mac/MacWorker.cpp` (only the two `Failed` lambdas, step 4), `server/mac/CMakeLists.txt`, `autotests/MacTests.cmake`, `autotests/TestLabels.cmake`
 - Create: `server/mac/ScreenStream.h`, `server/mac/CaptureSupervisor.h`, `server/mac/CaptureSupervisor.cpp`, `autotests/MacCaptureSupervisorTest.cpp`
 
 **Interfaces:**
@@ -808,7 +864,9 @@ private Q_SLOTS:
 
     void aBurstOfDisplayChangesIsOneRestart()
     {
-        Rig rig(fast());
+        CaptureSupervisor::Timing timing = fast();
+        timing.initialFrameMs = 5000; // no automatic snapshot: this test asks for the new picture itself
+        Rig rig(timing);
         rig.start();
         rig.sendFrame(rig.last());
         for (int i = 0; i < 4; ++i) {
@@ -816,13 +874,15 @@ private Q_SLOTS:
             QTest::qWait(10);
         }
         QTRY_COMPARE(rig.streams.size(), 2);
-        QTest::qWait(150);
-        QCOMPARE(rig.streams.size(), 2);
-        // The old picture may have another size now: it is not offered again.
+        rig.last().events.alive(); // the new stream lives, it is only quiet
+        QTest::qWait(80);
+        QCOMPARE(rig.streams.size(), 2); // one restart for the whole burst
+        QCOMPARE(rig.last().snapshots, 0);
+        // The old picture may have another size now: it is not offered again, the new stream is asked for one.
         const int before = rig.frames;
         rig.supervisor.resend();
-        QCOMPARE(rig.last().snapshots, 1);
-        QCOMPARE(rig.frames, before + 1); // by snapshot of the new stream, not the old picture
+        QCOMPARE(rig.last().snapshots, 1); // would be 0 (and the old picture sent) if forgetPicture() were missing
+        QCOMPARE(rig.frames, before + 1);
     }
 
     void whatAnOldStreamStillReportsIsIgnored()
@@ -927,7 +987,9 @@ public:
 }
 ```
 
-- [ ] **Step 4: Adapt `TestPatternSource.cpp`** (its only `failed` use): replace `failed(QStringLiteral("cannot create pixel buffers"))` by `failed({Failure::Kind::Fatal, QStringLiteral("cannot create pixel buffers")})`. (The same edit is in `patch_worker.py` of Task 4; do it by hand here so the tree builds after this task.) `MacWorker.cpp`'s lambda `[](const QString &reason) {...}` also breaks: change it to `[](const FrameSource::Failure &failure) { qWarning().noquote() << "Screen capture:" << failure.reason; }` in both places; Task 4 replaces them properly.
+- [ ] **Step 4: Adapt the two users of `Failed`, by hand, so the tree builds after this task.** Task 4's `patch_worker.py` is anchored on exactly this result: keep the text identical.
+  1. `server/mac/TestPatternSource.cpp`, in `start()`: the line `if (failed) failed(QStringLiteral("cannot create pixel buffers"));` becomes `if (failed) failed({Failure::Kind::Fatal, QStringLiteral("cannot create pixel buffers")});`. Task 4 does not touch this file.
+  2. `server/mac/MacWorker.cpp`: both `m_source->start(...)` calls (in `start()`, and in the frame-rate branch of the encoder-configuration handler) pass the lambda `[](const QString &reason) { qWarning().noquote() << "Screen capture:" << reason; }` as `Failed`. Replace the lambda, in both places, with `[](const FrameSource::Failure &failure) { qWarning().noquote() << "Screen capture:" << failure.reason; }` (one line, same indentation). Task 4 patches the code around them and expects exactly this lambda.
 
 - [ ] **Step 5: Create the stream interface** `server/mac/ScreenStream.h`:
 
@@ -1283,7 +1345,7 @@ void CaptureSupervisor::forgetPicture()
 
 - [ ] **Step 7: CMake.** In `server/mac/CMakeLists.txt` add `CaptureSupervisor.cpp` to `KRdpMacWorker`'s sources (`target_sources(KRdpMacWorker PRIVATE CaptureSupervisor.cpp)`); it already links CoreVideo and Qt.
 
-- [ ] **Step 8: Run the test.** Expected: all 15 tests pass, none longer than 3 s. A flaky timing test is a failure of the plan, not of the machine: widen the `fast()` timings in the test, not the production defaults.
+- [ ] **Step 8: Run the test.** Expected: all 16 tests pass, none longer than 3 s. A flaky timing test is a failure of the plan, not of the machine: widen the `fast()` timings in the test, not the production defaults.
 
 - [ ] **Step 9: Run the whole Mac set** (the `FrameSource` change touches 2a tests): all pass.
 
@@ -1300,7 +1362,7 @@ void CaptureSupervisor::forgetPicture()
 - Doc (outside the worktree): `/home/westers/dev/farside/KRDPCTL-V2-CONTRACT.md`
 
 **Interfaces:**
-- Produces: `ConsoleWorkerWire::PermissionMissingError` (`QLatin1StringView "permission-missing"`); signal `ConsoleWorkerEndpoint::permissionMissing(const QString &detail)` (emitted before `protocolError`, like `encoderFailed`); the broker refuses waiting clients with reason `permission-missing` and a readable message; every refusal sends `session-end{reason, errorInfo, message}` before the ERRINFO close, which is delayed by 250 ms. The Linux wire is unchanged (D9). Needs Steve's OK for D6/D8(a) before starting.
+- Produces: `ConsoleWorkerWire::PermissionMissingError` (`QLatin1StringView "permission-missing"`); signal `ConsoleWorkerEndpoint::permissionMissing(const QString &detail)` (emitted before `protocolError`, like `encoderFailed`); the broker refuses waiting clients with reason `permission-missing` and a readable message; every refusal sends `session-end{reason, errorInfo, message}` before the ERRINFO close, which is delayed by 250 ms. The Linux wire is unchanged (D9). The existing test seam `m_recordSent` also sees that `session-end` record (step 6.4). Needs Steve's OK for D6/D8(a) before starting.
 - Consumes: nothing.
 
 - [ ] **Step 1: Failing endpoint test.** In `autotests/ConsoleWorkerEndpointTest.cpp` next to `encoderFailureIsReportedBeforeTheWorkerIsDropped`, add (and declare the slot in the class like its neighbours):
@@ -1357,37 +1419,101 @@ inline constexpr QLatin1StringView PermissionMissingError{"permission-missing"};
 
 - [ ] **Step 4: Run the endpoint test.** Expected: passes; the existing `encoderFailureIsReportedBeforeTheWorkerIsDropped` still passes.
 
-- [ ] **Step 5: Failing controller tests.** In `autotests/ConsoleHostLifecycleTest.cpp`, near `aClientIsRefusedWhenNoWorkerBecomesReady` (reuse its harness: `FakeLauncher`, `host.m_endpoint`, the `m_recordSent` seam), add two tests. First read `aClientIsRefusedWhenNoWorkerBecomesReady` and copy its setup exactly; the new assertions are:
+- [ ] **Step 5: Failing controller tests.** In `autotests/ConsoleHostLifecycleTest.cpp`, next to `aClientIsRefusedWhenNoWorkerBecomesReady` and `ownerOnlyRefusesEveryoneButTheConsoleUser` (same harness: `Server`, `FakeLauncher`, `Me`, `user()`), add the helper and three tests. They observe the records through the existing `m_recordSent` seam (step 6.4 makes it see the refusal's `session-end` record, which is handed to the seam whether or not the test connection has a control channel; the fake `RdpConnection(&server, -1)` has none) and the closes through `setRefuse`.
 
 ```cpp
-// 2b: a worker that reports a missing permission gets the waiting client refused with that reason, not "cannot be captured".
-void ConsoleHostLifecycleTest::aMissingPermissionRefusesTheClientWithItsReason()
+// The session-end record among the records a host handed to its connections, or an empty object.
+QJsonObject sessionEndOf(const QList<QJsonObject> &records)
 {
-    /* the same setup as aClientIsRefusedWhenNoWorkerBecomesReady up to the admitted, waiting client */
+    for (const QJsonObject &record : records) {
+        if (record.value(QStringLiteral("type")).toString() == QStringLiteral("session-end")) return record;
+    }
+    return {};
+}
+
+// 2b: a worker that reports a missing permission gets the waiting client refused with that reason, not "cannot be captured".
+void aMissingPermissionRefusesTheClientWithItsReason()
+{
+    QTemporaryDir runtime;
+    Server server;
+    FakeLauncher launcher;
+    ConsoleHostController host(&server, launcher.functions(), runtime.path());
+    host.setWorkerReadyLimit(60000); // the ready deadline must not be what refuses this client
+    host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+    QList<quint32> refused;
+    host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+    QList<QJsonObject> sent;
+    host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+    host.setSeatSessions({user(QStringLiteral("3"), Me)});
+    RdpConnection client(&server, -1);
+    host.addClient(&client);
+    Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
     Q_EMIT host.m_endpoint.permissionMissing(QStringLiteral("screen-recording"));
-    /* then the same wait as that test for the eviction */
-    QVERIFY(refusals.contains(QStringLiteral("permission-missing")));
-    QVERIFY2(refusalText.contains(QStringLiteral("Screen & System Audio Recording")), qPrintable(refusalText));
-    QVERIFY2(refusalText.contains(QStringLiteral("System Settings")), qPrintable(refusalText));
-    QCOMPARE(refusalErrorInfo, quint32(ERRINFO_SERVER_DENIED_CONNECTION));
+    QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000);
+    QCOMPARE(refused.first(), quint32(ERRINFO_SERVER_DENIED_CONNECTION));
+    const QJsonObject end = sessionEndOf(sent);
+    QCOMPARE(end.value(QStringLiteral("reason")).toString(), QStringLiteral("permission-missing"));
+    const QString text = end.value(QStringLiteral("message")).toString();
+    QVERIFY2(text.contains(QStringLiteral("Screen & System Audio Recording")), qPrintable(text));
+    QVERIFY2(text.contains(QStringLiteral("System Settings")), qPrintable(text));
 }
 
 // 2b: every refusal sends session-end{reason, message} before the ERRINFO close, so the client can show the reason.
-void ConsoleHostLifecycleTest::aRefusalSendsSessionEndBeforeTheClose()
+void aRefusalSendsSessionEndBeforeTheClose()
 {
-    /* same setup, trigger the ready-deadline refusal */
-    QVERIFY(recordTypes.indexOf(QStringLiteral("session-end")) >= 0);
-    QVERIFY(recordTypes.indexOf(QStringLiteral("session-end")) < closeIndex); // sent before the queued close
+    QTemporaryDir runtime;
+    Server server;
+    FakeLauncher launcher;
+    ConsoleHostController host(&server, launcher.functions(), runtime.path());
+    host.setWorkerReadyLimit(50); // no worker becomes ready: the deadline refuses the client
+    host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+    QStringList order;
+    QJsonObject sessionEnd;
+    host.setRefuse([&order](RdpConnection *, quint32) { order << QStringLiteral("close"); });
+    host.m_recordSent = [&](RdpConnection *, const QJsonObject &record) {
+        if (record.value(QStringLiteral("type")).toString() == QStringLiteral("session-end")) {
+            sessionEnd = record;
+            order << QStringLiteral("session-end");
+        }
+    };
+    host.setSeatSessions({user(QStringLiteral("3"), Me)});
+    RdpConnection client(&server, -1);
+    host.addClient(&client);
+    Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+    QTRY_COMPARE_WITH_TIMEOUT(order, QStringList({QStringLiteral("session-end"), QStringLiteral("close")}), 3000); // the close waits 250 ms
     QCOMPARE(sessionEnd.value(QStringLiteral("reason")).toString(), QStringLiteral("unavailable"));
+    QCOMPARE(sessionEnd.value(QStringLiteral("errorInfo")).toInteger(), qint64(ERRINFO_SERVER_DENIED_CONNECTION));
     QVERIFY(!sessionEnd.value(QStringLiteral("message")).toString().isEmpty());
+}
+
+// 2b: the owner-only refusal (ERRINFO 0x9, which a client reads as "wrong password") carries its own reason too.
+void aNotOwnerRefusalCarriesItsReasonToo()
+{
+    Server server;
+    ConsoleHostController host(&server, {}, {});
+    host.setOwnerOnly(true);
+    host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return 1001; });
+    QList<quint32> refused;
+    host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+    QList<QJsonObject> sent;
+    host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+    RdpConnection nobodySignedIn(&server, -1);
+    host.addClient(&nobodySignedIn);
+    Q_EMIT nobodySignedIn.stateChanged(RdpConnection::State::Streaming);
+    QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000);
+    QCOMPARE(refused.first(), quint32(ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES));
+    const QJsonObject end = sessionEndOf(sent);
+    QCOMPARE(end.value(QStringLiteral("reason")).toString(), QStringLiteral("not-owner"));
+    QCOMPARE(end.value(QStringLiteral("errorInfo")).toInteger(), qint64(ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES));
+    QVERIFY(!end.value(QStringLiteral("message")).toString().isEmpty());
 }
 ```
 
-The placeholders in comments stand for lines the implementer copies from the neighbouring test, which has the exact fixture; the variables (`refusals`, `refusalText`, `refusalErrorInfo`, `recordTypes`, `sessionEnd`, `closeIndex`) are locals this test collects through `host.m_recordSent` and the harness's `m_refuse` callback, as the neighbouring test does for its refusal. If the neighbouring harness does not capture the ERRINFO value or record order, extend the harness (test code only).
+Declare the slots like the neighbours. If a harness detail differs (fixture names, whether `user()` needs a third argument), adapt the test code to the real names; the three assertions of each test stay.
 
 - [ ] **Step 6: Implement in `ConsoleHostController`.**
- 1. `ConsoleHostController.h`: add `QString m_workerRefusal;` and `QString m_workerRefusalCode;` next to `m_readyDeadline`, and a slot `void workerPermissionMissing(const QString &detail);`.
- 2. `.cpp`: connect `m_endpoint.permissionMissing` to it where `encoderFailed` is connected. Implementation:
+ 1. `ConsoleHostController.h`: add `QString m_workerRefusal;` and `QString m_workerRefusalCode;` next to `m_readyDeadline`; slot `void workerPermissionMissing(const QString &detail);`; `void refuseWaitingClients(const QString &message, const QString &code);` and `void sendRefusalRecord(RdpConnection *connection, const QJsonObject &record);`.
+ 2. `.cpp`: connect `m_endpoint.permissionMissing` to the slot where `encoderFailed` is connected (the constructor). Implementation:
 
 ```cpp
 void ConsoleHostController::workerPermissionMissing(const QString &detail)
@@ -1405,8 +1531,35 @@ void ConsoleHostController::workerPermissionMissing(const QString &detail)
 }
 ```
 
- 3. Factor the loop in `workerReadyDeadlineElapsed` into `refuseWaitingClients(const QString &message, const QString &code)` (declare it in the header) which evicts every admitted client with `ERRINFO_SERVER_DENIED_CONNECTION`; `workerReadyDeadlineElapsed` calls it with `m_workerRefusal` when set, else the existing text and `u"unavailable"_s`. Clear both strings where the worker becomes ready.
- 4. In `evictClient`, after the `requestError` record, also send `connection->sendControlRecord(LayoutControl::sessionEndRecord(code, errorInfo, message));` (guarded by `hasControlChannel()`), and delay the close: replace `Qt::QueuedConnection` invoke with `QTimer::singleShot(250, this, [this, connection, errorInfo] { if (connection && m_refuse) m_refuse(connection, errorInfo); });`. Include `LayoutControl.h` if not yet included.
+ 3. Factor the loop in `workerReadyDeadlineElapsed` into `refuseWaitingClients(message, code)` which evicts every admitted client with `ERRINFO_SERVER_DENIED_CONNECTION`; `workerReadyDeadlineElapsed` calls it with `m_workerRefusal`/`m_workerRefusalCode` when set, else the existing text and `u"unavailable"_s`. Clear both strings where the worker becomes ready.
+ 4. `evictClient`: keep the guarded `requestError` record, add the `session-end` record through the new helper, and delay the close:
+
+```cpp
+    if (connection) {
+        if (connection->hasControlChannel()) {
+            // Own client only: a readable reason in its UI. Never required.
+            connection->sendControlRecord(BrokerControlRecords::requestError(u"console"_s, code, message));
+        }
+        // 2b (D6): the reason the client keeps and shows (it ignores requestError without a request). Sent before the close.
+        sendRefusalRecord(connection, LayoutControl::sessionEndRecord(code, errorInfo, message));
+        // The standard path every RDP client understands: disconnect with an ERRINFO reason. Queued and 250 ms late so the
+        // session-end record is flushed first (the close ends the connection); never inside its own emission or our loops.
+        QTimer::singleShot(250, this, [this, connection, errorInfo] {
+            if (connection && m_refuse) m_refuse(connection, errorInfo);
+        });
+    }
+```
+
+```cpp
+/** A refusal's reason for an own client. The same guard as the requestError record (a stock client has no control channel and
+ *  must not make sendControlRecord warn on every refusal); the test seam sees the record either way, and is empty on a real host. */
+void ConsoleHostController::sendRefusalRecord(RdpConnection *connection, const QJsonObject &record)
+{
+    if (m_recordSent) m_recordSent(connection, record);
+    if (connection->hasControlChannel()) connection->sendControlRecord(record);
+}
+```
+   Include `LayoutControl.h` and `<QTimer>` if not yet included. On Linux the only differences are the extra record (own clients), the 250 ms and the seam being empty.
 
 - [ ] **Step 7: Run the Linux sets** (Common commands). Expected: all pass, including the two new tests and the unchanged Linux tests of `evictClient` (adapt a Linux test only if it asserts the exact record list of a refusal; if one does, show Steve the diff, since that is D8(a)).
 
@@ -1424,11 +1577,11 @@ void ConsoleHostController::workerPermissionMissing(const QString &detail)
 
 **Files:**
 - Create: `server/mac/Permissions.h`, `server/mac/Permissions.cpp`, `autotests/MacPermissionsTest.cpp`
-- Modify: `server/mac/MacWorker.h`, `server/mac/MacWorker.cpp`, `server/mac/TestPatternSource.cpp`, `server/mac/workermain.cpp`, `server/mac/CMakeLists.txt`, `autotests/MacWorkerTest.cpp`, `autotests/MacTests.cmake`, `autotests/TestLabels.cmake`
+- Modify: `server/mac/MacWorker.h`, `server/mac/MacWorker.cpp`, `server/mac/workermain.cpp`, `server/mac/CMakeLists.txt`, `autotests/MacWorkerTest.cpp`, `autotests/MacTests.cmake`, `autotests/TestLabels.cmake`
 
 **Interfaces:**
 - Consumes: Task 2 (`FrameSource::Failure`, `resend()`), Task 3 (`ConsoleWorkerWire::PermissionMissingError`).
-- Produces: `PermissionState {screenRecording, accessibility; all(); missingTokens(); missingNames()}`, `Permissions {check() const; request(); static system()}`; `MacWorker::setPermissions(std::shared_ptr<Permissions>)`, `bool MacWorker::setEncoder(...)` (false once started or null), `MacWorker::requestStop()`, `static MacWorker::pointFor(geometry, pixels)` and `deltaFor(geometry, pixels)` (both `std::optional<QPointF>`); the worker sends `Error "permission-missing: <tokens>"` before Ready when permissions are missing, a Hidden `CursorShape` once at start, and calls `resend()` on RequestKeyFrame, encoder reopen and codec change.
+- Produces: `PermissionState {screenRecording, accessibility; all(); missingTokens(); missingNames()}`, `PermissionKind {ScreenRecording, Accessibility}`, `permissionName(kind)`, `PermissionState::firstMissing()` (the grant order, D5), `Permissions {check() const; request(PermissionKind); static system()}`; `MacWorker::setPermissions(std::shared_ptr<Permissions>)`, `bool MacWorker::setEncoder(...)` (false once started or null), `MacWorker::requestStop()`, `static MacWorker::pointFor(geometry, pixels)` and `deltaFor(geometry, pixels)` (both `std::optional<QPointF>`); the worker sends `Error "permission-missing: <tokens>"` before Ready when permissions are missing, a Hidden `CursorShape` once at start, and calls `resend()` on RequestKeyFrame, encoder reopen and codec change.
 
 - [ ] **Step 1: Failing tests.** Create `autotests/MacPermissionsTest.cpp`:
 
@@ -1472,6 +1625,16 @@ private Q_SLOTS:
         const PermissionState second = permissions->check();
         QCOMPARE(first.all(), second.all());
     }
+    // The grant run asks for one permission per run, Screen Recording first (D5): macOS applies it to a new process only.
+    void theGrantRunAsksForTheFirstMissingPermissionOnly()
+    {
+        QVERIFY(PermissionState({false, false}).firstMissing() == PermissionKind::ScreenRecording);
+        QVERIFY(PermissionState({false, true}).firstMissing() == PermissionKind::ScreenRecording);
+        QVERIFY(PermissionState({true, false}).firstMissing() == PermissionKind::Accessibility);
+        QVERIFY(!PermissionState({true, true}).firstMissing());
+        QCOMPARE(permissionName(PermissionKind::ScreenRecording), QStringLiteral("Screen & System Audio Recording"));
+        QCOMPARE(permissionName(PermissionKind::Accessibility), QStringLiteral("Accessibility"));
+    }
 };
 
 QTEST_GUILESS_MAIN(MacPermissionsTest)
@@ -1480,7 +1643,7 @@ QTEST_GUILESS_MAIN(MacPermissionsTest)
 
 Register `krdp_mac_test(MacPermissionsTest LINK KRdpMacWorker)` and add `MacPermissionsTest` to the `unit` label list (`check()` only reads state; it never prompts or captures).
 
-Apply `patch_workertest.py` (below) to `autotests/MacWorkerTest.cpp`: it adds a `ControlledSource`, a `FakePermissions`, a `Rig` that accepts a source and permissions, and the tests `aMissingPermissionIsReportedAndEndsTheWorkerWithoutCapturing`, `allowedPermissionsStartTheCapture`, `aSourceThatLosesItsPermissionTellsTheBroker`, `aFatalSourceEndsTheWorkerAndATransientOneDoesNot`, `theClientIsToldToShowNoPointerOfItsOwn`, `aKeyframeRequestAsksTheSourceForAPictureAgain`, `aNewCodecAsksTheSourceForAPictureToStartFrom`, `pointerInputIsClampedToTheScreenAndNonsenseIsDropped`, `keysNeedNoScreenAndRelativeMovesAreScaled`, `requestStopReleasesEverythingHeldAndEndsWithZero`, `theEncoderCannotBeReplacedOnceTheWorkerHasStarted`. Before running it, read the current `MacWorkerTest.cpp`: the patch assumes the 2a names `Rig`, `FakeInput` (with `positions` and `releases` members), `records`, `saw(Kind)`, `lastFrame()`, `pump()`, `broker`, `input`; if a name differs, adjust the patch's test bodies to the real names (the structure of each test stays).
+Apply `patch_workertest.py` (below) to `autotests/MacWorkerTest.cpp`: it adds a `ControlledSource`, a `FakePermissions`, a `Rig` that accepts a source, permissions and a before-start hook, and the tests `aMissingPermissionIsReportedAndEndsTheWorkerWithoutCapturing`, `allowedPermissionsStartTheCapture`, `aSourceThatLosesItsPermissionTellsTheBroker`, `aFatalSourceEndsTheWorkerAndATransientOneDoesNot`, `theClientIsToldToShowNoPointerOfItsOwn`, `aKeyframeRequestAsksTheSourceForAPictureAgain`, `aNewCodecAsksTheSourceForAPictureToStartFrom`, `pointerInputIsClampedToTheScreenAndNonsenseIsDropped`, `keysNeedNoScreenAndRelativeMovesAreScaled`, `requestStopReleasesEverythingHeldAndEndsWithZero`, `theEncoderCannotBeReplacedOnceTheWorkerHasStarted`. Before running it, read the current `MacWorkerTest.cpp`: the patch assumes the 2a names `Rig`, `FakeInput` (with `positions` and `releases` members), `records`, `saw(Kind)`, `lastFrame()`, `pump()`, `broker`, `input`; if a name differs, adjust the patch's test bodies to the real names (the structure of each test stays).
 
 `patch_workertest.py`:
 
@@ -1491,9 +1654,9 @@ p=d+'/MacWorkerTest.cpp'
 s=open(p).read()
 def sub(old,new):
     global s
-    if old not in s: raise SystemExit("missing: "+old[:70])
+    if s.count(old)!=1: raise SystemExit("anchor found %d times (need exactly 1) in MacWorkerTest.cpp: %s"%(s.count(old),old[:70]))
     s=s.replace(old,new,1)
-sub('#include "TestPatternSource.h"\n','#include "Permissions.h"\n#include "TestPatternSource.h"\n')
+sub('#include "TestPatternSource.h"\n','#include <functional>\n\n#include <QSignalSpy>\n\n#include "Permissions.h"\n#include "TestPatternSource.h"\n')
 sub('''/** An encoder that fails, loses pictures or refuses to reopen on demand. */''','''/** A source the test drives: it delivers a picture only when told to, and counts what the worker asks of it. */
 class ControlledSource : public FrameSource
 {
@@ -1532,7 +1695,7 @@ class FakePermissions : public Permissions
 public:
     PermissionState state{true, true};
     PermissionState check() const override { return state; }
-    void request() override {}
+    void request(PermissionKind) override {}
 };
 
 /** An encoder that fails, loses pictures or refuses to reopen on demand. */''')
@@ -1543,7 +1706,7 @@ sub('''    explicit Rig(std::unique_ptr<VtEncoder> encoder = {})
         worker = std::make_unique<MacWorker>(std::make_unique<ScaledSource>(), std::make_unique<FakeInput>(input), Wire::EncoderCaps{});
         if (encoder) worker->setEncoder(std::move(encoder));
         worker->start(pair.client, 501);
-    }''','''    explicit Rig(std::unique_ptr<VtEncoder> encoder = {}, std::unique_ptr<FrameSource> source = {}, std::shared_ptr<Permissions> permissions = {})
+    }''','''    explicit Rig(std::unique_ptr<VtEncoder> encoder = {}, std::unique_ptr<FrameSource> source = {}, std::shared_ptr<Permissions> permissions = {}, std::function<void(MacWorker &)> beforeStart = {})
     {
         LocalPair pair(directory.filePath(QStringLiteral("s")));
         broker.setSocketDescriptor(pair.server);
@@ -1551,6 +1714,7 @@ sub('''    explicit Rig(std::unique_ptr<VtEncoder> encoder = {})
         worker = std::make_unique<MacWorker>(std::move(source), std::make_unique<FakeInput>(input), Wire::EncoderCaps{});
         if (encoder) worker->setEncoder(std::move(encoder));
         if (permissions) worker->setPermissions(std::move(permissions));
+        if (beforeStart) beforeStart(*worker); // attach signal spies here: start() can emit finished() before the constructor returns
         worker->start(pair.client, 501);
     }
     std::optional<QByteArray> errorPayload()
@@ -1570,12 +1734,14 @@ QTEST_GUILESS_MAIN(MacWorkerTest)''','''
         ControlledSource *controlled = source.get();
         auto permissions = std::make_shared<FakePermissions>();
         permissions->state = {false, true};
-        Rig rig({}, std::move(source), permissions);
-        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        // start() reports the missing permission and finishes before the Rig's constructor returns: the spy has to exist before that.
+        std::unique_ptr<QSignalSpy> finished;
+        Rig rig({}, std::move(source), permissions, [&finished](MacWorker &worker) { finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished); });
+        QVERIFY(finished);
         QTRY_VERIFY(rig.errorPayload());
         QCOMPARE(*rig.errorPayload(), QByteArray("permission-missing: screen-recording"));
-        QTRY_COMPARE(finished.size(), 1);
-        QCOMPARE(finished.first().first().toInt(), 1);
+        QCOMPARE(finished->size(), 1); // a spy created after the Rig would have seen nothing: this fails if the worker does not finish
+        QCOMPARE(finished->first().first().toInt(), 1);
         QCOMPARE(controlled->starts, 0);
     }
 
@@ -1734,9 +1900,18 @@ open(p,'w').write(s)
 #include <QStringList>
 
 #include <memory>
+#include <optional>
 
 namespace KRdp
 {
+enum class PermissionKind {
+    ScreenRecording, ///< "Screen & System Audio Recording"
+    Accessibility, ///< "Accessibility": the control and the posting of input events
+};
+
+/** The name System Settings shows. */
+QString permissionName(PermissionKind kind);
+
 /** What macOS lets this worker do. Accessibility covers both the control and the posting of input events. */
 struct PermissionState {
     bool screenRecording = false;
@@ -1746,6 +1921,8 @@ struct PermissionState {
     QByteArray missingTokens() const;
     /** Names as System Settings shows them. */
     QStringList missingNames() const;
+    /** What the grant run asks for next: Screen Recording first, then Accessibility (D5). None when everything is allowed. */
+    std::optional<PermissionKind> firstMissing() const;
 };
 
 /** The macOS permission checks, behind an interface so the worker is tested with a fake. */
@@ -1755,8 +1932,8 @@ public:
     virtual ~Permissions() = default;
     /** Never prompts. */
     virtual PermissionState check() const = 0;
-    /** Asks macOS for what is missing: prompts the person at the Mac. Only for the one-time grant run. */
-    virtual void request() = 0;
+    /** Asks macOS for ONE permission: prompts the person at the Mac. Only for the grant run, one kind per run. */
+    virtual void request(PermissionKind kind) = 0;
     static std::unique_ptr<Permissions> system();
 };
 }
@@ -1774,6 +1951,11 @@ public:
 
 namespace KRdp
 {
+QString permissionName(PermissionKind kind)
+{
+    return kind == PermissionKind::ScreenRecording ? QStringLiteral("Screen & System Audio Recording") : QStringLiteral("Accessibility");
+}
+
 QByteArray PermissionState::missingTokens() const
 {
     QByteArrayList tokens;
@@ -1785,9 +1967,16 @@ QByteArray PermissionState::missingTokens() const
 QStringList PermissionState::missingNames() const
 {
     QStringList names;
-    if (!screenRecording) names.append(QStringLiteral("Screen & System Audio Recording"));
-    if (!accessibility) names.append(QStringLiteral("Accessibility"));
+    if (!screenRecording) names.append(permissionName(PermissionKind::ScreenRecording));
+    if (!accessibility) names.append(permissionName(PermissionKind::Accessibility));
     return names;
+}
+
+std::optional<PermissionKind> PermissionState::firstMissing() const
+{
+    if (!screenRecording) return PermissionKind::ScreenRecording;
+    if (!accessibility) return PermissionKind::Accessibility;
+    return std::nullopt;
 }
 
 namespace
@@ -1800,9 +1989,12 @@ public:
         return {CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() && CGPreflightPostEventAccess()};
     }
 
-    void request() override
+    void request(PermissionKind kind) override
     {
-        if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
+        if (kind == PermissionKind::ScreenRecording) {
+            if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
+            return;
+        }
         const void *keys[] = {kAXTrustedCheckOptionPrompt};
         const void *values[] = {kCFBooleanTrue};
         CFDictionaryRef options = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -1822,17 +2014,18 @@ std::unique_ptr<Permissions> Permissions::system()
 
 CMake: `target_sources(KRdpMacWorker PRIVATE Permissions.cpp)` and add `"-framework ApplicationServices"` to its link libraries.
 
-- [ ] **Step 4: Patch the worker.** Run `python3 patch_worker.py <dir of server/mac>` (below). It edits `MacWorker.h`, `MacWorker.cpp` and `TestPatternSource.cpp` by exact-text replacement and exits with `missing in <file>: ...` if the 2a text differs from what it expects; in that case make the same edit by hand following the script's intent (each `sub` call is one self-contained edit). Then add the constant: `ConsoleWorkerWire::PermissionMissingError` exists from Task 3.
+- [ ] **Step 4: Patch the worker.** Run `python3 patch_worker.py <dir of server/mac>` (below). It edits `MacWorker.h` and `MacWorker.cpp` by exact-text replacement, anchored on the 2a text **as Task 2 step 4 left it** (the `Failed` lambdas already take a `FrameSource::Failure`; `TestPatternSource.cpp` is not touched here). It checks every anchor exactly once before it writes any file; when one does not match it exits with `anchor found N times (need exactly 1) in <file>: ...` and changes nothing, and then you make the same edit by hand following the script's intent (each `sub` call is one self-contained edit). Then add the constant: `ConsoleWorkerWire::PermissionMissingError` exists from Task 3.
 
 `patch_worker.py`:
 
 ```python
 import re,sys
 d=sys.argv[1]
+texts={}
 def sub(path, old, new, count=1):
-    s=open(path).read()
-    if old not in s: raise SystemExit("missing in %s: %s"%(path, old[:60]))
-    s=s.replace(old,new,count); open(path,'w').write(s)
+    s=texts[path] if path in texts else open(path).read()
+    if s.count(old)!=1: raise SystemExit("anchor found %d times (need exactly 1) in %s: %s"%(s.count(old),path,old[:60]))
+    texts[path]=s.replace(old,new,count)
 
 h=d+'/MacWorker.h'
 sub(h,'#include "InputSink.h"\n','#include "InputSink.h"\n#include "Permissions.h"\n')
@@ -1890,7 +2083,7 @@ sub(c,'''    m_heartbeat.start();
     m_source->start(
         m_frameRate,
         [this](CVPixelBufferRef image, const FrameSource::Geometry &geometry) { capture(image, geometry); },
-        [](const QString &reason) { qWarning().noquote() << "Screen capture:" << reason; });
+        [](const FrameSource::Failure &failure) { qWarning().noquote() << "Screen capture:" << failure.reason; });
     return true;
 }
 ''','''    m_heartbeat.start();
@@ -2010,7 +2203,7 @@ sub(c,'''    if (frameRate != m_frameRate) {
         m_source->start(
             m_frameRate,
             [this](CVPixelBufferRef image, const FrameSource::Geometry &geometry) { capture(image, geometry); },
-            [](const QString &reason) { qWarning().noquote() << "Screen capture:" << reason; });
+            [](const FrameSource::Failure &failure) { qWarning().noquote() << "Screen capture:" << failure.reason; });
     }''','''    if (frameRate != m_frameRate) {
         m_frameRate = frameRate;
         m_encoder->setFrameRate(frameRate);
@@ -2020,9 +2213,8 @@ sub(c,'''        m_codec = codec; // the next picture reopens the encoder, start
 ''','''        m_codec = codec; // the next picture reopens the encoder, starting with a keyframe
         requestPicture(); // ... and a screen that does not change has to supply that picture
 ''')
-# FrameSource users
-t=d+'/TestPatternSource.cpp'
-sub(t,'if (failed) failed(QStringLiteral("cannot create pixel buffers"));','if (failed) failed({Failure::Kind::Fatal, QStringLiteral("cannot create pixel buffers")});')
+# Every anchor matched exactly once: only now are the files written (TestPatternSource.cpp was changed in Task 2 step 4).
+for path,text in texts.items(): open(path,'w').write(text)
 ```
 
 (`MacWorker.h` also needs `#include <optional>`, `<memory>` if absent.)
@@ -2030,7 +2222,7 @@ sub(t,'if (failed) failed(QStringLiteral("cannot create pixel buffers"));','if (
 - [ ] **Step 5: workermain: SIGTERM, source choice, grant mode.** Replace `LoggingInput`-only construction with these changes to `server/mac/workermain.cpp`:
  1. Options: `--source capture|testpattern` (default `capture` once Task 6 exists; until then the worker keeps `testpattern` and logs that capture is not built in) and `--request-permissions` (one-shot, flag).
  2. Self-pipe SIGTERM/SIGINT handler, the same pattern as `consolehost.cpp` (copy its `signalPipe`/`QSocketNotifier` code): on the signal, if a worker exists call `worker->requestStop()` (which emits `finished(0)` after releasing input), else `QCoreApplication::exit(0)`.
- 3. With `--request-permissions`: build `auto permissions = KRdp::Permissions::system(); const auto before = permissions->check(); permissions->request();` print one line per permission with its state (names only: "Screen & System Audio Recording: allowed|missing"), poll `check()` every 2 s for up to 120 s, print the final state, exit 0 when all are allowed, 1 otherwise. No window is opened by the process itself; macOS shows its prompts.
+ 3. With `--request-permissions` (the grant run: ONE permission per run, in the D5 order, because macOS applies Screen Recording to a process started after the switch): `auto permissions = KRdp::Permissions::system();` print one line per permission with its state, names only (`Screen & System Audio Recording: allowed|missing`, `Accessibility: allowed|missing`); take `const auto next = permissions->check().firstMissing();` when there is none print `grant: all allowed` and exit 0; otherwise call `permissions->request(*next)` (never the second permission in the same run), print `grant: asked for <name>; switch Farside Worker on in System Settings, then run grant again`, keep the process (and so its prompt) alive for at most 20 s while polling `check()` once a second (Accessibility can turn allowed in that time; Screen Recording will not, it needs a new process), print the state lines again, and exit 0 when everything is allowed, 2 otherwise. The branch comes before `EncoderSupport::probe()` and before any worker object exists. No window is opened by the process itself; macOS shows its prompts.
  4. Normal mode: `worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));` before `start()`.
  5. Source: `std::unique_ptr<KRdp::FrameSource>` chosen by `--source`; the capture class is constructed in Task 6.
 
@@ -2059,7 +2251,7 @@ p=d+'/MacVtEncoderTest.cpp'
 s=open(p).read()
 def sub(old,new):
     global s
-    if old not in s: raise SystemExit("missing: "+old[:70])
+    if s.count(old)!=1: raise SystemExit("anchor found %d times (need exactly 1) in MacVtEncoderTest.cpp: %s"%(s.count(old),old[:70]))
     s=s.replace(old,new,1)
 sub('#include <QTest>\n','#include <QTest>\n\n#include <CoreMedia/CoreMedia.h>\n')
 sub('''int firstNalType(''','''/** The NAL units of an Annex B stream, without their start codes. */
@@ -2205,15 +2397,19 @@ open(p,'w').write(s)
 
 - [ ] **Step 2: Run:** `MacVtEncoderTest` fails to build (`toAnnexB`, `isKeyFrameSample` not members).
 
-- [ ] **Step 3: Implement.** Run `python3 patch_vt.py server/mac` (it rewrites the two functions, makes `setNumber` return a status, adds `setProperty`, the size check and the `open()` hardening). If its `missing in ...` guard trips, make the same edit by hand.
+- [ ] **Step 3: Implement.** Run `python3 patch_vt.py server/mac` (it rewrites the two functions, makes `setNumber` return a status, adds `setProperty`, the size check and the `open()` hardening). It checks every anchor exactly once before it writes anything (Global Constraints); if it stops with `anchor found N times ...`, nothing was changed: make the same edit by hand.
 
 ```python
 import sys
 d=sys.argv[1]
+texts={}
 def sub(path, old, new):
-    s=open(path).read()
-    if old not in s: raise SystemExit("missing in %s: %s"%(path, old[:70]))
-    open(path,'w').write(s.replace(old,new,1))
+    s=texts[path] if path in texts else open(path).read()
+    if s.count(old)!=1: raise SystemExit("anchor found %d times (need exactly 1) in %s: %s"%(s.count(old),path,old[:70]))
+    texts[path]=s.replace(old,new,1)
+def once(text, old, new):
+    if text.count(old)!=1: raise SystemExit("anchor found %d times (need exactly 1) in VtEncoder.cpp: %s"%(text.count(old),old[:70]))
+    return text.replace(old,new,1)
 h=d+'/VtEncoder.h'
 sub(h,'''    /** The target bit rate for a size, rate and quality (0..100): 0.02 to 0.12 bits per pixel. */
     static int bitRate(QSize size, int frameRate, quint8 quality);
@@ -2242,8 +2438,8 @@ a=s.index('bool isKeyFrame(CMSampleBufferRef sample)')
 b=s.index('VtEncoder::~VtEncoder()')
 s=s[:a].rstrip()+'\n}\n\n'+s[b:]
 # fix namespace closing: original anonymous namespace ended with "}\n" before the destructor; we re-closed it above
-s=s.replace('#include <CoreMedia/CoreMedia.h>\n','#include <QDebug>\n\n#include <CoreMedia/CoreMedia.h>\n',1)
-s=s.replace('''VtEncoder::~VtEncoder()''','''bool VtEncoder::isKeyFrameSample(CMSampleBufferRef sample)
+s=once(s,'#include <CoreMedia/CoreMedia.h>\n','#include <QDebug>\n\n#include <CoreMedia/CoreMedia.h>\n')
+s=once(s,'''VtEncoder::~VtEncoder()''','''bool VtEncoder::isKeyFrameSample(CMSampleBufferRef sample)
 {
     const CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, false);
     if (!attachments || CFArrayGetCount(attachments) == 0) return true;
@@ -2291,8 +2487,8 @@ QByteArray VtEncoder::toAnnexB(CMSampleBufferRef sample, bool hevc, bool keyFram
     return offset == data.size() ? result : QByteArray(); // bytes left over: the sample is not what the format says
 }
 
-VtEncoder::~VtEncoder()''',1)
-s=s.replace('''void VtEncoder::setNumber(CFStringRef key, int value)
+VtEncoder::~VtEncoder()''')
+s=once(s,'''void VtEncoder::setNumber(CFStringRef key, int value)
 {
     if (!m_session) return;
     CFNumberRef number = CFNumberCreate(nullptr, kCFNumberIntType, &value);
@@ -2312,8 +2508,8 @@ OSStatus VtEncoder::setNumber(CFStringRef key, int value)
     const OSStatus status = setProperty(key, number);
     CFRelease(number);
     return status;
-}''',1)
-s=s.replace('''    VTSessionSetProperty(m_session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+}''')
+s=once(s,'''    VTSessionSetProperty(m_session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
     VTSessionSetProperty(m_session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
     VTSessionSetProperty(m_session, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue);
     VTSessionSetProperty(m_session, kVTCompressionPropertyKey_ProfileLevel,
@@ -2327,8 +2523,8 @@ s=s.replace('''    VTSessionSetProperty(m_session, kVTCompressionPropertyKey_Rea
     // The rest tunes latency and quality: a refusal is logged by setProperty() and the encoder still works.
     setProperty(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
     setProperty(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue);
-    setProperty(kVTCompressionPropertyKey_ProfileLevel, hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel);''',1)
-s=s.replace('''    if (!m_session || !image) return false;
+    setProperty(kVTCompressionPropertyKey_ProfileLevel, hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel);''')
+s=once(s,'''    if (!m_session || !image) return false;
     CFDictionaryRef options = nullptr;''','''    if (!m_session || !image) return false;
     if (CVPixelBufferGetWidth(image) != size_t(m_config.size.width()) || CVPixelBufferGetHeight(image) != size_t(m_config.size.height())) {
         if (!std::exchange(m_sizeMismatchLogged, true)) {
@@ -2336,10 +2532,11 @@ s=s.replace('''    if (!m_session || !image) return false;
         }
         return false;
     }
-    CFDictionaryRef options = nullptr;''',1)
-s=s.replace('const bool key = isKeyFrame(sample);\n            const QByteArray data = annexB(sample, hevc, key);','const bool key = isKeyFrameSample(sample);\n            const QByteArray data = toAnnexB(sample, hevc, key);',1)
-s=s.replace('#include <algorithm>\n','#include <algorithm>\n#include <utility>\n',1)
-open(c,'w').write(s)
+    CFDictionaryRef options = nullptr;''')
+s=once(s,'const bool key = isKeyFrame(sample);\n            const QByteArray data = annexB(sample, hevc, key);','const bool key = isKeyFrameSample(sample);\n            const QByteArray data = toAnnexB(sample, hevc, key);')
+s=once(s,'#include <algorithm>\n','#include <algorithm>\n#include <utility>\n')
+texts[c]=s
+for path,text in texts.items(): open(path,'w').write(text)
 ```
 
 - [ ] **Step 4: Run** `MacVtEncoderTest` and `MacWorkerTest`. Expected: all pass (these run the hardware encoder; they carry the `gpu` label and run on the Mac only).
@@ -2353,14 +2550,143 @@ open(c,'w').write(s)
 ### Task 6: The ScreenCaptureKit stream and source
 
 **Files:**
-- Create: `server/mac/ScreenCaptureKitStream.h`, `server/mac/ScreenCaptureKitStream.mm`, `server/mac/ScreenCaptureKitSource.h`, `server/mac/ScreenCaptureKitSource.cpp`
-- Modify: `CMakeLists.txt` (top level: enable OBJCXX), `server/mac/CMakeLists.txt`, `server/mac/workermain.cpp`
+- Create: `server/mac/OwnerGate.h`, `autotests/MacOwnerGateTest.cpp`, `server/mac/ScreenCaptureKitStream.h`, `server/mac/ScreenCaptureKitStream.mm`, `server/mac/ScreenCaptureKitSource.h`, `server/mac/ScreenCaptureKitSource.cpp`
+- Modify: `CMakeLists.txt` (top level: enable OBJCXX and its C++ standard), `server/mac/CMakeLists.txt`, `server/mac/workermain.cpp`, `autotests/MacTests.cmake`, `autotests/TestLabels.cmake`
 
 **Interfaces:**
 - Consumes: Task 2 (`ScreenStream`, `makeGeometry`, `CaptureSupervisor`), Task 4 (`workermain` `--source`).
-- Produces: `std::unique_ptr<ScreenStream> makeScreenCaptureKitStream()`, `class ScreenCaptureKitSource : public QObject, public FrameSource`. No unit test can run here (they would capture the screen); the deliverable is "compiles, links, starts under `--source testpattern` as before, and `--source capture` builds".
+- Produces: `OwnerGate` (header-only: `post(work)` from any thread, `detach()`), `std::unique_ptr<ScreenStream> makeScreenCaptureKitStream()`, `class ScreenCaptureKitSource : public QObject, public FrameSource`. The ScreenCaptureKit code itself cannot be unit-tested (a test would capture the screen); its blocks never use the stream object directly (see the lifetime rule in the code) and the gate they use has `MacOwnerGateTest`. The deliverable otherwise is "compiles, links, starts under `--source testpattern` as before, and `--source capture` builds".
 
-- [ ] **Step 1: Top-level CMake.** In the `if(APPLE)` block at line 39 of `CMakeLists.txt` add `enable_language(OBJCXX)` (it must be at the top level, not in `server/mac`); if `project()` lists languages, add `OBJCXX` there instead.
+- [ ] **Step 1: Top-level CMake.** In the `if(APPLE)` block at line 39 of `CMakeLists.txt` add `enable_language(OBJCXX)` (it must be at the top level, not in `server/mac`); if `project()` lists languages, add `OBJCXX` there instead. Also `set(CMAKE_OBJCXX_STANDARD 20)` and `set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)`: OBJCXX does not inherit `CMAKE_CXX_STANDARD`, and `FrameSource.h` uses a defaulted `operator==` (C++20).
+
+- [ ] **Step 1a: `OwnerGate` and its test** (the one part of this task that can be tested without the screen). `server/mac/OwnerGate.h`:
+
+```cpp
+// SPDX-FileCopyrightText: 2026 Steve Westers
+// SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
+#pragma once
+
+#include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QObject>
+
+#include <functional>
+#include <utility>
+
+namespace KRdp
+{
+/**
+ * How a foreign thread (ScreenCaptureKit's queues) hands work to an object on the main thread without ever touching the
+ * object after it is torn down. Shared by the object and every block that may outlive it (std::shared_ptr). post() takes the
+ * mutex, so detach() cannot return while a post is in flight; after detach() nothing is posted any more. Work posted before the
+ * detach runs on the owner's thread while the owner lives, and Qt drops it when the owner is destroyed first.
+ */
+class OwnerGate
+{
+public:
+    explicit OwnerGate(QObject *owner)
+        : m_owner(owner)
+    {
+    }
+    /** From any thread. False (and nothing posted) once detached. */
+    bool post(std::function<void()> work)
+    {
+        QMutexLocker lock(&m_mutex);
+        if (!m_owner) return false;
+        QMetaObject::invokeMethod(m_owner, std::move(work), Qt::QueuedConnection);
+        return true;
+    }
+    /** Owner's thread, owner still alive, before it is destroyed. */
+    void detach()
+    {
+        QMutexLocker lock(&m_mutex);
+        m_owner = nullptr;
+    }
+
+private:
+    QMutex m_mutex;
+    QObject *m_owner;
+};
+}
+```
+
+`autotests/MacOwnerGateTest.cpp`:
+
+```cpp
+// SPDX-FileCopyrightText: 2026 Steve Westers
+// SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
+#include <QTest>
+#include <QThread>
+
+#include <atomic>
+#include <memory>
+#include <thread>
+
+#include "OwnerGate.h"
+
+using namespace KRdp;
+
+class MacOwnerGateTest : public QObject
+{
+    Q_OBJECT
+private Q_SLOTS:
+    void workPostedFromAnotherThreadRunsLaterOnTheOwnersThread()
+    {
+        QObject owner;
+        OwnerGate gate(&owner);
+        std::atomic<bool> ran{false};
+        QThread *where = nullptr;
+        std::thread([&] { gate.post([&] { where = QThread::currentThread(); ran = true; }); }).join();
+        QVERIFY(!ran); // queued: nothing ran in the posting thread
+        QTRY_VERIFY(ran);
+        QCOMPARE(where, QThread::currentThread());
+    }
+
+    void nothingIsPostedAfterDetach()
+    {
+        QObject owner;
+        OwnerGate gate(&owner);
+        int ran = 0;
+        QVERIFY(gate.post([&] { ++ran; }));
+        gate.detach();
+        QVERIFY(!gate.post([&] { ++ran; }));
+        QTRY_COMPARE(ran, 1); // what was posted before detach() still runs while the owner lives
+        QTest::qWait(30);
+        QCOMPARE(ran, 1);
+    }
+
+    // The capture queue keeps delivering while the stream is torn down: once detached and destroyed, no work may run.
+    void aLateThreadNeverReachesADestroyedOwner()
+    {
+        auto owner = std::make_unique<QObject>();
+        OwnerGate gate(owner.get());
+        std::atomic<bool> ownerGone{false};
+        std::atomic<bool> stop{false};
+        std::atomic<int> accepted{0};
+        std::atomic<int> lateRuns{0};
+        std::thread poster([&] {
+            while (!stop) {
+                if (gate.post([&] { if (ownerGone) ++lateRuns; })) ++accepted;
+                std::this_thread::yield();
+            }
+        });
+        QTRY_VERIFY(accepted > 10);
+        gate.detach();
+        owner.reset();
+        ownerGone = true;
+        QTest::qWait(50);
+        stop = true;
+        poster.join();
+        QCOMPARE(lateRuns.load(), 0);
+    }
+};
+
+QTEST_GUILESS_MAIN(MacOwnerGateTest)
+#include "MacOwnerGateTest.moc"
+```
+
+Run it on the Mac (`-R MacOwnerGateTest`) once registered (step 4): 3 tests pass.
 
 - [ ] **Step 2: Create the stream.** `server/mac/ScreenCaptureKitStream.h`:
 
@@ -2388,17 +2714,20 @@ std::unique_ptr<ScreenStream> makeScreenCaptureKitStream();
 #include "ScreenCaptureKitStream.h"
 
 #include <QDebug>
-#include <QMetaObject>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QObject>
 
+#include <memory>
+#include <type_traits>
 #include <utility>
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreMedia/CoreMedia.h>
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+
+#include "OwnerGate.h"
 
 /** Receives ScreenCaptureKit's samples on its own queue and forwards plain values to blocks. */
 @interface FarsideStreamOutput : NSObject <SCStreamOutput, SCStreamDelegate>
@@ -2451,10 +2780,33 @@ struct Mailbox {
     }
 };
 
+/** A retained pixel buffer that releases itself wherever its last copy dies (a posted lambda that never runs still lets go). */
+using Picture = std::shared_ptr<std::remove_pointer_t<CVPixelBufferRef>>;
+Picture retained(CVPixelBufferRef image)
+{
+    if (!image) return {};
+    CVPixelBufferRetain(image);
+    return Picture(image, [](CVPixelBufferRef buffer) { CVPixelBufferRelease(buffer); });
+}
+
+/**
+ * Lifetime rule: the blocks below run on ScreenCaptureKit's threads, possibly after this object is gone, so a block never
+ * dereferences `this`. A block holds only the OwnerGate, the shared `alive` flag, the mailbox and copies of plain values, all of
+ * which outlive the stream, and reaches the stream only through gate->post(), which refuses once stop() detached the gate.
+ * `this` is copied into the posted lambda but used only when that lambda runs on the main thread, and Qt drops a lambda that
+ * was posted to an object destroyed before it ran.
+ *
+ * Teardown order (stop(), also from the destructor): 1. detach the gate, so no block can reach the object any more; 2. stop the
+ * ScreenCaptureKit stream; 3. keep the stream, the delegate and the queue alive until the stop completed and the serial queue
+ * ran every block it had already accepted; only then do they go (ARC).
+ */
 class SckStream final : public QObject, public ScreenStream
 {
 public:
-    SckStream() = default;
+    SckStream()
+        : m_gate(std::make_shared<OwnerGate>(this))
+    {
+    }
     ~SckStream() override { stop(); }
 
     void start(int frameRate, Events events) override
@@ -2462,8 +2814,9 @@ public:
         m_events = std::move(events);
         m_alive = std::make_shared<bool>(true);
         const auto alive = m_alive;
+        const auto gate = m_gate;
         [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
-            QMetaObject::invokeMethod(this, [this, alive, frameRate, content, error] {
+            gate->post([this, alive, frameRate, content, error] {
                 if (!*alive) return;
                 if (!content || content.displays.count == 0) {
                     const bool denied = error && isPermissionError(error);
@@ -2471,19 +2824,29 @@ public:
                     return;
                 }
                 open(content, frameRate);
-            }, Qt::QueuedConnection);
+            });
         }];
     }
 
     void stop() override
     {
+        m_gate->detach(); // 1
         if (m_alive) *m_alive = false;
         if (m_stream) {
             SCStream *stream = m_stream;
-            m_stream = nil;
-            [stream stopCaptureWithCompletionHandler:^(NSError *) {}];
+            FarsideStreamOutput *output = m_output;
+            dispatch_queue_t queue = m_queue;
+            [stream stopCaptureWithCompletionHandler:^(NSError *) { // 2
+                // 3: this block runs after every block the serial queue had accepted; only then are the three released.
+                dispatch_async(queue, ^{
+                    (void)stream;
+                    (void)output;
+                });
+            }];
         }
+        m_stream = nil;
         m_output = nil;
+        m_queue = nil;
     }
 
     void snapshot(Snapshot done) override
@@ -2493,17 +2856,15 @@ public:
             return;
         }
         const auto alive = m_alive;
+        const auto gate = m_gate;
         const FrameSource::Geometry geometry = m_geometry;
         [SCScreenshotManager captureSampleBufferWithFilter:m_filter configuration:m_configuration completionHandler:^(CMSampleBufferRef sample, NSError *error) {
-            CVPixelBufferRef image = sample ? CMSampleBufferGetImageBuffer(sample) : nullptr;
-            if (image) CVPixelBufferRetain(image);
-            QMetaObject::invokeMethod(this, [alive, image, geometry, done, error] {
-                if (*alive) {
-                    if (!image && error) qInfo().noquote() << "Screen snapshot failed:" << describe(error);
-                    done(image, geometry);
-                }
-                if (image) CVPixelBufferRelease(image);
-            }, Qt::QueuedConnection);
+            const Picture image = retained(sample ? CMSampleBufferGetImageBuffer(sample) : nullptr);
+            gate->post([alive, image, geometry, done, error] {
+                if (!*alive) return;
+                if (!image && error) qInfo().noquote() << "Screen snapshot failed:" << describe(error);
+                done(image.get(), geometry);
+            });
         }];
     }
 
@@ -2538,6 +2899,7 @@ private:
 
         auto mailbox = std::make_shared<Mailbox>();
         const auto alive = m_alive;
+        const auto gate = m_gate;
         const FrameSource::Geometry geometry = m_geometry;
         FarsideStreamOutput *output = [FarsideStreamOutput new];
         output.onSample = ^(CMSampleBufferRef sample, SCFrameStatus status) {
@@ -2554,7 +2916,7 @@ private:
                 schedule = !std::exchange(mailbox->scheduled, true);
             }
             if (!schedule) return;
-            QMetaObject::invokeMethod(this, [this, alive, mailbox, geometry] {
+            gate->post([this, alive, mailbox, geometry] {
                 CVPixelBufferRef newest = nullptr;
                 {
                     QMutexLocker lock(&mailbox->mutex);
@@ -2566,36 +2928,38 @@ private:
                     if (newest && m_events.frame) m_events.frame(newest, geometry);
                 }
                 if (newest) CVPixelBufferRelease(newest);
-            }, Qt::QueuedConnection);
+            });
         };
         output.onStop = ^(NSError *error) {
-            QMetaObject::invokeMethod(this, [this, alive, reason = describe(error), denied = isPermissionError(error)] {
+            gate->post([this, alive, reason = describe(error), denied = isPermissionError(error)] {
                 if (*alive) fail(reason, denied);
-            }, Qt::QueuedConnection);
+            });
         };
         m_output = output;
 
         SCStream *stream = [[SCStream alloc] initWithFilter:m_filter configuration:m_configuration delegate:output];
         NSError *error = nil;
-        dispatch_queue_t queue = dispatch_queue_create("io.github.westers.farside.capture", DISPATCH_QUEUE_SERIAL);
-        if (![stream addStreamOutput:output type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&error]) {
+        m_queue = dispatch_queue_create("io.github.westers.farside.capture", DISPATCH_QUEUE_SERIAL);
+        if (![stream addStreamOutput:output type:SCStreamOutputTypeScreen sampleHandlerQueue:m_queue error:&error]) {
             fail(describe(error), isPermissionError(error));
             return;
         }
         m_stream = stream;
         [stream startCaptureWithCompletionHandler:^(NSError *startError) {
             if (!startError) return;
-            QMetaObject::invokeMethod(this, [this, alive, reason = describe(startError), denied = isPermissionError(startError)] {
+            gate->post([this, alive, reason = describe(startError), denied = isPermissionError(startError)] {
                 if (*alive) fail(reason, denied);
-            }, Qt::QueuedConnection);
+            });
         }];
     }
 
     Events m_events;
     std::shared_ptr<bool> m_alive;
+    std::shared_ptr<OwnerGate> m_gate;
     FrameSource::Geometry m_geometry;
     SCStream *m_stream = nil;
     FarsideStreamOutput *m_output = nil;
+    dispatch_queue_t m_queue = nil;
     SCContentFilter *m_filter = nil;
     SCStreamConfiguration *m_configuration = nil;
 };
@@ -2704,23 +3068,24 @@ target_link_libraries(KRdpMacCapture PUBLIC KRdpMacWorker Qt6::Core Qt6::Gui
     "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation" "-framework ApplicationServices")
 target_link_libraries(farside-worker PRIVATE KRdpMacCapture)
 ```
+`OwnerGate.h` is header-only (no CMake line). Register its test in `autotests/MacTests.cmake`: `krdp_mac_test(MacOwnerGateTest LINK KRdpMacWorker)`, and add `MacOwnerGateTest` to the `unit` list of `autotests/TestLabels.cmake`.
 
 The project's real flags include `-DQT_NO_KEYWORDS` and `-fno-exceptions`; the `.mm` file uses neither Qt keywords nor C++ exceptions (all files were syntax-checked with those flags). `ScreenCaptureKitStream.mm` must not include Qt headers that use `signals`/`slots`.
 
 - [ ] **Step 5: workermain.** Add `#include "ScreenCaptureKitSource.h"` and choose the source: `capture` (default) -> `std::make_unique<KRdp::ScreenCaptureKitSource>()`, `testpattern` -> `TestPatternSource` as before. The default of `capture` makes a worker started without options real, which is what gate A needs; the unit tests never start `workermain`.
 
-- [ ] **Step 6: Build and run all Mac tests.** Expected: builds and links (frameworks present), all tests pass (none of them starts the screen capture). Then `build/bin/farside-worker.app/Contents/MacOS/farside-worker --help` lists `--source` and `--request-permissions`. Do not run it in capture mode: that would capture the screen (Steve, gate A).
+- [ ] **Step 6: Build and run all Mac tests.** Expected: builds and links (frameworks present), all tests pass including `MacOwnerGateTest` (none of them starts the screen capture). Then `build/bin/farside-worker.app/Contents/MacOS/farside-worker --help` lists `--source` and `--request-permissions`. Do not run it in capture mode or with `--request-permissions`: that would capture the screen or raise prompts (**Steve**, gate A).
 
 - [ ] **Step 7: Commit** (`feat(mac): ScreenCaptureKit stream and source`).
 
-**Risks that only gate A can settle (also in "Gaps and risks"):** whether `Idle` samples arrive for a static screen (D10); whether capturing under the lock screen works from a LaunchAgent with the signed build; `SCStreamConfiguration` pixel size on a Retina display (native pixels are used, `makeGeometry` evens them); whether `CGPreflightScreenCaptureAccess` from a LaunchAgent gives the same answer as ScreenCaptureKit.
+**Risks that only gate A can settle (also in "Gaps and risks"):** whether `Idle` samples arrive for a static screen (D10); whether capturing under the lock screen works from a LaunchAgent with the signed build; `SCStreamConfiguration` pixel size on a Retina display (native pixels are used, `makeGeometry` evens them); whether `CGPreflightScreenCaptureAccess` from a LaunchAgent gives the same answer as ScreenCaptureKit; whether ScreenCaptureKit delivers buffers of exactly the even-ized `configuration.width/height` (Task 5's `encode()` refuses any other size, so native odd-sized buffers would show as repeated "does not fit the encoder" lines and a worker that ends: look there first if G4 shows nothing).
 
 ---
 
 ### Task 7: Three small Console fixes (shared code)
 
 **Files:**
-- Modify: `server/ConsoleHostController.cpp`, `autotests/ConsoleHostLifecycleTest.cpp` (or the existing test file that covers the console-resize handler and `onControlDevice`; search `grep -ln "console-resize" autotests/*.cpp`)
+- Modify: `server/ConsoleHostController.cpp`, `autotests/ConsoleHostControllerTest.cpp` (it holds the console-resize and device-control coverage; test (a), the log line, can sit in `autotests/ConsoleHostLifecycleTest.cpp` next to the connect tests)
 
 **Interfaces:**
 - Consumes: `m_features.topology`, `m_features.devices` (`HostFeatures`, set by `setHostFeatures`). Needs Steve's OK for D8(b),(c),(d).
@@ -2732,7 +3097,7 @@ The project's real flags include `-DQT_NO_KEYWORDS` and `-fno-exceptions`; the `
 - [ ] **Step 3: Implement.**
  (a) `syncControlState` (about line 2641): `if (m_pendingResize) finishResize(u"console control changed during resize"_s);`
  (b) in the `console-resize` handler (line ~1945) after `refuse` is defined: `if (!m_features.topology) { refuse(u"this host cannot resize its screen"_s); return; }`
- (c) `onControlDevice` (line ~2150): build the capabilities as `const auto deviceCapabilities = m_features.devices ? std::optional(CameraAvailability::capabilities(...)) : std::nullopt;` and pass `std::nullopt` to `DeviceControl::checkSupported`. Read `DeviceControl::checkSupported`'s signature first; if it takes capabilities by value rather than `optional`, add an overload or an early `replyTo(connection, LayoutControl::errorRecord(DeviceControl::unsupported()))` using the existing function that builds the "this host cannot switch devices during a session" error (search `grep -n "cannot switch devices" src/*.cpp`).
+ (c) `onControlDevice` (line ~2150): when `!m_features.devices`, pass `std::nullopt` as the capabilities to `DeviceControl::checkSupported(request, capabilities)`; it already takes `const std::optional<LayoutControl::DeviceCapabilities> &` (`src/DeviceControl.h`, line 79) and answers "this host cannot switch devices during a session" for `std::nullopt`, so no overload is needed. With `devices` true the capabilities are built and passed exactly as today.
 
 - [ ] **Step 4: Run the Linux sets** and the Mac build and test. Expected: all pass; on Linux the only difference is the missing log line.
 
@@ -2743,20 +3108,72 @@ The project's real flags include `-DQT_NO_KEYWORDS` and `-fno-exceptions`; the `
 ### Task 8: The client shows the reason (krdp-client repository)
 
 **Files (in `/home/westers/dev/krdp-client`, a different repository and branch; needs Steve's OK, D6):**
-- Modify: `src/ui/SessionModel.h` (near line 713, `m_sessionEndReason`), `src/ui/SessionModelControl.cpp` (line ~1025), `src/ui/App.cpp` (`removeSession`, ~line 1250), `src/ui/ErrorText.cpp`, `autotests/ErrorTextTest.cpp`
+- Modify: `src/ui/SessionModel.h` (near line 713, `m_sessionEndReason`), `src/ui/SessionModelControl.cpp` (line ~1025), `src/ui/App.cpp` (`removeSession`, ~line 1250), `src/ui/ErrorText.h`, `src/ui/ErrorText.cpp`, `autotests/ErrorTextTest.cpp`
 
 **Interfaces:**
-- Consumes: the broker's `session-end{reason, message}` (Task 3). Produces: `SessionModel::sessionEndMessage()`; `ErrorText::describe` text "`<host>` refused the connection: `<message>`." when a message is available for an ERRINFO 0x7 end.
+- Consumes: the broker's `session-end{reason, errorInfo, message}` for `unavailable`, `permission-missing`, `not-owner` (Task 3).
+- Produces: `SessionModel::sessionEndMessage()`; `ErrorText::refusalError(message)`, `ErrorText::refusalFromSessionEnd(reason, message)`, `ErrorText::refusedWithReason(raw)`, `ErrorText::endedForAnotherReason(raw)`; `describe` text "`<host>` refused the connection: `<message>`" (the server's own sentence, no full stop added) with action `reconnect`.
 
-- [ ] **Step 1: Read** `ErrorText.cpp` lines 120 to 180 (`describe`, `serverEndCode`) and the tests in `ErrorTextTest.cpp` to see how `describe` is called (the `message` argument) and how a test builds its input. The existing branch is `serverCode == ErrInfoDenied -> "%1 refused the connection."`.
+How the client already carries a server's reason (read before editing): `describe(raw, host)` is reached from QML through `App::describeError(raw, host)` with only the session's stored error text, so a message cannot be passed to it as an argument. The existing "opened elsewhere" end solves this in `App::removeSession` (App.cpp ~1258): it **rewrites the stored error text** into a shape `ErrorText` recognises (`takenOver()`, `describe()`). Task 8 does the same for refusals. Two more facts from the client code: the not-owner refusal closes with ERRINFO 0x9 (`ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES`), which `AuthFailure` reads as `serverRejected`, after which `removeSession` replaces the text with "The host rejected the user name or password" (App.cpp ~1277 to 1290); and `AuthFailure::Facts::otherReason` (today set only for a takeover) is what keeps a named reason from being read as a wrong password.
 
-- [ ] **Step 2: Failing test** in `autotests/ErrorTextTest.cpp`: `describe` with an ERRINFO-denied error and a reason message "this computer has not given Farside permission for Screen & System Audio Recording: open System Settings > Privacy & Security and switch Farside Worker on" returns text containing both "refused the connection" and "System Settings". Choose the real call shape from the existing tests; if `describe` has no parameter for the reason, add `const QString &reason = {}` as the last parameter (default empty keeps every existing caller and test unchanged).
+- [ ] **Step 1: Read** `ErrorText.cpp` lines 85 to 175 (`serverEndCode`, `takenOver`, `describe`), `App::removeSession` (App.cpp ~1250 to 1330, including `Reconnect::wanted(...)`), `src/core/AuthFailure.h`, and `ErrorTextTest.cpp`.
 
-- [ ] **Step 3: Implement.** (1) `SessionModelControl.cpp` at the `session-end` handler: also `m_sessionEndMessage = record.value("message").toString().left(300);` with an accessor `sessionEndMessage()` beside `sessionEndReason()`. (2) `App::removeSession`: where it builds the error text for a closed session, pass `session->sessionEndMessage()` as `reason`. (3) `ErrorText.cpp`, in the `ErrInfoDenied` branch: `sentence = reason.isEmpty() ? i18nc("%1 a PC's host name", "%1 refused the connection.", host) : i18nc("%1 a PC's host name, %2 the reason", "%1 refused the connection: %2", host, reason);`. The message is the server's own sentence (no secrets); it is shown as text only (`Qt::PlainText`), as other error text is.
+- [ ] **Step 2: Failing tests** in `autotests/ErrorTextTest.cpp` (add `#include "core/AuthFailure.h"`; the test target already has `src` on its include path):
 
-- [ ] **Step 4: Run** the client's `ErrorTextTest` and the whole client unit set offscreen (`QT_QPA_PLATFORM=offscreen`); known baseline failure `VirtualSessionsDialogModelTest` is not new. Expected: all else pass.
+```cpp
+    // Task 8: a host's own refusal sentence reaches the card, whatever ERRINFO closed the connection.
+    void aRefusalCarriesTheServersReason()
+    {
+        const QString message = QStringLiteral("this computer has not given Farside permission for Screen & System Audio Recording: open System Settings > Privacy & Security and switch Farside Worker on");
+        const QString raw = ErrorText::refusalFromSessionEnd(QStringLiteral("permission-missing"), message);
+        QVERIFY(!raw.isEmpty());
+        const auto described = ErrorText::describe(raw, QStringLiteral("mac"));
+        QCOMPARE(described.text, QStringLiteral("mac refused the connection: ") + message);
+        QCOMPARE(described.action, QStringLiteral("reconnect"));
+        const auto again = ErrorText::describe(raw + QStringLiteral(" - reconnecting in 3 s"), QStringLiteral("mac"));
+        QVERIFY(again.text.startsWith(QStringLiteral("mac refused the connection: ")));
+        QVERIFY(again.text.endsWith(QStringLiteral("Reconnecting in 3 seconds…")));
+        QVERIFY(ErrorText::refusedWithReason(raw));
+        QVERIFY(ErrorText::refusedWithReason(raw + QStringLiteral(" - gave up reconnecting")));
+        QVERIFY(ErrorText::endedForAnotherReason(raw));
+    }
 
-- [ ] **Step 5: Commit in the client repository** (branch `mac-refusal-reason`; no push, no version bump; Steve decides the release, about 0.14.4).
+    void onlyRefusalReasonsWithAMessageAreCarried()
+    {
+        for (const QString &reason : {QStringLiteral("unavailable"), QStringLiteral("permission-missing"), QStringLiteral("not-owner")}) {
+            QVERIFY(!ErrorText::refusalFromSessionEnd(reason, QStringLiteral("a sentence")).isEmpty());
+            QVERIFY(ErrorText::refusalFromSessionEnd(reason, QString()).isEmpty());
+        }
+        QVERIFY(ErrorText::refusalFromSessionEnd(QStringLiteral("opened-elsewhere"), QStringLiteral("x")).isEmpty()); // has its own path
+        QVERIFY(ErrorText::refusalFromSessionEnd(QStringLiteral("encoder-failed"), QStringLiteral("x")).isEmpty());
+        // Without a message the old texts are unchanged (a Linux ERRINFO 0x7 end).
+        QCOMPARE(ErrorText::describe(QStringLiteral("server ended the session: x (0x7)"), QStringLiteral("sol")).text, QStringLiteral("sol refused the connection."));
+        QVERIFY(!ErrorText::refusedWithReason(QStringLiteral("server ended the session: x (0x7)")));
+        QVERIFY(!ErrorText::endedForAnotherReason(QStringLiteral("connect failed: x (0x9)")));
+    }
+
+    // The not-owner refusal closes with ERRINFO 0x9, which the engine reports as an authentication rejection.
+    void aNamedRefusalIsNeverAWrongPassword()
+    {
+        AuthFailure::Facts facts;
+        facts.serverRejected = true;
+        facts.endedByServer = true;
+        facts.otherReason = ErrorText::endedForAnotherReason(ErrorText::refusalError(QStringLiteral("only the user who is signed in at this computer may connect")));
+        QVERIFY(AuthFailure::classify(facts) == AuthFailure::Verdict::None);
+        facts.otherReason = ErrorText::endedForAnotherReason(QStringLiteral("connect failed: x (0x9)"));
+        QVERIFY(AuthFailure::classify(facts) == AuthFailure::Verdict::Rejected); // a real wrong password still is one
+    }
+```
+
+- [ ] **Step 3: Implement.**
+ 1. `SessionModel.h`: `QString sessionEndMessage() const { return m_sessionEndMessage; }` beside `sessionEndReason()`, member `QString m_sessionEndMessage;`. `SessionModelControl.cpp`, `session-end` handler: `m_sessionEndMessage = record.value(QLatin1String("message")).toString().left(300);`.
+ 2. `ErrorText.h/.cpp`, in the namespace: a file-local `RefusedPrefix` = `"server refused the connection: "`; `QString refusalError(const QString &message)` (prefix + message); `QString refusalFromSessionEnd(const QString &reason, const QString &message)` (returns `refusalError(message.trimmed())` when `reason` is `unavailable`, `permission-missing` or `not-owner` and the trimmed message is not empty, else an empty string); `bool refusedWithReason(const QString &raw)` (`stripReconnectSuffix(raw).startsWith(RefusedPrefix)`); `bool endedForAnotherReason(const QString &raw)` (`takenOver(raw) || refusedWithReason(raw)`). In `describe()`, make the first branch of the sentence chain `if (core.startsWith(RefusedPrefix)) { sentence = i18nc("%1 a PC's host name, %2 the reason the host gave in its own words", "%1 refused the connection: %2", host, core.mid(RefusedPrefix.size())); out.action = QStringLiteral("reconnect"); } else if (serverCode == ErrInfoOtherConnection) {` (the existing first `if` becomes `else if`).
+ 3. `App::removeSession`: after the opened-elsewhere block add `else if (const QString refusal = ErrorText::refusalFromSessionEnd(session->sessionEndReason(), session->sessionEndMessage()); !refusal.isEmpty()) { error = refusal; }` (same comment style: the host said why before closing). Change `facts.otherReason = ErrorText::takenOver(error);` to `facts.otherReason = ErrorText::endedForAnotherReason(error);`, and add `const bool refused = ErrorText::refusedWithReason(error);` beside `takenOver`, passing `authVerdict != AuthFailure::Verdict::None || refused` where `Reconnect::wanted(...)` now gets `authVerdict != AuthFailure::Verdict::None`: a host's explicit refusal is not retried every few seconds (the card offers Reconnect; before this change a not-owner refusal counted as a rejected login and was not retried either). Steve may drop the `|| refused` if he wants retries.
+ 4. The card shows `text` as plain text like all error text: check with `grep -rn describeError src/qml` that the element showing it has `textFormat: Text.PlainText` (or is not rich text); if it is auto-detected, set it.
+
+- [ ] **Step 4: Run** the client's `ErrorTextTest`, `AuthFailureTest` and the whole client unit set offscreen (`QT_QPA_PLATFORM=offscreen`); known baseline failure `VirtualSessionsDialogModelTest` is not new. Expected: all else pass.
+
+- [ ] **Step 5: Commit in the client repository** (branch `mac-refusal-reason` off `main`; no push, no version bump; no build is installed anywhere by an agent: Steve decides the release, about 0.14.4, and any install on Hal or Buzz).
 
 **What stays untested:** a real Mac refusal rendered in the GUI (live G7). The server side works without this task: the reason then stays in the broker log.
 
@@ -2768,7 +3185,7 @@ The project's real flags include `-DQT_NO_KEYWORDS` and `-fno-exceptions`; the `
 - Create: `scripts/mac/farside-agent.sh`, `scripts/mac/worker.agent.plist.in`, `scripts/mac/grant.agent.plist.in`
 
 **Interfaces:**
-- Produces: `farside-agent.sh render|status|load|unload|grant [--worker PATH]`. `render` and `status` are safe for an agent (they read and write only under `~/dev/farside-spike/m2/`); `load`, `unload`, `grant` call `launchctl` and are **Steve only**.
+- Produces: `farside-agent.sh render|status|load|unload|grant` (the worker bundle comes from `FARSIDE_WORKER`, default `~/dev/farside-spike/m2/build/bin/farside-worker.app`). `render` and `status` are safe for an agent (they write only under `~/dev/farside-spike/m2/`; `status` runs `launchctl print`, which reads and loads nothing); `load`, `unload` and `grant` call `launchctl bootstrap/bootout` and are **Steve only**, run as `~/dev/farside-spike/m2/src/scripts/mac/farside-agent.sh <verb>`.
 
 - [ ] **Step 1: Plist templates.** `scripts/mac/worker.agent.plist.in`:
 
@@ -2796,7 +3213,7 @@ The project's real flags include `-DQT_NO_KEYWORDS` and `-fno-exceptions`; the `
 </plist>
 ```
 
-`scripts/mac/grant.agent.plist.in` is the same with `Label` `io.github.westers.farside.worker.grant`, `ProgramArguments` extended by `<string>--request-permissions</string>`, `RunAtLoad` true, **`KeepAlive` false**, and log file `@LOGDIR@/grant.log`.
+`scripts/mac/grant.agent.plist.in` is the same with `Label` `io.github.westers.farside.worker.grant`, `ProgramArguments` extended by `<string>--request-permissions</string>` (the worker asks for ONE permission per run, Screen Recording first: Task 4 step 5), `RunAtLoad` true, **`KeepAlive` false**, and log file `@LOGDIR@/grant.log`.
 
 - [ ] **Step 2: The script.**
 
@@ -2809,7 +3226,7 @@ The project's real flags include `-DQT_NO_KEYWORDS` and `-fno-exceptions`; the `
 #   status   shows what launchd knows and the tail of the logs                (safe for an agent)
 #   load     STEVE: launchctl bootstrap gui/$UID worker plist
 #   unload   STEVE: launchctl bootout   gui/$UID/<label>
-#   grant    STEVE: runs the one-shot permission request as the worker (the prompts name Farside Worker, not Terminal)
+#   grant    STEVE: one-shot permission request as the worker, ONE permission per run (Screen Recording first); run it again for the next one (the prompts name Farside Worker, not Terminal)
 set -euo pipefail
 
 BASE="$HOME/dev/farside-spike/m2"
@@ -2847,12 +3264,12 @@ case "${1:-}" in
     unload) launchctl bootout "$DOMAIN/$WORKER_LABEL" ;;
     grant)  render; launchctl bootout "$DOMAIN/$GRANT_LABEL" 2>/dev/null || true
             launchctl bootstrap "$DOMAIN" "$AGENTS/$GRANT_LABEL.plist"
-            echo "Watch System Settings > Privacy & Security; log: $LOGS/grant.log" ;;
+            echo "One permission per run. Watch System Settings > Privacy & Security; log: $LOGS/grant.log. Run grant again when its last line says to, until it says: grant: all allowed" ;;
     *) echo "usage: $0 render|status|load|unload|grant" >&2; exit 2 ;;
 esac
 ```
 
-- [ ] **Step 3: Check.** `bash -n scripts/mac/farside-agent.sh && chmod 755 scripts/mac/farside-agent.sh`. On the Mac (after sync), the agent runs `FARSIDE_WORKER=$HOME/dev/farside-spike/m2/build/bin/farside-worker.app scripts/mac/farside-agent.sh render` and then `plutil -lint` on both files (done by the script). Expected: `OK` twice; two files in `~/dev/farside-spike/m2/agent/`. The agent does not run `load`, `unload` or `grant`.
+- [ ] **Step 3: Check.** `bash -n scripts/mac/farside-agent.sh && chmod 755 scripts/mac/farside-agent.sh`. On the Mac (after sync), the agent runs `FARSIDE_WORKER=$HOME/dev/farside-spike/m2/build/bin/farside-worker.app scripts/mac/farside-agent.sh render` and then `plutil -lint` on both files (done by the script). Expected: `OK` twice; two files in `~/dev/farside-spike/m2/agent/`. The agent does not run `load`, `unload` or `grant`; `status` only runs `launchctl print`, which reads and loads nothing.
 
 - [ ] **Step 4: Commit** (`feat(mac): hand-loaded LaunchAgent scripts for the live test`).
 
@@ -2860,22 +3277,26 @@ esac
 
 ### Task 10: Live gate A (with Steve)
 
-This task has no code. Steve must be at the Mac for G2, G7, G10; the rest he can run from Hal and Mac ssh. The agent prepares each step, Steve runs those marked **Steve**, and the agent records results in `/home/westers/dev/farside/evidence/2026-12-09-macos-2b-i/live-results.md`. Pass criteria are written before the run.
+This task has no code. Steve must be at the Mac for G2, G7, G10; the rest he can run from Hal and Mac ssh. The agent prepares each step, **Steve** runs those marked **Steve** with the exact commands given (the agent never runs them; see Global Constraints), and the agent records results in `/home/westers/dev/farside/evidence/2026-12-09-macos-2b-i/live-results.md`. Pass criteria are written before the run. In this task `$FA` is `~/dev/farside-spike/m2/src/scripts/mac/farside-agent.sh`, `$B` is `~/dev/farside-spike/m2/build/bin`, the worker agent's label is `io.github.westers.farside.worker.test` and the launchd domain is `gui/$(id -u)`.
 
-Preconditions: Tasks 1 to 9 committed and unit-green on Mac and Linux; the signed build in `~/dev/farside-spike/m2/build`; the keychain unlocked by Steve (it has no auto-lock, so it stays unlocked for the session).
+Preconditions: Tasks 1 to 9 committed and unit-green on Mac and Linux; the signed build in `~/dev/farside-spike/m2/build`; the keychain unlocked by Steve (it has no auto-lock, so it stays unlocked for the session; Task 1 step 9).
 
-- [ ] **G1 build, sign, record the requirement.** Mac: build with the identity (Task 1 step 9). Record `codesign -d -r- build/bin/farside-worker.app` and `codesign -dv --verbose=4 build/bin/farside-console-host`. Pass: the requirement contains `certificate leaf`, not `cdhash`.
-- [ ] **G2 Steve, permission grant.** `scripts/mac/farside-agent.sh grant`. Steve switches **Farside Worker** on under Privacy & Security > Screen & System Audio Recording first, then Accessibility (D5), and confirms the log `grant.log` ends with both "allowed". Pass: `grant.log` shows both allowed; `launchctl bootout gui/501/io.github.westers.farside.worker.grant` (Steve) removes the one-shot.
-- [ ] **G3 Steve, start the broker.** `sudo ~/dev/farside-spike/m2/build/bin/farside-console-host --address 192.168.48.20 --certificate-directory /private/var/root/farside-test --worker ~/dev/farside-spike/m2/build/bin/farside-worker.app` (the exact option names are in 2a's live-test notes; use those), then `scripts/mac/farside-agent.sh load`. Pass: the broker log prints `Worker requirement: ... certificate leaf ...` and no ad hoc warning; `status` shows the worker running.
-- [ ] **G4 connect from Hal** with the `mac` profile (Hal client; Steve connects, the Mac is a test machine so no Hal rule applies to the server side; the client runs on Hal as a user app, which Steve starts). Pass: Steve sees the Mac's real desktop within 3 s, and moving the Mac's own mouse shows a pointer in the picture (D2).
-- [ ] **G5 static screen 60 s.** Leave the desktop untouched for 60 s. Pass: `worker.log` has no `restarting` lines for stall; Steve sees no freeze when he then moves the pointer.
-- [ ] **G6 reconnect.** Disconnect, reconnect. Pass: the picture is there at once without moving anything (resend).
-- [ ] **G7 Steve, permission revoked.** Switch Screen Recording off for Farside Worker in System Settings (macOS may ask to quit the worker), then connect. Pass: the client shows "mac refused the connection: this computer has not given Farside permission for Screen & System Audio Recording ..." (needs Task 8 on the Hal client; without it the broker log shows the reason and the client shows the standard text). Then switch it on again and restart the worker (`launchctl kickstart -k gui/501/io.github.westers.farside.worker.test`, Steve).
-- [ ] **G8 SIGTERM.** Steve: `launchctl kill SIGTERM gui/501/io.github.westers.farside.worker.test`. Pass: the worker exits with code 0 in `worker.log`, launchd restarts it within 3 s, a connected client reconnects or is refused with a message, no key stays pressed.
-- [ ] **G9 optional display change.** Steve changes the resolution once. Pass: picture resumes within 3 s at the new size with no worker restart.
-- [ ] **G10 Steve, lock screen visible.** From Hal ssh to the Mac: `caffeinate -d &` then Steve locks the Mac (Control-Command-Q). Pass: the client shows the lock screen. (Typing is 2b-ii.) Stop `caffeinate` afterwards.
-- [ ] **G11 rebuild keeps permissions.** The agent rebuilds the worker (touch one source) with the same identity, Steve restarts the agent. Pass: no new permission prompt and capture works.
-- [ ] **G12 cleanup.** Steve: `farside-agent.sh unload`, stop the broker (Ctrl-C), the signing keychain is left unlocked (no auto-lock, Steve's decision); Steve may lock it by hand (`security lock-keychain ~/Library/Keychains/farside-signing.keychain-db`). The agent removes nothing it did not create; scratch folders under `~/dev/farside-spike/m2/` stay as the working tree. Check `/Library/Logs/DiagnosticReports` and `~/Library/Logs/DiagnosticReports` for new Farside crash reports and list them.
+- [ ] **G1 build, sign, record the requirement (agent, read-only).** Build with the identity (Task 1 step 9). Record `codesign -d -r- $B/farside-worker.app`, `codesign -dv --verbose=4 $B/farside-console-host` and `codesign --verify --strict --verbose=2 $B/farside-worker.app $B/farside-console-host`. Pass: the worker's requirement contains `certificate leaf`, not `cdhash`; both verifications exit 0.
+- [ ] **G2 Steve, permission grant: two permissions, three runs.** Screen Recording applies only to a process started after the switch, so one grant run asks for one permission and exits (D5). Steve runs `$FA grant` and watches `~/dev/farside-spike/m2/logs/grant.log`:
+  1. Run 1: the log shows `Screen & System Audio Recording: missing`, `Accessibility: missing` and `grant: asked for Screen & System Audio Recording ...`. Steve switches **Farside Worker** on under Privacy & Security > Screen & System Audio Recording (macOS may offer to quit and reopen the app: allow).
+  2. Run 2, `$FA grant` again: the log shows `Screen & System Audio Recording: allowed` and `grant: asked for Accessibility ...`. Steve switches Farside Worker on under Accessibility.
+  3. Run 3, `$FA grant` again: the log ends with `grant: all allowed`.
+  Pass: run 3's log shows both permissions `allowed` and the last line `grant: all allowed`. Then Steve: `launchctl bootout gui/$(id -u)/io.github.westers.farside.worker.grant` removes the one-shot.
+- [ ] **G3 Steve, start the broker and the worker agent.** Terminal 1, the options of 2a's `LIVE-TEST.md` (`/home/westers/dev/farside/evidence/2026-12-08-macos-2a/LIVE-TEST.md`; `--address` is required): `export B=$HOME/dev/farside-spike/m2/build/bin; sudo "$B/farside-console-host" --worker "$B/farside-worker.app" --certificate /private/var/root/farside-test/server.crt --certificate-key /private/var/root/farside-test/server.key --address 192.168.48.20` (the files from 2a are still there, or the broker makes them as 2a's notes say). Terminal 2: `$FA load`. Pass: the broker log prints `Worker requirement: ... certificate leaf ...` and no ad hoc warning; `$FA status` (the agent may run it) shows the worker running.
+- [ ] **G4 Steve connects from Hal** with the `mac` profile (Steve starts the Hal client himself; the Mac is a test machine, so no Hal rule applies to the server side). Pass: Steve sees the Mac's real desktop within 3 s, and moving the Mac's own mouse shows a pointer in the picture (D2). If nothing is shown, the first thing to read in `worker.log` is a "does not fit the encoder" line (Gaps and risks 10).
+- [ ] **G5 static screen 60 s.** Leave the desktop untouched for 60 s. Pass: `worker.log` has no `Screen capture restarts:` line and no `Screen capture sent nothing for` line in that time; Steve sees no freeze when he then moves the pointer.
+- [ ] **G6 reconnect.** Steve disconnects and reconnects. Pass: the picture is there at once without moving anything (resend).
+- [ ] **G7 Steve, permission revoked.** Steve switches Screen Recording off for Farside Worker in System Settings (macOS may ask to quit the worker), then connects. Pass: the client shows "mac refused the connection: this computer has not given Farside permission for Screen & System Audio Recording ..." (needs Task 8 in the Hal client; whether such a client is built and installed on Hal is Steve's decision alone, agents install nothing; without it the broker log shows the reason and the client shows its standard text). Then he switches it on again and restarts the worker: `launchctl kickstart -k gui/$(id -u)/io.github.westers.farside.worker.test`.
+- [ ] **G8 SIGTERM.** Steve: `launchctl kill SIGTERM gui/$(id -u)/io.github.westers.farside.worker.test`. Pass: the worker exits with code 0 in `worker.log`, launchd restarts it within 3 s, a connected client reconnects or is refused with a message, no key stays pressed.
+- [ ] **G9 optional display change.** Steve changes the resolution once. Pass: picture resumes within 3 s at the new size with no worker restart (`worker.log` shows one `Screen capture restarts:` line).
+- [ ] **G10 Steve, lock screen visible.** Steve, in a second terminal at the Mac: `caffeinate -d -t 900` (keeps the display awake, ends by itself after 15 minutes), then locks the Mac with Control-Command-Q. Pass: the client shows the lock screen. (Typing is 2b-ii.)
+- [ ] **G11 rebuild keeps permissions.** Steve runs `$FA unload` first (a rebuild replaces the bundle under a running worker); the agent rebuilds the worker (touch one source) with the same identity; Steve runs `$FA load`. Pass: no new permission prompt and capture works.
+- [ ] **G12 cleanup, Steve.** `$FA unload`; `launchctl bootout gui/$(id -u)/io.github.westers.farside.worker.grant` (if still loaded); Ctrl-C the broker; the signing keychain stays unlocked (no auto-lock, Steve's decision), and he may lock it by hand: `security lock-keychain ~/Library/Keychains/farside-signing.keychain-db`. The agent removes nothing it did not create; scratch folders under `~/dev/farside-spike/m2/` stay as the working tree. The agent checks `/Library/Logs/DiagnosticReports` and `~/Library/Logs/DiagnosticReports` (read-only) for new Farside crash reports and lists them.
 
 If any pass criterion fails: stop and report with the log excerpts (no keys, no passwords); do not retry with different permissions or trust settings.
 
@@ -2950,4 +3371,8 @@ Written in full after gate A passes, with its findings. The tasks, in order:
 7. Task 8 is a client release; Task 3 and Task 7 change Linux log lines or timing (250 ms close delay, one extra `session-end` record): both need Steve's OK before starting (D8).
 8. Whether a worker that exits when a permission is missing, restarted by launchd every second, floods the log; `ThrottleInterval 1` plus the one-line message makes about one line per second: acceptable for a test, plan 3 must use a longer throttle.
 9. The `Idle`/stall timing constants (5 s, 1 s initial snapshot) are guesses until gate A.
+10. Whether ScreenCaptureKit delivers buffers of exactly the even-ized size that was configured (`makeGeometry`). `VtEncoder::encode()` refuses any other size, so native odd-sized buffers would show as repeated "does not fit the encoder" lines and a worker that ends. Read `worker.log` for that first if G4 shows nothing.
+11. Keychain unlock is per login session: signing from the agent's ssh session may need Steve to unlock from that session or to run the signed build himself (Task 1 step 9).
+12. The broker is signed without the hardened runtime (it loads Homebrew Qt, and `disable-library-validation` is justified for the worker only); experiment E4 records what the runtime would do. If Steve wants the broker hardened, D1 must say so and the root-process loading risk (spec 5) must be re-judged.
+13. A refusal that carries a message is no longer retried automatically by the client (Task 8): retrying every few seconds cannot change a host's decision, and the card offers Reconnect. Steve may reverse that.
 
