@@ -90,6 +90,18 @@ int main(int argc, char **argv)
     server.setStandardClientMedia(false);
 
     const QString workerPath = parser.value(workerOption);
+    {
+        QString error;
+        const QString requirement = KRdp::PeerCodeCheck::designatedRequirement(workerPath, &error);
+        if (requirement.isEmpty()) {
+            qCritical().noquote() << "The worker at" << workerPath << "is not signed:" << error;
+            return 1;
+        }
+        qInfo().noquote() << "Worker requirement:" << requirement;
+        if (requirement.contains(QLatin1String("cdhash"))) {
+            qWarning() << "The worker is signed ad hoc: every rebuild loses its macOS permissions. Sign with scripts/mac/make-signing-identity.sh";
+        }
+    }
     KRdp::MacWorkerGate gate(parser.value(runtimeOption), 0, [workerPath](const KRdp::PeerCodeCheck::Peer &peer, QString *why) {
         return KRdp::PeerCodeCheck::matches(peer, workerPath, true, why);
     });

@@ -50,6 +50,8 @@ if(TARGET krdpctl-probe)
 endif()
 
 krdp_mac_test(MacPeerCodeCheckTest LINK KRdpMacHost)
+# Not a bundle: a static check of a bundle also validates its (unsealed) Info.plist and fails, status -67056.
+set_target_properties(MacPeerCodeCheckTest PROPERTIES MACOSX_BUNDLE OFF)
 krdp_mac_test(MacWorkerGateTest LINK KRdpMacHost KRdpMacWorker Qt6::Gui Qt6::Network)
 
 krdp_mac_test(MacPeerCodeCheckHardenedTest LINK KRdpMacHost)
@@ -57,6 +59,7 @@ set_target_properties(MacPeerCodeCheckHardenedTest PROPERTIES MACOSX_BUNDLE OFF)
 add_custom_command(TARGET MacPeerCodeCheckHardenedTest POST_BUILD
     COMMAND codesign -f -s - -o runtime --entitlements ${CMAKE_CURRENT_SOURCE_DIR}/mac-hardened-test.entitlements $<TARGET_FILE:MacPeerCodeCheckHardenedTest>
     VERBATIM)
+krdp_mac_test(MacPeerCodeCheckIdentityTest LINK KRdpMacHost)
 
 krdp_mac_test(MacConsoleSeatTest LINK KRdpMacHost)
 

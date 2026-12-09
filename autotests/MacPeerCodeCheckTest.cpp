@@ -48,6 +48,27 @@ private Q_SLOTS:
         ::close(pair.client);
     }
 
+    // This test binary is only linker-signed (ad hoc): its requirement is its exact hash.
+    void anAdHocProgramsRequirementIsItsHash()
+    {
+        QString error;
+        const QString requirement = PeerCodeCheck::designatedRequirement(QCoreApplication::applicationFilePath(), &error);
+        QVERIFY2(!requirement.isEmpty(), qPrintable(error));
+        QVERIFY2(requirement.contains(QStringLiteral("cdhash")), qPrintable(requirement));
+        QVERIFY(PeerCodeCheck::designatedRequirement(QStringLiteral("/nonexistent/program"), &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
+    void aStaticCheckComparesAProgramWithAReference()
+    {
+        QString error;
+        const QString self = QCoreApplication::applicationFilePath();
+        QVERIFY2(PeerCodeCheck::staticMatches(self, self, &error), qPrintable(error));
+        QVERIFY(!PeerCodeCheck::staticMatches(QStringLiteral("/bin/ls"), self, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!PeerCodeCheck::staticMatches(self, QStringLiteral("/nonexistent/program"), &error));
+    }
+
     void notASocketHasNoPeer()
     {
         QVERIFY(!PeerCodeCheck::peerOf(-1));

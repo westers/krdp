@@ -26,4 +26,10 @@ std::optional<Peer> peerOf(int socket);
  * DYLD_ environment variables). False with \a error set otherwise.
  */
 bool matches(const Peer &peer, const QString &referencePath, bool requireHardenedRuntime, QString *error);
+
+/** The designated requirement of the signed code at \a path, as text. Empty, with \a error set, when unsigned or unreadable. */
+QString designatedRequirement(const QString &path, QString *error);
+
+/** True when the code at \a candidatePath satisfies the designated requirement of the code at \a referencePath (a static check of the files). */
+bool staticMatches(const QString &candidatePath, const QString &referencePath, QString *error);
 }

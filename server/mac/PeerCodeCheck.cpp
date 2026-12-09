@@ -28,6 +28,25 @@ bool fail(QString *error, const QString &what, OSStatus status)
     if (error) *error = QStringLiteral("%1 (status %2)").arg(what).arg(int(status));
     return false;
 }
+
+/** The static code at \a path (released by its Ref). */
+bool staticCodeAt(const QString &path, Ref<SecStaticCodeRef> &code, QString *error)
+{
+    const QByteArray encoded = QFile::encodeName(path);
+    Ref<CFURLRef> url{CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8 *>(encoded.constData()), encoded.size(), false)};
+    const OSStatus status = url.value ? SecStaticCodeCreateWithPath(url.value, kSecCSDefaultFlags, &code.value) : errSecParam;
+    if (status != errSecSuccess) return fail(error, QStringLiteral("cannot read the signature of %1").arg(path), status);
+    return true;
+}
+
+/** The static code at \a path and its designated requirement. */
+bool requirementOf(const QString &path, Ref<SecStaticCodeRef> &code, Ref<SecRequirementRef> &requirement, QString *error)
+{
+    if (!staticCodeAt(path, code, error)) return false;
+    const OSStatus status = SecCodeCopyDesignatedRequirement(code.value, kSecCSDefaultFlags, &requirement.value);
+    if (status != errSecSuccess) return fail(error, QStringLiteral("%1 is not signed").arg(path), status);
+    return true;
+}
 }
 
 std::optional<Peer> peerOf(int socket)
@@ -46,14 +65,10 @@ std::optional<Peer> peerOf(int socket)
 
 bool matches(const Peer &peer, const QString &referencePath, bool requireHardenedRuntime, QString *error)
 {
-    const QByteArray path = QFile::encodeName(referencePath);
-    Ref<CFURLRef> url{CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8 *>(path.constData()), path.size(), false)};
     Ref<SecStaticCodeRef> reference;
-    OSStatus status = url.value ? SecStaticCodeCreateWithPath(url.value, kSecCSDefaultFlags, &reference.value) : errSecParam;
-    if (status != errSecSuccess) return fail(error, QStringLiteral("cannot read the signature of %1").arg(referencePath), status);
     Ref<SecRequirementRef> requirement;
-    status = SecCodeCopyDesignatedRequirement(reference.value, kSecCSDefaultFlags, &requirement.value);
-    if (status != errSecSuccess) return fail(error, QStringLiteral("%1 is not signed").arg(referencePath), status);
+    if (!requirementOf(referencePath, reference, requirement, error)) return false;
+    OSStatus status = errSecSuccess;
 
     Ref<CFDataRef> token{CFDataCreate(nullptr, reinterpret_cast<const UInt8 *>(peer.auditToken.constData()), peer.auditToken.size())};
     const void *keys[] = {kSecGuestAttributeAudit};
@@ -76,6 +91,32 @@ bool matches(const Peer &peer, const QString &referencePath, bool requireHardene
             return fail(error, QStringLiteral("the connecting program does not use the hardened runtime"), errSecCSReqFailed);
         }
     }
+    return true;
+}
+
+QString designatedRequirement(const QString &path, QString *error)
+{
+    Ref<SecStaticCodeRef> code;
+    Ref<SecRequirementRef> requirement;
+    if (!requirementOf(path, code, requirement, error)) return {};
+    Ref<CFStringRef> text;
+    const OSStatus status = SecRequirementCopyString(requirement.value, kSecCSDefaultFlags, &text.value);
+    if (status != errSecSuccess || !text.value) {
+        fail(error, QStringLiteral("cannot print the requirement of %1").arg(path), status);
+        return {};
+    }
+    return QString::fromCFString(text.value);
+}
+
+bool staticMatches(const QString &candidatePath, const QString &referencePath, QString *error)
+{
+    Ref<SecStaticCodeRef> reference;
+    Ref<SecRequirementRef> requirement;
+    if (!requirementOf(referencePath, reference, requirement, error)) return false;
+    Ref<SecStaticCodeRef> candidate;
+    if (!staticCodeAt(candidatePath, candidate, error)) return false;
+    const OSStatus status = SecStaticCodeCheckValidity(candidate.value, kSecCSDefaultFlags, requirement.value);
+    if (status != errSecSuccess) return fail(error, QStringLiteral("%1 does not satisfy the requirement of %2").arg(candidatePath, referencePath), status);
     return true;
 }
 }

@@ -42,11 +42,21 @@ target_link_libraries(KRdpMacWorker PUBLIC KRdp "-framework CoreFoundation" "-fr
 target_sources(KRdpMacWorker PRIVATE MacWorker.cpp)
 target_link_libraries(KRdpMacWorker PUBLIC Qt6::Gui Qt6::Network)
 
-set(FARSIDE_CODESIGN_IDENTITY "-" CACHE STRING "codesign identity of the capture worker (- = ad hoc)")
+set(FARSIDE_CODESIGN_IDENTITY "-" CACHE STRING "codesign identity of the broker and the capture worker (- = ad hoc, loses permissions at every rebuild)")
+set(FARSIDE_CODESIGN_KEYCHAIN "" CACHE FILEPATH "keychain that holds the identity (empty = the default search list)")
+set(_farside_sign --force --sign "${FARSIDE_CODESIGN_IDENTITY}")
+if(FARSIDE_CODESIGN_KEYCHAIN)
+    list(APPEND _farside_sign --keychain "${FARSIDE_CODESIGN_KEYCHAIN}")
+endif()
 add_executable(farside-worker MACOSX_BUNDLE workermain.cpp)
 target_link_libraries(farside-worker PRIVATE KRdpMacWorker KRdp Qt6::Core)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
 add_custom_command(TARGET farside-worker POST_BUILD
-    COMMAND codesign --force --sign "${FARSIDE_CODESIGN_IDENTITY}" --options runtime
+    COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.worker --options runtime
             --entitlements ${CMAKE_CURRENT_SOURCE_DIR}/worker.entitlements $<TARGET_BUNDLE_DIR:farside-worker>
+    VERBATIM)
+# The broker: identity and identifier only. No hardened runtime and no entitlements (it loads Homebrew's Qt, and a root
+# process with disable-library-validation would be the risk spec 5 rules out).
+add_custom_command(TARGET farside-console-host POST_BUILD
+    COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.console-host $<TARGET_FILE:farside-console-host>
     VERBATIM)
