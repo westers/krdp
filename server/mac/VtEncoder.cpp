@@ -7,6 +7,7 @@
 #include <CoreMedia/CoreMedia.h>
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 namespace KRdp
@@ -22,8 +23,9 @@ bool VtEncoder::isKeyFrameSample(CMSampleBufferRef sample)
     if (!attachments || CFArrayGetCount(attachments) == 0) return true;
     const auto first = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(attachments, 0));
     // The key is present on dependent frames only, but only its value says so: "NotSync = false" is still a sync sample.
-    const auto notSync = static_cast<CFBooleanRef>(CFDictionaryGetValue(first, kCMSampleAttachmentKey_NotSync));
-    return !(notSync && CFBooleanGetValue(notSync));
+    const CFTypeRef notSync = CFDictionaryGetValue(first, kCMSampleAttachmentKey_NotSync);
+    if (!notSync || CFGetTypeID(notSync) != CFBooleanGetTypeID()) return true;
+    return !CFBooleanGetValue(static_cast<CFBooleanRef>(notSync));
 }
 
 QByteArray VtEncoder::toAnnexB(CMSampleBufferRef sample, bool hevc, bool keyFrame)
@@ -56,7 +58,7 @@ QByteArray VtEncoder::toAnnexB(CMSampleBufferRef sample, bool hevc, bool keyFram
         quint32 length = 0;
         for (int i = 0; i < nalHeader; ++i) length = (length << 8) | quint8(data[offset + i]);
         offset += nalHeader;
-        if (qsizetype(length) > data.size() - offset) return {};
+        if (length == 0 || qsizetype(length) > data.size() - offset) return {}; // empty or overlong unit: not what the format says
         result += StartCode;
         result.append(data.constData() + offset, qsizetype(length));
         offset += qsizetype(length);
@@ -172,6 +174,8 @@ bool VtEncoder::encode(CVPixelBufferRef image, qint64 timeUs)
             }
             const bool key = isKeyFrameSample(sample);
             const QByteArray data = toAnnexB(sample, hevc, key);
+            static std::atomic<bool> conversionLogged{false};
+            if (data.isEmpty() && !conversionLogged.exchange(true)) qWarning() << "VideoToolbox produced a sample that is not what its format description says; the picture is dropped";
             output(data, data.isEmpty() ? false : key); // empty data: a sample that could not be converted
         });
     if (options) CFRelease(options);

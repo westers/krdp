@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Steve Westers
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
+#include <atomic>
+
 #include <QElapsedTimer>
 #include <QMutex>
 #include <QTest>
@@ -62,6 +64,7 @@ CMSampleBufferRef makeSample(const QList<QByteArray> &keyFrameNals, int prefix, 
 {
     QList<QByteArray> parameterSets;
     for (const auto &nal : keyFrameNals) {
+        if (nal.isEmpty()) return nullptr;
         const int type = quint8(nal[0]) & 0x1f;
         if (type == 7 || type == 8) parameterSets.append(nal);
         else {
@@ -69,6 +72,7 @@ CMSampleBufferRef makeSample(const QList<QByteArray> &keyFrameNals, int prefix, 
             storage += nal;
         }
     }
+    if (parameterSets.size() < 2) return nullptr; // no SPS and PPS to describe the sample
     const uint8_t *pointers[] = {reinterpret_cast<const uint8_t *>(parameterSets[0].constData()), reinterpret_cast<const uint8_t *>(parameterSets[1].constData())};
     const size_t sizes[] = {size_t(parameterSets[0].size()), size_t(parameterSets[1].size())};
     CMFormatDescriptionRef format = nullptr;
@@ -80,6 +84,25 @@ CMSampleBufferRef makeSample(const QList<QByteArray> &keyFrameNals, int prefix, 
     CMSampleBufferCreateReady(nullptr, block, format, 1, 0, nullptr, 1, &length, &sample);
     CFRelease(block);
     CFRelease(format);
+    return sample;
+}
+
+/** Releases a CoreFoundation object when the test function ends, also when a QVERIFY returns early. */
+struct CfGuard {
+    CFTypeRef ref;
+    ~CfGuard() { if (ref) CFRelease(ref); }
+};
+
+/** A sample over \a storage with the format description of \a like. */
+CMSampleBufferRef sampleOver(const QByteArray &storage, CMSampleBufferRef like)
+{
+    CMBlockBufferRef block = nullptr;
+    CMBlockBufferCreateWithMemoryBlock(nullptr, const_cast<char *>(storage.constData()), size_t(storage.size()), kCFAllocatorNull, nullptr, 0, size_t(storage.size()), 0, &block);
+    if (!block) return nullptr;
+    CMSampleBufferRef sample = nullptr;
+    const size_t length = size_t(storage.size());
+    CMSampleBufferCreateReady(nullptr, block, CMSampleBufferGetFormatDescription(like), 1, 0, nullptr, 1, &length, &sample);
+    CFRelease(block);
     return sample;
 }
 
@@ -154,8 +177,8 @@ private Q_SLOTS:
         QString error;
         QVERIFY2(encoder.open({QSize(640, 480), 30, 80, VideoCodec::Avc420}, [](const QByteArray &, bool) {}, &error), qPrintable(error));
         TestPatternSource wrong(QSize(320, 240));
-        int calls = 0;
-        bool accepted = true;
+        std::atomic<int> calls{0};
+        std::atomic<bool> accepted{true};
         wrong.start(30, [&](CVPixelBufferRef image, const FrameSource::Geometry &) { ++calls; accepted = encoder.encode(image, 0); }, {});
         QTRY_VERIFY_WITH_TIMEOUT(calls > 0, 5000);
         wrong.stop();
@@ -170,6 +193,7 @@ private Q_SLOTS:
             QByteArray storage;
             CMSampleBufferRef sample = makeSample(nals, prefix, storage);
             QVERIFY2(sample, "cannot build a test sample");
+            const CfGuard sampleGuard{sample};
             QByteArray expected;
             for (const auto &nal : nals) expected += QByteArray("\0\0\0\1", 4) + nal;
             QCOMPARE(VtEncoder::toAnnexB(sample, false, true), expected);
@@ -179,28 +203,57 @@ private Q_SLOTS:
                 if (type != 7 && type != 8) withoutSets += QByteArray("\0\0\0\1", 4) + nal;
             }
             QCOMPARE(VtEncoder::toAnnexB(sample, false, false), withoutSets);
-            CFRelease(sample);
         }
     }
 
     void aSampleThatIsNotWhatItsFormatSaysGivesNothing()
     {
         const QList<QByteArray> nals = splitNals(encodeOneKeyFrame());
+        QVERIFY(nals.size() >= 3);
         QByteArray storage;
         CMSampleBufferRef sample = makeSample(nals, 4, storage);
         QVERIFY(sample);
-        storage.append('\1'); // a stray byte after the last unit
-        // The block buffer references \a storage: the sample now claims one byte more than any NAL unit covers.
-        CMBlockBufferRef block = nullptr;
-        CMBlockBufferCreateWithMemoryBlock(nullptr, storage.data(), size_t(storage.size()), kCFAllocatorNull, nullptr, 0, size_t(storage.size()), 0, &block);
-        CMSampleBufferRef bad = nullptr;
-        const size_t length = size_t(storage.size());
-        CMSampleBufferCreateReady(nullptr, block, CMSampleBufferGetFormatDescription(sample), 1, 0, nullptr, 1, &length, &bad);
+        const CfGuard sampleGuard{sample};
+        QVERIFY(!VtEncoder::toAnnexB(sample, false, true).isEmpty()); // the unbroken sample converts
+
+        // A stray byte after the last unit: fewer bytes than a length prefix.
+        QByteArray stray = storage + QByteArray(1, '\1');
+        CMSampleBufferRef strayed = sampleOver(stray, sample);
+        QVERIFY(strayed);
+        const CfGuard strayGuard{strayed};
+        QVERIFY(VtEncoder::toAnnexB(strayed, false, true).isEmpty());
+
+        // A length prefix larger than what is left: must not read beyond the buffer.
+        QByteArray overlong = storage;
+        overlong[0] = char(0x7f); // first unit now claims about 2 GiB
+        CMSampleBufferRef over = sampleOver(overlong, sample);
+        QVERIFY(over);
+        const CfGuard overGuard{over};
+        QVERIFY(VtEncoder::toAnnexB(over, false, true).isEmpty());
+
+        // A prefix just one byte past the end of the data.
+        QByteArray oneTooLong = storage;
+        const int wrong = int(storage.size()) - 4 + 1;
+        for (int i = 0; i < 4; ++i) oneTooLong[i] = char((wrong >> (8 * (3 - i))) & 0xff);
+        CMSampleBufferRef edge = sampleOver(oneTooLong, sample);
+        QVERIFY(edge);
+        const CfGuard edgeGuard{edge};
+        QVERIFY(VtEncoder::toAnnexB(edge, false, true).isEmpty());
+    }
+
+    void aZeroLengthUnitGivesNothingNotABareStartCode()
+    {
+        const QList<QByteArray> nals = splitNals(encodeOneKeyFrame());
+        QVERIFY(nals.size() >= 3);
+        QByteArray storage;
+        CMSampleBufferRef sample = makeSample(nals, 4, storage);
+        QVERIFY(sample);
+        const CfGuard sampleGuard{sample};
+        QByteArray withEmpty = QByteArray(4, '\0') + storage; // an empty unit first
+        CMSampleBufferRef bad = sampleOver(withEmpty, sample);
         QVERIFY(bad);
-        QVERIFY(VtEncoder::toAnnexB(bad, false, true).isEmpty());
-        CFRelease(bad);
-        CFRelease(block);
-        CFRelease(sample);
+        const CfGuard badGuard{bad};
+        QVERIFY(VtEncoder::toAnnexB(bad, false, false).isEmpty());
     }
 
     void onlyNotSyncTrueMarksADependentFrame()
@@ -209,6 +262,7 @@ private Q_SLOTS:
         QByteArray storage;
         CMSampleBufferRef sample = makeSample(nals, 4, storage);
         QVERIFY(sample);
+        const CfGuard sampleGuard{sample};
         QVERIFY(VtEncoder::isKeyFrameSample(sample)); // no attachment: a sync sample
         const CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, true);
         const auto dictionary = const_cast<CFMutableDictionaryRef>(static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(attachments, 0)));
@@ -216,7 +270,6 @@ private Q_SLOTS:
         QVERIFY(VtEncoder::isKeyFrameSample(sample));
         CFDictionarySetValue(dictionary, kCMSampleAttachmentKey_NotSync, kCFBooleanTrue);
         QVERIFY(!VtEncoder::isKeyFrameSample(sample));
-        CFRelease(sample);
     }
 
     void otherCodecsAreRefused()
