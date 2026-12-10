@@ -52,8 +52,9 @@ int grantRun()
 {
     QTextStream out(stdout);
     auto permissions = KRdp::Permissions::system();
-    printPermissions(permissions->check());
-    const auto next = permissions->check().firstMissing();
+    const KRdp::PermissionState before = permissions->check();
+    printPermissions(before);
+    const auto next = before.firstMissing();
     if (!next) {
         out << "grant: all allowed" << Qt::endl;
         return 0;

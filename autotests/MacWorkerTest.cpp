@@ -526,6 +526,7 @@ private Q_SLOTS:
         QCOMPARE(*MacWorker::deltaFor(geometry, QPointF(10, 6)), QPointF(5, 3));
         QVERIFY(!MacWorker::deltaFor(geometry, QPointF(std::nan(""), 1)));
         QVERIFY(!MacWorker::pointFor({}, QPointF(1, 1))); // no screen yet
+        // Empty geometry: the delta passes through unscaled on purpose (a relative move needs no screen).
         QCOMPARE(*MacWorker::deltaFor({}, QPointF(10, 6)), QPointF(10, 6));
         Rig rig({}, std::make_unique<ControlledSource>()); // no picture, so no geometry
         rig.broker.write(Wire::frame(Wire::ControlState{1, true}));

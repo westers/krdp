@@ -276,6 +276,7 @@ std::optional<QPointF> MacWorker::pointFor(const FrameSource::Geometry &geometry
 std::optional<QPointF> MacWorker::deltaFor(const FrameSource::Geometry &geometry, const QPointF &pixels)
 {
     if (!std::isfinite(pixels.x()) || !std::isfinite(pixels.y())) return std::nullopt;
+    // An empty geometry (no screen yet) deliberately passes the delta through unscaled.
     if (geometry.pixels.isEmpty() || geometry.points.isEmpty()) return pixels;
     return QPointF(pixels.x() * geometry.points.width() / geometry.pixels.width(), pixels.y() * geometry.points.height() / geometry.pixels.height());
 }

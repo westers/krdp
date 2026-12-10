@@ -28,15 +28,20 @@ private Q_SLOTS:
         QVERIFY(!PermissionState({false, true}).all());
     }
 
-    // check() must never prompt: it runs at every worker start. The answer depends on the machine, so only that it returns.
+    // MANUAL / GATE CHECK, skipped by default: it calls the real CGPreflight*/AXIsProcessTrusted. Run it on a Mac with
+    // FARSIDE_TEST_REAL_PERMISSIONS=1 (check() must never prompt; the answer depends on the machine, so only the shape is asserted).
     void theSystemCheckReturnsWithoutAsking()
     {
+        if (qEnvironmentVariableIntValue("FARSIDE_TEST_REAL_PERMISSIONS") != 1)
+            QSKIP("manual check: set FARSIDE_TEST_REAL_PERMISSIONS=1 to call the real permission APIs");
         const auto permissions = Permissions::system();
         QVERIFY(permissions);
-        const PermissionState first = permissions->check();
-        const PermissionState second = permissions->check();
-        QCOMPARE(first.all(), second.all());
+        const PermissionState state = permissions->check();
+        QCOMPARE(state.all(), state.screenRecording && state.accessibility);
+        QCOMPARE(state.missingTokens().isEmpty(), state.all());
+        QCOMPARE(state.firstMissing().has_value(), !state.all());
     }
+
     // The grant run asks for one permission per run, Screen Recording first (D5): macOS applies it to a new process only.
     void theGrantRunAsksForTheFirstMissingPermissionOnly()
     {
