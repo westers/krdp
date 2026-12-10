@@ -670,6 +670,12 @@ ConsoleHostController::ConsoleHostController(Server *server, WorkerLauncher laun
     connect(&m_endpoint, &ConsoleWorkerEndpoint::permissionMissing, this, &ConsoleHostController::workerPermissionMissing);
     connect(&m_endpoint, &ConsoleWorkerEndpoint::protocolError, this, [this](const QString &message) {
         qWarning().noquote() << "Console worker protocol error:" << message;
+        // permissionMissing() came first for a permission failure and its message carries the tag; any other failure means the
+        // remembered refusal is stale (the user may have fixed the permission since).
+        if (!message.contains(ConsoleWorkerWire::PermissionMissingError)) {
+            m_workerRefusal.clear();
+            m_workerRefusalCode.clear();
+        }
         setWorkerActive(false);
         stopCurrentWorker();
         m_endpoint.close(); // The worker sees its socket close and exits; its reaping retries with backoff.
@@ -900,14 +906,6 @@ void ConsoleHostController::refuseWaitingClients(const QString &message, const Q
     }
 }
 
-/** A refusal's reason for an own client. The same guard as the requestError record (a stock client has no control channel and
- *  must not make sendControlRecord warn on every refusal); the test seam sees the record either way, and is empty on a real host. */
-void ConsoleHostController::sendRefusalRecord(RdpConnection *connection, const QJsonObject &record)
-{
-    if (m_recordSent) m_recordSent(connection, record);
-    if (connection->hasControlChannel()) connection->sendControlRecord(record);
-}
-
 void ConsoleHostController::evictClient(ConsoleControl::Id id, const QString &message, quint32 errorInfo, const QString &code)
 {
     const auto found = std::find_if(m_clients.cbegin(), m_clients.cend(), [id](const auto &client) { return client->id == id; });
@@ -917,17 +915,22 @@ void ConsoleHostController::evictClient(ConsoleControl::Id id, const QString &me
     const QPointer<RdpConnection> connection = (*found)->connection;
     qWarning().noquote() << "Refusing console client" << id << "(uid" << ((*found)->uid ? QString::number(*(*found)->uid) : u"none"_s) << "):" << message;
     if (connection) {
-        if (connection->hasControlChannel()) {
-            // Own client only: a readable reason in its UI. Never required.
-            connection->sendControlRecord(BrokerControlRecords::requestError(u"console"_s, code, message));
+        // Own client only (a stock client has no control channel and gets neither record nor delay, as before).
+        const bool own = hasControlChannel(connection.data());
+        if (own) {
+            // A readable reason in its UI. Never required.
+            sendRecord(connection, BrokerControlRecords::requestError(u"console"_s, code, message));
+            // 2b (D6): the reason the client keeps and shows (it ignores requestError without a request). Sent before the close.
+            sendRecord(connection, LayoutControl::sessionEndRecord(code, errorInfo, message));
         }
-        // 2b (D6): the reason the client keeps and shows (it ignores requestError without a request). Sent before the close.
-        sendRefusalRecord(connection, LayoutControl::sessionEndRecord(code, errorInfo, message));
-        // The standard path every RDP client understands: disconnect with an ERRINFO reason. Queued and 250 ms late so the
-        // session-end record is flushed first (the close ends the connection); never inside its own emission or our loops.
-        QTimer::singleShot(250, this, [this, connection, errorInfo] {
+        // The standard path every RDP client understands: disconnect with an ERRINFO reason. Queued, never inside its own
+        // emission or our loops (Server deletes the connection when it closes). For an own client 250 ms late so the
+        // session-end record is flushed first (the close ends the connection).
+        const auto close = [this, connection, errorInfo] {
             if (connection && m_refuse) m_refuse(connection, errorInfo);
-        });
+        };
+        if (own) QTimer::singleShot(250, this, close);
+        else QMetaObject::invokeMethod(this, close, Qt::QueuedConnection);
     }
     removeClient(connection.data(), id);
 }
@@ -978,6 +981,9 @@ void ConsoleHostController::startWorker(const ConsoleHandoff::Target &target)
         m_deferredStart = false;
         m_failedTarget = {};
     }
+    // A new worker is a fresh chance: the permission it lacked may have been given since (it reports again if not).
+    m_workerRefusal.clear();
+    m_workerRefusalCode.clear();
     m_physicalPreview.reset();
     m_virtualPreview.reset();
     finishPhysicalTopology(u"capture-failed"_s);

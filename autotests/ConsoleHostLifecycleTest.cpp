@@ -596,6 +596,7 @@ private Q_SLOTS:
         host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
         QList<QJsonObject> sent;
         host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+        host.m_controlChannelOf = [](RdpConnection *) { return true; }; // an own client
         host.setSeatSessions({user(QStringLiteral("3"), Me)});
         RdpConnection client(&server, -1);
         host.addClient(&client);
@@ -619,6 +620,7 @@ private Q_SLOTS:
         ConsoleHostController host(&server, launcher.functions(), runtime.path());
         host.setWorkerReadyLimit(50); // no worker becomes ready: the deadline refuses the client
         host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        host.m_controlChannelOf = [](RdpConnection *) { return true; }; // an own client
         QStringList order;
         QJsonObject sessionEnd;
         host.setRefuse([&order](RdpConnection *, quint32) { order << QStringLiteral("close"); });
@@ -649,6 +651,7 @@ private Q_SLOTS:
         host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
         QList<QJsonObject> sent;
         host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+        host.m_controlChannelOf = [](RdpConnection *) { return true; }; // an own client
         RdpConnection nobodySignedIn(&server, -1);
         host.addClient(&nobodySignedIn);
         Q_EMIT nobodySignedIn.stateChanged(RdpConnection::State::Streaming);
@@ -658,6 +661,64 @@ private Q_SLOTS:
         QCOMPARE(end.value(QStringLiteral("reason")).toString(), QStringLiteral("not-owner"));
         QCOMPARE(end.value(QStringLiteral("errorInfo")).toInteger(), qint64(ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES));
         QVERIFY(!end.value(QStringLiteral("message")).toString().isEmpty());
+    }
+
+    // D6: a stock client (no control channel) is closed at once, with no record: exactly as before 2b.
+    void aStockClientRefusalHasNoRecordAndNoDelay()
+    {
+        Server server;
+        ConsoleHostController host(&server, {}, {});
+        host.setOwnerOnly(true);
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return 1001; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        QList<QJsonObject> sent;
+        host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+        host.m_controlChannelOf = [](RdpConnection *) { return false; };
+        RdpConnection stock(&server, -1);
+        host.addClient(&stock);
+        Q_EMIT stock.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 150); // well inside the own client's 250 ms delay
+        QCOMPARE(refused.first(), quint32(ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES));
+        QVERIFY(sent.isEmpty());
+    }
+
+    // D6: an own client gets the record first and the close only after the delay.
+    void anOwnClientRefusalSendsTheRecordThenClosesLate()
+    {
+        Server server;
+        ConsoleHostController host(&server, {}, {});
+        host.setOwnerOnly(true);
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return 1001; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        QList<QJsonObject> sent;
+        host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+        host.m_controlChannelOf = [](RdpConnection *) { return true; };
+        RdpConnection own(&server, -1);
+        host.addClient(&own);
+        Q_EMIT own.stateChanged(RdpConnection::State::Streaming);
+        QTRY_VERIFY_WITH_TIMEOUT(!sessionEndOf(sent).isEmpty(), 150);
+        QVERIFY(refused.isEmpty()); // the close has not happened yet: it waits for the delay
+        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000);
+    }
+
+    // A refusal remembered from a permission failure must not outlive it: a later plain failure is "cannot be captured".
+    void aLaterPlainWorkerFailureForgetsTheRememberedPermissionRefusal()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        Q_EMIT host.m_endpoint.permissionMissing(QStringLiteral("screen-recording"));
+        QVERIFY(!host.m_workerRefusal.isEmpty());
+        // The protocol error of that same failure carries the tag: it stays.
+        Q_EMIT host.m_endpoint.protocolError(QStringLiteral("worker failed before confirming capture: permission-missing:screen-recording"));
+        QVERIFY(!host.m_workerRefusal.isEmpty());
+        // A later crash without the tag clears it.
+        Q_EMIT host.m_endpoint.protocolError(QStringLiteral("malformed worker heartbeat"));
+        QVERIFY(host.m_workerRefusal.isEmpty());
+        QVERIFY(host.m_workerRefusalCode.isEmpty());
     }
 
     void theNextClientGetsTheWholeReadyLimit()

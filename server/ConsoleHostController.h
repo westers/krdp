@@ -264,7 +264,6 @@ private:
     void workerReadyDeadlineElapsed();
     void workerPermissionMissing(const QString &detail);
     void refuseWaitingClients(const QString &message, const QString &code);
-    void sendRefusalRecord(RdpConnection *connection, const QJsonObject &record);
     void setWorkerActive(bool active);
     void removeClient(RdpConnection *connection, ConsoleControl::Id id = 0);
     void addClient(RdpConnection *connection);

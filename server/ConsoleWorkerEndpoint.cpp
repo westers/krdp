@@ -661,16 +661,18 @@ bool ConsoleWorkerEndpoint::processRecords()
         }
         if (record->kind == ConsoleWorkerWire::Kind::Error) {
             const QString reason = QString::fromUtf8(record->payload.left(256)).trimmed();
-            if (reason.startsWith(ConsoleWorkerWire::EncoderFailedError)) {
-                QString detail = reason.mid(ConsoleWorkerWire::EncoderFailedError.size());
+            // A tagged reason is "<tag>" or "<tag>:<detail>".
+            const auto taggedDetail = [&reason](QLatin1StringView tag) {
+                QString detail = reason.mid(tag.size());
                 if (detail.startsWith(QLatin1Char(':'))) detail.remove(0, 1);
-                Q_EMIT encoderFailed(detail.trimmed());
+                return detail.trimmed();
+            };
+            if (reason.startsWith(ConsoleWorkerWire::EncoderFailedError)) {
+                Q_EMIT encoderFailed(taggedDetail(ConsoleWorkerWire::EncoderFailedError));
                 if (!m_worker) return false; // a listener closed or replaced the worker
             }
             if (reason.startsWith(ConsoleWorkerWire::PermissionMissingError)) {
-                QString detail = reason.mid(ConsoleWorkerWire::PermissionMissingError.size());
-                if (detail.startsWith(QLatin1Char(':'))) detail.remove(0, 1);
-                Q_EMIT permissionMissing(detail.trimmed());
+                Q_EMIT permissionMissing(taggedDetail(ConsoleWorkerWire::PermissionMissingError));
                 if (!m_worker) return false;
             }
             const QString context = m_ready ? QStringLiteral("worker capture failed")
