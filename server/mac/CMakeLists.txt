@@ -48,8 +48,13 @@ set(_farside_sign --force --sign "${FARSIDE_CODESIGN_IDENTITY}")
 if(FARSIDE_CODESIGN_KEYCHAIN)
     list(APPEND _farside_sign --keychain "${FARSIDE_CODESIGN_KEYCHAIN}")
 endif()
+krdp_server_library(KRdpMacCapture ScreenCaptureKitStream.mm ScreenCaptureKitSource.cpp)
+set_source_files_properties(ScreenCaptureKitStream.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+target_link_libraries(KRdpMacCapture PUBLIC KRdpMacWorker Qt6::Core Qt6::Gui
+    "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation" "-framework ApplicationServices")
+
 add_executable(farside-worker MACOSX_BUNDLE workermain.cpp)
-target_link_libraries(farside-worker PRIVATE KRdpMacWorker KRdp Qt6::Core)
+target_link_libraries(farside-worker PRIVATE KRdpMacCapture KRdpMacWorker KRdp Qt6::Core)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
 add_custom_command(TARGET farside-worker POST_BUILD
     COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.worker --options runtime

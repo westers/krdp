@@ -21,6 +21,7 @@
 #include "EncoderSupport.h"
 #include "MacWorker.h"
 #include "Permissions.h"
+#include "ScreenCaptureKitSource.h"
 #include "TestPatternSource.h"
 
 namespace
@@ -93,16 +94,21 @@ int main(int argc, char **argv)
     if (parser.isSet(grantOption)) return grantRun(); // before the encoder probe and before any worker exists
 
     const QString sourceName = parser.value(sourceOption);
-    if (sourceName != QLatin1String("testpattern")) {
-        // The screen capture arrives with a later task: until then every source is the test pattern.
-        qInfo().noquote() << "Screen capture is not built into this worker yet; using the test pattern for source" << sourceName;
+    if (sourceName != QLatin1String("testpattern") && sourceName != QLatin1String("capture")) {
+        qCritical().noquote() << "Unknown --source" << sourceName << "(capture or testpattern)";
+        return 2;
     }
+    const bool useCapture = sourceName == QLatin1String("capture");
 
     const KRdp::EncoderSupport::Probe &probe = KRdp::EncoderSupport::probe();
     std::unique_ptr<KRdp::MacWorker> worker;
     QTimer retry;
     retry.setInterval(1000);
     QString lastError;
+    const auto makeSource = [useCapture]() -> std::unique_ptr<KRdp::FrameSource> {
+        if (useCapture) return std::make_unique<KRdp::ScreenCaptureKitSource>();
+        return std::make_unique<KRdp::TestPatternSource>();
+    };
     const auto attempt = [&] {
         QString error;
         const int fd = KRdp::BrokerLink::connectToBroker(parser.value(directoryOption), 0, &error);
@@ -112,7 +118,7 @@ int main(int argc, char **argv)
             return;
         }
         retry.stop();
-        worker = std::make_unique<KRdp::MacWorker>(std::make_unique<KRdp::TestPatternSource>(), std::make_unique<LoggingInput>(),
+        worker = std::make_unique<KRdp::MacWorker>(makeSource(), std::make_unique<LoggingInput>(),
                                                    KRdp::ConsoleWorkerWire::EncoderCaps{probe.encoders, false, probe.renderNode});
         worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
         QObject::connect(worker.get(), &KRdp::MacWorker::finished, &application, [&application](int code) {

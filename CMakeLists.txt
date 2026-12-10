@@ -37,6 +37,10 @@ option(INSTALL_DIAGNOSTIC_PROBES "Install the krdp-*-probe diagnostic tools (the
 option(KRDP_BUILD_SYSTEM_PACKAGE "Install layout of the farside-server system deb (set only by scripts/package-farside.sh)" OFF)
 
 if(APPLE)
+    # ScreenCaptureKit is Objective-C; OBJCXX does not inherit CMAKE_CXX_STANDARD (FrameSource.h needs C++20).
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 20)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
     find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED Core Gui Network)
     find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config CoreAddons)
 else()
