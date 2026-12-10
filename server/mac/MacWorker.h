@@ -16,6 +16,7 @@
 #include "ConsoleWorkerWire.h"
 #include "FrameSource.h"
 #include "InputSink.h"
+#include "Permissions.h"
 #include "VtEncoder.h"
 
 namespace KRdp
@@ -33,14 +34,25 @@ public:
               QObject *parent = nullptr);
     ~MacWorker() override;
 
-    /** Replaces the encoder (tests: a double that fails on demand). Before start(). */
-    void setEncoder(std::unique_ptr<VtEncoder> encoder) { m_encoder = std::move(encoder); }
+    /** Replaces the encoder (tests: a double that fails on demand). False, and nothing changes, once start() was called. */
+    bool setEncoder(std::unique_ptr<VtEncoder> encoder);
+
+    /** What macOS lets this worker do; checked at start(). Without one the worker assumes it may do everything. Before start(). */
+    void setPermissions(std::shared_ptr<Permissions> permissions) { m_permissions = std::move(permissions); }
 
     /** Consecutive lost pictures that make the worker reopen its encoder, and again before it gives up. */
     static constexpr int MaxLostPictures = 5;
 
     /** Takes over \a socketDescriptor and greets the broker as \a uid's desktop. False when it cannot be used. */
     bool start(qintptr socketDescriptor, quint32 uid);
+
+    /** Ends the worker as the broker's Stop does (exit code 0), releasing every held key and button. For SIGTERM. */
+    void requestStop() { finish(0); }
+
+    /** Where a client point in picture pixels is in the screen's global points, clamped to the screen; none when it is not finite. */
+    static std::optional<QPointF> pointFor(const FrameSource::Geometry &geometry, const QPointF &pixels);
+    /** A relative movement in picture pixels as points; none when it is not finite. */
+    static std::optional<QPointF> deltaFor(const FrameSource::Geometry &geometry, const QPointF &pixels);
 
 Q_SIGNALS:
     /** The worker is done: 0 when the broker asked it to stop. The process exits and launchd starts a new one. */
@@ -54,7 +66,12 @@ private:
     void capture(CVPixelBufferRef image, const FrameSource::Geometry &geometry);
     bool openEncoder(const FrameSource::Geometry &geometry);
     void send(const QByteArray &record);
-    QPointF globalPoint(const QPointF &pixels) const;
+    void inject(const ConsoleWorkerWire::Input &input);
+    void startSource();
+    void sourceFailed(const FrameSource::Failure &failure);
+    void denyPermissions(const QByteArray &tokens);
+    /** Asks the source for a picture on the next turn of the event loop (never from inside capture()). */
+    void requestPicture();
     void finish(int exitCode);
     void pictureLost(const char *what);
 
@@ -77,6 +94,9 @@ private:
     int m_lostPictures = 0; // in a row, since the last good picture
     bool m_reopened = false; // the encoder was reopened since the last good picture
     bool m_lostFrameLogged = false; // one log line per worker, a keyframe request each time
+    std::shared_ptr<Permissions> m_permissions;
+    bool m_started = false;
+    bool m_pointerRefusalLogged = false;
     bool m_finished = false;
 };
 }

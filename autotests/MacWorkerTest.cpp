@@ -14,6 +14,11 @@
 #include "MacConsoleSeat.h"
 #include "MacWorkerGate.h"
 #include "MacWorker.h"
+#include <functional>
+
+#include <QSignalSpy>
+
+#include "Permissions.h"
 #include "TestPatternSource.h"
 
 using namespace KRdp;
@@ -57,6 +62,47 @@ public:
 
 private:
     InputLog &m_log;
+};
+
+/** A source the test drives: it delivers a picture only when told to, and counts what the worker asks of it. */
+class ControlledSource : public FrameSource
+{
+public:
+    int starts = 0;
+    int resends = 0;
+    bool stopped = false;
+    Frame frame;
+    Failed failed;
+
+    void start(int, Frame newFrame, Failed newFailed) override
+    {
+        ++starts;
+        frame = std::move(newFrame);
+        failed = std::move(newFailed);
+    }
+    void stop() override { stopped = true; }
+    void resend() override { ++resends; }
+    void deliver()
+    {
+        const void *keys[] = {kCVPixelBufferIOSurfacePropertiesKey};
+        CFDictionaryRef empty = CFDictionaryCreate(nullptr, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        const void *values[] = {empty};
+        CFDictionaryRef attributes = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CVPixelBufferRef buffer = nullptr;
+        CVPixelBufferCreate(nullptr, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &buffer);
+        CFRelease(attributes);
+        CFRelease(empty);
+        frame(buffer, Geometry{QSize(640, 480), QRect(100, 50, 320, 240), QStringLiteral("Controlled")});
+        CVPixelBufferRelease(buffer);
+    }
+};
+
+class FakePermissions : public Permissions
+{
+public:
+    PermissionState state{true, true};
+    PermissionState check() const override { return state; }
+    void request(PermissionKind) override {}
 };
 
 /** An encoder that fails, loses pictures or refuses to reopen on demand. */
@@ -122,13 +168,24 @@ struct Rig {
     QList<Wire::Record> records;
     std::unique_ptr<MacWorker> worker;
 
-    explicit Rig(std::unique_ptr<VtEncoder> encoder = {})
+    explicit Rig(std::unique_ptr<VtEncoder> encoder = {}, std::unique_ptr<FrameSource> source = {}, std::shared_ptr<Permissions> permissions = {}, std::function<void(MacWorker &)> beforeStart = {})
     {
         LocalPair pair(directory.filePath(QStringLiteral("s")));
         broker.setSocketDescriptor(pair.server);
-        worker = std::make_unique<MacWorker>(std::make_unique<ScaledSource>(), std::make_unique<FakeInput>(input), Wire::EncoderCaps{});
+        if (!source) source = std::make_unique<ScaledSource>();
+        worker = std::make_unique<MacWorker>(std::move(source), std::make_unique<FakeInput>(input), Wire::EncoderCaps{});
         if (encoder) worker->setEncoder(std::move(encoder));
+        if (permissions) worker->setPermissions(std::move(permissions));
+        if (beforeStart) beforeStart(*worker); // attach signal spies here: start() can emit finished() before the constructor returns
         worker->start(pair.client, 501);
+    }
+    std::optional<QByteArray> errorPayload()
+    {
+        pump();
+        for (const auto &record : records) {
+            if (record.kind == Wire::Kind::Error) return record.payload;
+        }
+        return std::nullopt;
     }
     void pump()
     {
@@ -344,6 +401,160 @@ private Q_SLOTS:
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(finished.first().first().toInt(), 1);
         QCOMPARE(fake->opens, 2);
+    }
+
+    void aMissingPermissionIsReportedAndEndsTheWorkerWithoutCapturing()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        auto permissions = std::make_shared<FakePermissions>();
+        permissions->state = {false, true};
+        // start() reports the missing permission and finishes before the Rig's constructor returns: the spy has to exist before that.
+        std::unique_ptr<QSignalSpy> finished;
+        Rig rig({}, std::move(source), permissions, [&finished](MacWorker &worker) { finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished); });
+        QVERIFY(finished);
+        QTRY_VERIFY(rig.errorPayload());
+        QCOMPARE(*rig.errorPayload(), QByteArray("permission-missing: screen-recording"));
+        QCOMPARE(finished->size(), 1); // a spy created after the Rig would have seen nothing: this fails if the worker does not finish
+        QCOMPARE(finished->first().first().toInt(), 1);
+        QCOMPARE(controlled->starts, 0);
+    }
+
+    void allowedPermissionsStartTheCapture()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        Rig rig({}, std::move(source), std::make_shared<FakePermissions>());
+        QCOMPARE(controlled->starts, 1);
+        QVERIFY(!rig.errorPayload());
+    }
+
+    void aSourceThatLosesItsPermissionTellsTheBroker()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        Rig rig({}, std::move(source));
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        controlled->failed({FrameSource::Failure::Kind::PermissionDenied, QStringLiteral("declined")});
+        QTRY_VERIFY(rig.errorPayload());
+        QCOMPARE(*rig.errorPayload(), QByteArray("permission-missing: screen-recording"));
+        QTRY_COMPARE(finished.size(), 1);
+    }
+
+    void aFatalSourceEndsTheWorkerAndATransientOneDoesNot()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        Rig rig({}, std::move(source));
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        controlled->failed({FrameSource::Failure::Kind::Transient, QStringLiteral("retrying")});
+        QTest::qWait(100);
+        QCOMPARE(finished.size(), 0);
+        controlled->failed({FrameSource::Failure::Kind::Fatal, QStringLiteral("gave up")});
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toInt(), 1);
+        QVERIFY(!rig.errorPayload()); // not a permission problem: the broker is told nothing special
+    }
+
+    void theClientIsToldToShowNoPointerOfItsOwn()
+    {
+        Rig rig;
+        QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+        QTRY_VERIFY(rig.saw(Wire::Kind::Cursor));
+        for (const auto &record : rig.records) {
+            if (const auto cursor = Wire::cursorShape(record)) {
+                QCOMPARE(cursor->type, Wire::CursorShape::Type::Hidden);
+                return;
+            }
+        }
+        QFAIL("no cursor record");
+    }
+
+    void aKeyframeRequestAsksTheSourceForAPictureAgain()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        Rig rig({}, std::move(source));
+        controlled->deliver();
+        QTRY_VERIFY(rig.lastFrame());
+        QCOMPARE(controlled->resends, 0);
+        rig.broker.write(Wire::frame(Wire::Kind::RequestKeyFrame));
+        QTRY_COMPARE(controlled->resends, 1);
+    }
+
+    void aNewCodecAsksTheSourceForAPictureToStartFrom()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        Rig rig({}, std::move(source));
+        controlled->deliver();
+        QTRY_VERIFY(rig.lastFrame());
+        Wire::EncoderConfig config;
+        config.generation = 3;
+        config.codec = VideoCodec::Hevc;
+        rig.broker.write(Wire::frame(Wire::ControlState{3, true}));
+        rig.broker.write(Wire::frame(config));
+        QTRY_COMPARE(controlled->resends, 1);
+    }
+
+    void pointerInputIsClampedToTheScreenAndNonsenseIsDropped()
+    {
+        Rig rig;
+        QTRY_VERIFY(rig.lastFrame());
+        rig.broker.write(Wire::frame(Wire::ControlState{1, true}));
+        const auto send = [&rig](QPointF position) {
+            Wire::Input input;
+            input.type = Wire::Input::Type::Mouse;
+            input.eventType = QEvent::MouseMove;
+            input.position = position;
+            rig.broker.write(Wire::frame(input));
+        };
+        send(QPointF(100000, 100000));
+        send(QPointF(-50, -50));
+        send(QPointF(std::nan(""), 10));
+        send(QPointF(1e300, std::numeric_limits<double>::infinity()));
+        send(QPointF(320, 240)); // the sentinel: it arrives after the others, so they have all been seen
+        QTRY_COMPARE(rig.input.positions.size(), 3);
+        QCOMPARE(rig.input.positions.at(0), QPointF(419.5, 289.5)); // the last pixel of a 640x480 picture on a 320x240 screen at (100, 50)
+        QCOMPARE(rig.input.positions.at(1), QPointF(100, 50));
+        QCOMPARE(rig.input.positions.at(2), QPointF(260, 170));
+    }
+
+    void keysNeedNoScreenAndRelativeMovesAreScaled()
+    {
+        FrameSource::Geometry geometry{QSize(640, 480), QRect(100, 50, 320, 240), QStringLiteral("g")};
+        QCOMPARE(*MacWorker::deltaFor(geometry, QPointF(10, 6)), QPointF(5, 3));
+        QVERIFY(!MacWorker::deltaFor(geometry, QPointF(std::nan(""), 1)));
+        QVERIFY(!MacWorker::pointFor({}, QPointF(1, 1))); // no screen yet
+        QCOMPARE(*MacWorker::deltaFor({}, QPointF(10, 6)), QPointF(10, 6));
+        Rig rig({}, std::make_unique<ControlledSource>()); // no picture, so no geometry
+        rig.broker.write(Wire::frame(Wire::ControlState{1, true}));
+        Wire::Input key;
+        key.type = Wire::Input::Type::Key;
+        key.eventType = QEvent::KeyPress;
+        key.nativeScanCode = 30;
+        rig.broker.write(Wire::frame(key));
+        QTRY_COMPARE(rig.input.positions.size(), 1);
+        QCOMPARE(rig.input.positions.first(), QPointF());
+    }
+
+    void requestStopReleasesEverythingHeldAndEndsWithZero()
+    {
+        Rig rig;
+        QTRY_VERIFY(rig.lastFrame());
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        const int before = rig.input.releases;
+        rig.worker->requestStop();
+        QCOMPARE(rig.input.releases, before + 1);
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toInt(), 0);
+    }
+
+    void theEncoderCannotBeReplacedOnceTheWorkerHasStarted()
+    {
+        Rig rig;
+        QVERIFY(!rig.worker->setEncoder(std::make_unique<VtEncoder>()));
+        QVERIFY(!rig.worker->setEncoder({}));
     }
 };
 

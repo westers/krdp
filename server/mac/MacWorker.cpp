@@ -4,6 +4,9 @@
 
 #include <QDebug>
 
+#include <cmath>
+#include <utility>
+
 #include <unistd.h>
 
 #include "MacConsoleSeat.h"
@@ -38,8 +41,17 @@ MacWorker::~MacWorker()
     m_socket.disconnect(this);
 }
 
+bool MacWorker::setEncoder(std::unique_ptr<VtEncoder> encoder)
+{
+    if (m_started || !encoder) return false;
+    m_encoder = std::move(encoder);
+    return true;
+}
+
 bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
 {
+    if (m_started) return false;
+    m_started = true;
     if (!m_socket.setSocketDescriptor(socketDescriptor)) {
         ::close(int(socketDescriptor));
         return false;
@@ -48,11 +60,56 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
     m_outbox.hello({MacConsoleSeat::sessionId(uid), uid, MacWorkerGate::helloToken()});
     m_outbox.caps(m_caps);
     m_heartbeat.start();
+    if (m_permissions) {
+        const PermissionState state = m_permissions->check();
+        if (!state.all()) {
+            qWarning().noquote() << "macOS has not allowed this worker:" << state.missingNames().join(QStringLiteral(", "));
+            denyPermissions(state.missingTokens());
+            return true; // the connection is still ours to close
+        }
+    }
+    // The Mac's own pointer is part of the picture (the capture draws it): the client shows none of its own.
+    ConsoleWorkerWire::CursorShape hidden;
+    hidden.type = ConsoleWorkerWire::CursorShape::Type::Hidden;
+    m_outbox.cursor(hidden);
+    startSource();
+    return true;
+}
+
+void MacWorker::startSource()
+{
     m_source->start(
         m_frameRate,
         [this](CVPixelBufferRef image, const FrameSource::Geometry &geometry) { capture(image, geometry); },
-        [](const FrameSource::Failure &failure) { qWarning().noquote() << "Screen capture:" << failure.reason; });
-    return true;
+        [this](const FrameSource::Failure &failure) { sourceFailed(failure); });
+}
+
+void MacWorker::sourceFailed(const FrameSource::Failure &failure)
+{
+    if (m_finished) return;
+    qWarning().noquote() << "Screen capture:" << failure.reason;
+    if (failure.kind == FrameSource::Failure::Kind::PermissionDenied) {
+        denyPermissions(PermissionState{false, true}.missingTokens());
+    } else if (failure.kind == FrameSource::Failure::Kind::Fatal) {
+        finish(1);
+    }
+}
+
+/** Tells the broker which permission is missing (it refuses the client with that reason), then ends: launchd restarts us. */
+void MacWorker::denyPermissions(const QByteArray &tokens)
+{
+    send(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, QByteArray(ConsoleWorkerWire::PermissionMissingError.data()) + ": " + tokens));
+    finish(1);
+}
+
+void MacWorker::requestPicture()
+{
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            if (!m_finished) m_source->resend();
+        },
+        Qt::QueuedConnection);
 }
 
 void MacWorker::send(const QByteArray &record)
@@ -156,7 +213,11 @@ void MacWorker::pictureLost(const char *what)
     m_reopened = true;
     qWarning() << "The video encoder keeps failing; reopening it";
     m_encoder->close();
-    if (!openEncoder(m_geometry)) finish(1);
+    if (!openEncoder(m_geometry)) {
+        finish(1);
+        return;
+    }
+    requestPicture(); // a screen that has not changed sends nothing for the new encoder to start from
 }
 
 void MacWorker::readBroker()
@@ -179,6 +240,7 @@ void MacWorker::handle(const ConsoleWorkerWire::Record &record)
         finish(0);
     } else if (record.kind == Kind::RequestKeyFrame) {
         m_encoder->requestKeyFrame();
+        requestPicture();
     } else if (const auto state = ConsoleWorkerWire::controlState(record)) {
         if (*state != m_control) {
             m_control = *state;
@@ -193,21 +255,42 @@ void MacWorker::handle(const ConsoleWorkerWire::Record &record)
             m_encoder->setQuality(m_quality);
         }
     } else if (const auto input = ConsoleWorkerWire::input(record)) {
-        if (m_control.active) {
-            m_input->inject(*input, globalPoint(input->position));
-        }
+        if (m_control.active) inject(*input);
     }
     // Everything else is a feature this worker does not have: ignored, never an error.
 }
 
-QPointF MacWorker::globalPoint(const QPointF &pixels) const
+std::optional<QPointF> MacWorker::pointFor(const FrameSource::Geometry &geometry, const QPointF &pixels)
 {
     // The client points at pixels of the picture; input is posted in the screen's global points.
-    if (m_geometry.pixels.isEmpty()) {
-        return {};
+    if (geometry.pixels.isEmpty() || geometry.points.isEmpty() || !std::isfinite(pixels.x()) || !std::isfinite(pixels.y())) {
+        return std::nullopt;
     }
-    return QPointF(m_geometry.points.x() + pixels.x() * m_geometry.points.width() / m_geometry.pixels.width(),
-                   m_geometry.points.y() + pixels.y() * m_geometry.points.height() / m_geometry.pixels.height());
+    // Inside the picture, so inside the screen: a point on the far edge would belong to the display next to it.
+    const double x = qBound(0.0, pixels.x(), double(geometry.pixels.width() - 1));
+    const double y = qBound(0.0, pixels.y(), double(geometry.pixels.height() - 1));
+    return QPointF(geometry.points.x() + x * geometry.points.width() / geometry.pixels.width(),
+                   geometry.points.y() + y * geometry.points.height() / geometry.pixels.height());
+}
+
+std::optional<QPointF> MacWorker::deltaFor(const FrameSource::Geometry &geometry, const QPointF &pixels)
+{
+    if (!std::isfinite(pixels.x()) || !std::isfinite(pixels.y())) return std::nullopt;
+    if (geometry.pixels.isEmpty() || geometry.points.isEmpty()) return pixels;
+    return QPointF(pixels.x() * geometry.points.width() / geometry.pixels.width(), pixels.y() * geometry.points.height() / geometry.pixels.height());
+}
+
+void MacWorker::inject(const ConsoleWorkerWire::Input &input)
+{
+    using Type = ConsoleWorkerWire::Input::Type;
+    std::optional<QPointF> where = QPointF(); // a key has no position and needs no screen
+    if (input.type == Type::Mouse || input.type == Type::Wheel) where = pointFor(m_geometry, input.position);
+    else if (input.type == Type::RelativePointer) where = deltaFor(m_geometry, input.position);
+    if (!where) {
+        if (!std::exchange(m_pointerRefusalLogged, true)) qWarning() << "Pointer input dropped: no screen yet, or a position that is not a number";
+        return;
+    }
+    m_input->inject(input, *where);
 }
 
 void MacWorker::applyConfig(const ConsoleWorkerWire::EncoderConfig &config)
@@ -217,14 +300,12 @@ void MacWorker::applyConfig(const ConsoleWorkerWire::EncoderConfig &config)
     if (config.settings && config.settings->maxFrameRate > 0) frameRate = qMin(frameRate, config.settings->maxFrameRate);
     if (codec != m_codec) {
         m_codec = codec; // the next picture reopens the encoder, starting with a keyframe
+        requestPicture(); // ... and a screen that does not change has to supply that picture
     }
     if (frameRate != m_frameRate) {
         m_frameRate = frameRate;
         m_encoder->setFrameRate(frameRate);
-        m_source->start(
-            m_frameRate,
-            [this](CVPixelBufferRef image, const FrameSource::Geometry &geometry) { capture(image, geometry); },
-            [](const FrameSource::Failure &failure) { qWarning().noquote() << "Screen capture:" << failure.reason; });
+        startSource();
     }
 }
 

@@ -67,6 +67,8 @@ krdp_mac_test(MacVtEncoderTest LINK KRdpMacWorker)
 
 krdp_mac_test(MacCaptureSupervisorTest LINK KRdpMacWorker Qt6::Gui)
 
+krdp_mac_test(MacPermissionsTest LINK KRdpMacWorker)
+
 krdp_mac_test(MacWorkerTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::Gui Qt6::Network)
 
 # The Mac seam wired together: real ConsoleHostController + MacWorkerGate + MacWorker over a real socket (stub signature check).

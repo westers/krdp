@@ -4,6 +4,8 @@
 // one is there that expects it.
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QSocketNotifier>
+#include <QTextStream>
 #include <QTimer>
 
 #include <cerrno>
@@ -12,11 +14,13 @@
 #include <memory>
 
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "BrokerLink.h"
 #include "EncoderSupport.h"
 #include "MacWorker.h"
+#include "Permissions.h"
 #include "TestPatternSource.h"
 
 namespace
@@ -35,6 +39,33 @@ public:
 private:
     quint64 m_events = 0;
 };
+
+void printPermissions(const KRdp::PermissionState &state)
+{
+    QTextStream out(stdout);
+    out << KRdp::permissionName(KRdp::PermissionKind::ScreenRecording) << ": " << (state.screenRecording ? "allowed" : "missing") << Qt::endl;
+    out << KRdp::permissionName(KRdp::PermissionKind::Accessibility) << ": " << (state.accessibility ? "allowed" : "missing") << Qt::endl;
+}
+
+/** The grant run: asks for ONE permission (Screen Recording first), because macOS applies Screen Recording to a process started afterwards. */
+int grantRun()
+{
+    QTextStream out(stdout);
+    auto permissions = KRdp::Permissions::system();
+    printPermissions(permissions->check());
+    const auto next = permissions->check().firstMissing();
+    if (!next) {
+        out << "grant: all allowed" << Qt::endl;
+        return 0;
+    }
+    permissions->request(*next);
+    out << "grant: asked for " << KRdp::permissionName(*next) << "; switch Farside Worker on in System Settings, then run grant again" << Qt::endl;
+    // The prompt belongs to this process: keep it alive while the person answers (Accessibility can turn allowed in that time).
+    for (int second = 0; second < 20 && !permissions->check().all(); ++second) ::sleep(1);
+    const KRdp::PermissionState state = permissions->check();
+    printPermissions(state);
+    return state.all() ? 0 : 2;
+}
 }
 
 int main(int argc, char **argv)
@@ -50,7 +81,21 @@ int main(int argc, char **argv)
     const QCommandLineOption directoryOption(QStringLiteral("runtime-directory"), QStringLiteral("The broker's socket directory."),
                                              QStringLiteral("path"), QStringLiteral("/private/var/run/farside"));
     parser.addOption(directoryOption);
+    const QCommandLineOption sourceOption(QStringLiteral("source"), QStringLiteral("Where the pictures come from: capture or testpattern."),
+                                          QStringLiteral("name"), QStringLiteral("capture"));
+    parser.addOption(sourceOption);
+    const QCommandLineOption grantOption(QStringLiteral("request-permissions"),
+                                         QStringLiteral("Ask macOS for the first missing permission, print the state and exit."));
+    parser.addOption(grantOption);
     parser.process(application);
+
+    if (parser.isSet(grantOption)) return grantRun(); // before the encoder probe and before any worker exists
+
+    const QString sourceName = parser.value(sourceOption);
+    if (sourceName != QLatin1String("testpattern")) {
+        // The screen capture arrives with a later task: until then every source is the test pattern.
+        qInfo().noquote() << "Screen capture is not built into this worker yet; using the test pattern for source" << sourceName;
+    }
 
     const KRdp::EncoderSupport::Probe &probe = KRdp::EncoderSupport::probe();
     std::unique_ptr<KRdp::MacWorker> worker;
@@ -68,12 +113,37 @@ int main(int argc, char **argv)
         retry.stop();
         worker = std::make_unique<KRdp::MacWorker>(std::make_unique<KRdp::TestPatternSource>(), std::make_unique<LoggingInput>(),
                                                    KRdp::ConsoleWorkerWire::EncoderCaps{probe.encoders, false, probe.renderNode});
+        worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
         QObject::connect(worker.get(), &KRdp::MacWorker::finished, &application, [&application](int code) {
             // A pause before launchd restarts us, so a refusing broker is not hammered.
             QTimer::singleShot(1000, &application, [code] { QCoreApplication::exit(code); });
         });
         if (!worker->start(fd, quint32(::getuid()))) QCoreApplication::exit(1);
     };
+    // SIGTERM/SIGINT through a pipe (no work inside the handler), the pattern of consolehost.
+    static int signalPipe[2] = {-1, -1};
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, signalPipe) != 0) {
+        qCritical("cannot create the signal pipe: %s", std::strerror(errno));
+        return 1;
+    }
+    struct sigaction action{};
+    action.sa_handler = [](int) {
+        const int saved = errno;
+        const char byte = 1;
+        [[maybe_unused]] const auto written = ::write(signalPipe[1], &byte, 1);
+        errno = saved;
+    };
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART;
+    ::sigaction(SIGINT, &action, nullptr);
+    ::sigaction(SIGTERM, &action, nullptr);
+    auto *notifier = new QSocketNotifier(signalPipe[0], QSocketNotifier::Read, &application);
+    QObject::connect(notifier, &QSocketNotifier::activated, &application, [&] {
+        char byte;
+        [[maybe_unused]] const auto got = ::read(signalPipe[0], &byte, 1);
+        if (worker) worker->requestStop(); // releases held input and emits finished(0)
+        else QCoreApplication::exit(0);
+    });
     QObject::connect(&retry, &QTimer::timeout, &application, attempt);
     retry.start();
     QTimer::singleShot(0, &application, attempt);
