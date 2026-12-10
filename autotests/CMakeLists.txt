@@ -478,6 +478,12 @@ target_link_libraries(MacFileSessionMarkerTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME MacFileSessionMarkerTest COMMAND MacFileSessionMarkerTest)
 set_tests_properties(MacFileSessionMarkerTest PROPERTIES TIMEOUT 60)
 
+add_executable(MacSessionGuardTest MacSessionGuardTest.cpp ${CMAKE_SOURCE_DIR}/server/mac/SessionGuard.cpp)
+target_include_directories(MacSessionGuardTest PRIVATE ${CMAKE_SOURCE_DIR}/server/mac ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(MacSessionGuardTest PRIVATE Qt6::Test Qt6::Core)
+add_test(NAME MacSessionGuardTest COMMAND MacSessionGuardTest)
+set_tests_properties(MacSessionGuardTest PROPERTIES TIMEOUT 120)
+
 # The future persistent console broker uses this state machine to revoke the
 # outgoing adapter before an SDDM/Plasma worker can be replaced.
 add_executable(ConsoleHandoffTest ConsoleHandoffTest.cpp)
