@@ -452,6 +452,12 @@ target_link_libraries(MacKeymapTest PRIVATE Qt6::Test Qt6::Core freerdp winpr)
 add_test(NAME MacKeymapTest COMMAND MacKeymapTest)
 set_tests_properties(MacKeymapTest PROPERTIES TIMEOUT 60)
 
+add_executable(MacInputPlannerTest MacInputPlannerTest.cpp ${CMAKE_SOURCE_DIR}/server/mac/MacKeymap.cpp ${CMAKE_SOURCE_DIR}/server/mac/InputPlanner.cpp)
+target_include_directories(MacInputPlannerTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/server/mac)
+target_link_libraries(MacInputPlannerTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
+add_test(NAME MacInputPlannerTest COMMAND MacInputPlannerTest)
+set_tests_properties(MacInputPlannerTest PROPERTIES TIMEOUT 60)
+
 # The future persistent console broker uses this state machine to revoke the
 # outgoing adapter before an SDDM/Plasma worker can be replaced.
 add_executable(ConsoleHandoffTest ConsoleHandoffTest.cpp)

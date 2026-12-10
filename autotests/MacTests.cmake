@@ -81,3 +81,4 @@ krdp_mac_test(MacWorkerSeamTest LINK KRdpConsoleHost KRdpMacHost KRdpMacWorker K
 # macOS input (2b-ii). The pure tests compile their sources directly; the SDK test compares MacKeyCodes.def with Carbon.
 krdp_mac_test(MacKeymapTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/MacKeymap.cpp LINK freerdp winpr)
 krdp_mac_test(MacKeyCodesSdkTest LINK "-framework Carbon" "-framework ApplicationServices" "-framework IOKit")
+krdp_mac_test(MacInputPlannerTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/MacKeymap.cpp ${CMAKE_SOURCE_DIR}/server/mac/InputPlanner.cpp LINK Qt6::Gui)
