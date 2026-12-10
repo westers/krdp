@@ -444,6 +444,14 @@ target_include_directories(ConsoleInputStateTest PRIVATE ${CMAKE_SOURCE_DIR}/src
 target_link_libraries(ConsoleInputStateTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
 add_test(NAME ConsoleInputStateTest COMMAND ConsoleInputStateTest)
 
+# macOS input: the keymap, the planner and the sink are plain C++, so their tests also run here (the CGEvent code is in server/mac/*.mm).
+add_executable(MacKeymapTest MacKeymapTest.cpp ${CMAKE_SOURCE_DIR}/server/mac/MacKeymap.cpp)
+target_include_directories(MacKeymapTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/server/mac)
+target_include_directories(MacKeymapTest SYSTEM PRIVATE ${FreeRDP_INCLUDE_DIR} ${WinPR_INCLUDE_DIR})
+target_link_libraries(MacKeymapTest PRIVATE Qt6::Test Qt6::Core freerdp winpr)
+add_test(NAME MacKeymapTest COMMAND MacKeymapTest)
+set_tests_properties(MacKeymapTest PROPERTIES TIMEOUT 60)
+
 # The future persistent console broker uses this state machine to revoke the
 # outgoing adapter before an SDDM/Plasma worker can be replaced.
 add_executable(ConsoleHandoffTest ConsoleHandoffTest.cpp)

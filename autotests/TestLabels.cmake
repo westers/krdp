@@ -14,7 +14,7 @@
 # `gui` / `non-hal` / `pure` are older labels set next to their tests and are kept.
 # Evidence for the lists: docs/testing.md ("How the labels were derived").
 set(KRDP_TEST_LABEL_unit
-    MacPeerCodeCheckTest MacPeerCodeCheckIdentityTest MacPeerCodeCheckHardenedTest MacWorkerGateTest MacConsoleSeatTest MacCaptureSupervisorTest MacCaptureErrorClassTest MacPermissionsTest MacOwnerGateTest
+    MacPeerCodeCheckTest MacPeerCodeCheckIdentityTest MacPeerCodeCheckHardenedTest MacWorkerGateTest MacConsoleSeatTest MacCaptureSupervisorTest MacCaptureErrorClassTest MacPermissionsTest MacOwnerGateTest MacKeymapTest MacKeyCodesSdkTest
     ClientQualityTest AdaptiveQualityTest PeerContextLifecycleTest VirtualSessionStateTest
     VirtualSessionRegistryTest VirtualSessionJournalTest VirtualSessionKeeperProcessTest
     VirtualSessionLaunchPlanTest VirtualSessionAccountEnvironmentTest VirtualSystemBusTest
