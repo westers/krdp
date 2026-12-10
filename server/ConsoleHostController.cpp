@@ -1989,6 +1989,10 @@ void ConsoleHostController::onControlRecord(RdpConnection *connection, ConsoleCo
             logResizeRefusal(error);
             replyTo(connection, BrokerControlRecords::consoleResize(requestId.left(64), false, error));
         };
+        if (!m_features.topology) {
+            refuse(u"this host cannot resize its screen"_s);
+            return;
+        }
         const double width = record.value(u"width"_s).toDouble(0);
         const double height = record.value(u"height"_s).toDouble(0);
         const double scale = record.value(u"scale"_s).toDouble(0);
@@ -2188,8 +2192,10 @@ void ConsoleHostController::onControlDevice(RdpConnection *connection, ConsoleCo
         return;
     }
     const auto request = std::get<DeviceControl::Request>(parsed);
-    const auto deviceCapabilities = CameraAvailability::capabilities(ConsoleDeviceCapabilities,
-        CameraAvailability::reason(m_server->cameraLoopbackDevice()));
+    // A host without device switching passes no capabilities, so checkSupported refuses with its standard text.
+    const std::optional<LayoutControl::DeviceCapabilities> deviceCapabilities = m_features.devices
+        ? std::optional(CameraAvailability::capabilities(ConsoleDeviceCapabilities, CameraAvailability::reason(m_server->cameraLoopbackDevice())))
+        : std::nullopt;
     if (const auto refused = DeviceControl::checkSupported(request, deviceCapabilities)) {
         replyTo(connection, LayoutControl::errorRecord(*refused));
         return;
@@ -2679,7 +2685,7 @@ void ConsoleHostController::syncControlState()
         finishVirtualTopology(u"not-owner"_s);
         stopMicrophone(DeviceControl::Revoked, u"console control changed; microphone disabled"_s);
         stopCamera(DeviceControl::Revoked, u"console control changed; camera disabled"_s);
-        finishResize(u"console control changed during resize"_s);
+        if (m_pendingResize) finishResize(u"console control changed during resize"_s);
         m_workerOwner = m_control.owner();
         ++m_controlGeneration;
         m_endpoint.setControlState({m_controlGeneration, m_workerOwner != 0});

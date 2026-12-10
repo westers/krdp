@@ -274,6 +274,62 @@ private Q_SLOTS:
                  (QJsonObject{{u"pointer"_s, true}, {u"maxRateHz"_s, DeskActivity::MaxRateHz}, {u"idleMs"_s, int(DeskActivity::IdleMs)}}));
     }
 
+    // Task 7 (a): taking control with no resize pending must not log a resize refusal.
+    void connectingAndTakingControlLogsNoResizeRefusal()
+    {
+        static QStringList *captured = nullptr;
+        QStringList lines;
+        captured = &lines;
+        const auto previous = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &message) {
+            if (captured) captured->append(message);
+        });
+        {
+            MappedHarness h("[General]\n", {}, true, 2000, 2); // admits the client and syncs control state
+            QVERIFY(h.host.m_control.ownsControl(h.client->id));
+        }
+        qInstallMessageHandler(previous);
+        captured = nullptr;
+        const auto hit = lines.filter(QStringLiteral("console control changed during resize"));
+        QVERIFY2(hit.isEmpty(), qPrintable(hit.join(u'|')));
+    }
+
+    // Task 7 (b): a host without topology refuses console-resize at once.
+    void resizeIsRefusedEarlyWithoutTopologyFeature()
+    {
+        DeskHarness h;
+        h.base.host.setHostFeatures({.devices = true, .pointerCapture = true, .replaceScreens = true, .deskActivity = true, .topology = false});
+        h.base.host.m_control.admit(h.base.client->id);
+        h.base.host.onControlRecord(&h.base.connection, h.base.client->id, QJsonObject{{u"type"_s, u"console-resize"_s},
+            {u"v"_s, 1}, {u"id"_s, u"fit-1"_s}, {u"output"_s, u"DP-1"_s},
+            {u"width"_s, 1600}, {u"height"_s, 900}, {u"scale"_s, 1.25}});
+        const auto replies = h.of(&h.base.connection, u"console-resize"_s);
+        QCOMPARE(replies.size(), 1);
+        QCOMPARE(replies.first().value(u"id"_s).toString(), u"fit-1"_s);
+        QCOMPARE(replies.first().value(u"ok"_s).toBool(true), false);
+        QCOMPARE(replies.first().value(u"message"_s).toString(), u"this host cannot resize its screen"_s);
+        QVERIFY(!h.base.host.m_pendingResize);
+        QVERIFY(!h.base.host.m_pendingPhysical);
+        QVERIFY(!h.base.host.m_resizeDeadline.isActive());
+    }
+
+    // Task 7 (c): a host without device switching refuses device changes; with devices unchanged behaviour.
+    void deviceControlIsRefusedWithoutDevicesFeature()
+    {
+        const QJsonObject request{{u"type"_s, u"device"_s}, {u"v"_s, 1}, {u"device"_s, u"playback"_s}, {u"action"_s, u"off"_s}};
+        {
+            DeskHarness h;
+            h.base.host.onControlRecord(&h.base.connection, h.base.client->id, request);
+            QCOMPARE(h.of(&h.base.connection, u"error"_s).size(), 0);
+            QCOMPARE(h.of(&h.base.connection, u"device"_s).size(), 1);
+        }
+        DeskHarness h;
+        h.base.host.setHostFeatures({.devices = false, .pointerCapture = true, .replaceScreens = true, .deskActivity = true, .topology = true});
+        h.base.host.onControlRecord(&h.base.connection, h.base.client->id, request);
+        const auto errors = h.of(&h.base.connection, u"error"_s);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(errors.first().value(u"message"_s).toString(), u"this host cannot switch devices during a session"_s);
+    }
+
     void switchedOffFeaturesLeaveTheCapabilityRecord()
     {
         DeskHarness h;
