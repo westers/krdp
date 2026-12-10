@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QList>
+#include <optional>
 #include <QPointF>
 #include <QString>
 
@@ -82,7 +83,7 @@ public:
      */
     Plan plan(const ConsoleWorkerWire::Input &input, const QPointF &position, qint64 nowMs, const InputContext &context);
 
-    /** Everything still held, released: keys newest first with the modifier flags shrinking. Forgets it all. */
+    /** Everything still held, released: keys newest first with the modifier flags shrinking. Forgets it all: click history, scroll remainders and the pointer position too. */
     QList<PlannedEvent> releaseAll();
     bool holdsAnything() const;
 

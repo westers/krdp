@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include "EvdevCodes.h"
 
@@ -95,6 +96,7 @@ Plan InputPlanner::planKey(const ConsoleWorkerWire::Input &input, const InputCon
     const auto held = std::find_if(m_keys.begin(), m_keys.end(), [evdev](const HeldKey &key) { return key.evdev == evdev; });
 
     if (evdev == Evdev::KeyCapsLock && m_options.capsLockAsFlag) {
+        if (down && context.locked && !context.usLayout) return refuse(Refusal::LockedNonUsLayout); // D4: a refused press leaves no state behind
         if (down && !m_capsDown) m_capsOn = !m_capsOn;
         m_capsDown = down;
         return {};
@@ -228,6 +230,7 @@ Plan InputPlanner::planMouse(const ConsoleWorkerWire::Input &input, const QPoint
 Plan InputPlanner::planWheel(const ConsoleWorkerWire::Input &input, const QPointF &position)
 {
     if (input.eventType != QEvent::Wheel) return refuse(Refusal::UnsupportedInput);
+    if (!std::isfinite(position.x()) || !std::isfinite(position.y())) return refuse(Refusal::UnsupportedInput);
     // The wire says positive y is down and positive x is right; CGEvent says the opposite for both (Ruling R8).
     // Multiply before dividing: 120 units are exactly pixelsPerNotch pixels, with no rounding error from 1/3.
     m_scrollRemainderX -= double(qBound(-MaxWheelUnits, input.angleDelta.x(), MaxWheelUnits)) * m_options.pixelsPerNotch / 120.0;
@@ -265,6 +268,10 @@ QList<PlannedEvent> InputPlanner::releaseAll()
         events.append(eventFor(held, false)); // flags after the removal: a released modifier drops its bit
     }
     m_capsDown = false;
+    m_positionKnown = false;
+    m_lastClickCount = 0;
+    m_scrollRemainderX = 0;
+    m_scrollRemainderY = 0;
     return events;
 }
 

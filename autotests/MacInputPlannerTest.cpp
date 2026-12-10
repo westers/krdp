@@ -610,6 +610,54 @@ private Q_SLOTS:
         // A new press after the release is a fresh press.
         QCOMPARE(buttonDown(planner, Qt::LeftButton, 30, 40, 5000).events.last().clickState, 1);
     }
+
+    void releaseAllForgetsClickHistoryScrollRemainderAndPosition()
+    {
+        InputPlannerOptions options;
+        options.pixelsPerNotch = 60.0;
+        InputPlanner planner(options);
+        buttonDown(planner, Qt::LeftButton, 30, 40, 0);
+        buttonUp(planner, Qt::LeftButton, 30, 40, 10);
+        buttonDown(planner, Qt::LeftButton, 30, 40, 50); // count 2, still held
+        QVERIFY(planner.plan(wheel(0, 1), QPointF(), 0, Unlocked).events.isEmpty()); // half a pixel pending
+        planner.releaseAll();
+        // 100 ms after the last click, same place: inside the multi-click window, yet a fresh start.
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 30, 40, 100).events.last().clickState, 1);
+        // The pending half pixel is gone: one more unit is again only half a pixel.
+        QVERIFY(planner.plan(wheel(0, 1), QPointF(), 0, Unlocked).events.isEmpty());
+        // The pointer position is unknown again: no delta.
+        planner.releaseAll();
+        QCOMPARE(move(planner, 5, 5).events[0].delta, QPointF(0, 0));
+    }
+
+    void aRefusedWheelPositionIsRefusedLikeAMouseOne()
+    {
+        InputPlanner planner;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        for (const QPointF &where : {QPointF(nan, 1), QPointF(1, inf)}) {
+            const Plan plan = planner.plan(wheel(0, 120), where, 0, Unlocked);
+            QVERIFY(plan.events.isEmpty());
+            QVERIFY(plan.refusal == Refusal::UnsupportedInput);
+        }
+        QCOMPARE(planner.plan(wheel(0, 120), QPointF(1, 1), 0, Unlocked).events[0].scrollY, -40); // no remainder was kept
+    }
+
+    void capsLockAsFlagOnALockedNonUsLayoutIsRefusedAndLeavesNoState()
+    {
+        InputPlannerOptions options;
+        options.capsLockAsFlag = true;
+        InputPlanner planner(options);
+        const Plan refused = press(planner, 58, LockedOther);
+        QVERIFY(refused.events.isEmpty());
+        QVERIFY(refused.refusal == Refusal::LockedNonUsLayout);
+        release(planner, 58, LockedOther);
+        QCOMPARE(press(planner, 30, Unlocked).events[0].flags, quint64(0)); // caps state unchanged
+        release(planner, 30);
+        press(planner, 58); // unlocked: toggles on as before
+        release(planner, 58);
+        QCOMPARE(press(planner, 30, Unlocked).events[0].flags, Flag::AlphaShift);
+    }
 };
 
 QTEST_GUILESS_MAIN(MacInputPlannerTest)
