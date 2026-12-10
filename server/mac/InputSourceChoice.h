@@ -15,4 +15,10 @@ inline bool usesRealInput(const QString &sourceName)
 {
     return sourceName == QLatin1String("capture");
 }
+
+/** Whether the worker may wake, hold awake and lock this Mac (SessionGuard): only the worker with the real screen; a test-pattern worker never does. */
+inline bool guardsRealScreen(const QString &sourceName)
+{
+    return usesRealInput(sourceName);
+}
 }

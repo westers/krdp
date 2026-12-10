@@ -17,6 +17,14 @@ private Q_SLOTS:
         }
         QVERIFY(!KRdp::usesRealInput(QString()));
     }
+
+    void onlyCaptureWakesAndLocksThisMac()
+    {
+        QVERIFY(KRdp::guardsRealScreen(QStringLiteral("capture")));
+        for (const QString &name : {QStringLiteral("testpattern"), QStringLiteral("fake"), QStringLiteral("Capture"), QStringLiteral(""), QString()}) {
+            QVERIFY2(!KRdp::guardsRealScreen(name), qPrintable(name));
+        }
+    }
 };
 
 QTEST_GUILESS_MAIN(MacInputSourceChoiceTest)

@@ -4,6 +4,7 @@
 // one is there that expects it.
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDir>
 #include <QSocketNotifier>
 #include <QTextStream>
 #include <QTimer>
@@ -25,6 +26,9 @@
 #include "MacWorker.h"
 #include "Permissions.h"
 #include "PlannedInputSink.h"
+#include "FileSessionMarker.h"
+#include "MacSystem.h"
+#include "SessionGuard.h"
 #include "Step3Probe.h"
 #include "ScreenCaptureKitSource.h"
 #include "TestPatternSource.h"
@@ -84,6 +88,8 @@ int main(int argc, char **argv)
     ::signal(SIGPIPE, SIG_IGN); // a vanished broker is a write error, not a signal death
     const rlimit noCore{0, 0};
     if (::setrlimit(RLIMIT_CORE, &noCore) != 0) qWarning("cannot disable core files: %s", std::strerror(errno));
+    // A timestamp on every line: the live gate reads its timings (idle period, lock delay, flaps) from worker.log. Mac worker only.
+    qSetMessagePattern(QStringLiteral("%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}"));
     QCoreApplication application(argc, argv);
     application.setApplicationName(QStringLiteral("farside-worker"));
     QCommandLineParser parser;
@@ -94,6 +100,10 @@ int main(int argc, char **argv)
     const QCommandLineOption sourceOption(QStringLiteral("source"), QStringLiteral("Where the pictures come from: capture or testpattern."),
                                           QStringLiteral("name"), QStringLiteral("capture"));
     parser.addOption(sourceOption);
+    const QCommandLineOption lockOption(QStringLiteral("lock-on-disconnect"),
+                                        QStringLiteral("Lock this Mac when the last client has gone: on or off."), QStringLiteral("on|off"),
+                                        QStringLiteral("on"));
+    parser.addOption(lockOption);
     const QCommandLineOption grantOption(QStringLiteral("request-permissions"),
                                          QStringLiteral("Ask macOS for the first missing permission, print the state and exit."));
     parser.addOption(grantOption);
@@ -104,6 +114,11 @@ int main(int argc, char **argv)
     const QString sourceName = parser.value(sourceOption);
     if (sourceName != QLatin1String("testpattern") && sourceName != QLatin1String("capture")) {
         qCritical().noquote() << "Unknown --source" << sourceName << "(capture or testpattern)";
+        return 2;
+    }
+    const QString lockValue = parser.value(lockOption);
+    if (lockValue != QLatin1String("on") && lockValue != QLatin1String("off")) {
+        qCritical().noquote() << "Unknown --lock-on-disconnect" << lockValue << "(on or off)";
         return 2;
     }
     const bool useCapture = sourceName == QLatin1String("capture");
@@ -136,6 +151,15 @@ int main(int argc, char **argv)
         worker = std::make_unique<KRdp::MacWorker>(makeSource(), makeInput(),
                                                    KRdp::ConsoleWorkerWire::EncoderCaps{probe.encoders, false, probe.renderNode});
         worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
+        if (KRdp::guardsRealScreen(sourceName)) { // only the worker with the real screen wakes or locks this Mac
+            KRdp::SessionGuard::Options options;
+            options.lockOnDisconnect = lockValue == QLatin1String("on");
+            worker->setSessionGuard(std::make_shared<KRdp::SessionGuard>(
+                KRdp::makeMacDisplayPower(), KRdp::makeMacScreenSession(),
+                std::make_unique<KRdp::FileSessionMarker>(QDir::homePath() + QStringLiteral("/Library/Application Support/Farside/session-open")),
+                options));
+            qInfo().noquote() << "Wake and lock: lock on disconnect is" << lockValue;
+        }
         QObject::connect(worker.get(), &KRdp::MacWorker::finished, &application, [&application](int code) {
             // A pause before launchd restarts us, so a refusing broker is not hammered.
             QTimer::singleShot(1000, &application, [code] { QCoreApplication::exit(code); });

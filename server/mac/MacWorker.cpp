@@ -3,6 +3,7 @@
 #include "MacWorker.h"
 
 #include <QDebug>
+#include <QPointer>
 
 #include <cmath>
 #include <utility>
@@ -32,6 +33,13 @@ MacWorker::MacWorker(std::unique_ptr<FrameSource> source, std::unique_ptr<InputS
     connect(&m_heartbeat, &QTimer::timeout, this, [this] { m_outbox.heartbeat(); });
     m_permissionTimer.setInterval(PermissionRecheckMs);
     connect(&m_permissionTimer, &QTimer::timeout, this, [this] { recheckPermissions(); });
+    m_idleRetry.setSingleShot(true);
+    m_idleRetry.setInterval(IdleRetryMs);
+    connect(&m_idleRetry, &QTimer::timeout, this, [this] {
+        if (m_finished || !m_idleWaiting) return;
+        m_idleWaiting = false;
+        startSource();
+    });
     connect(&m_socket, &QLocalSocket::readyRead, this, &MacWorker::readBroker);
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] { finish(1); });
 }
@@ -58,6 +66,7 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
         ::close(int(socketDescriptor));
         return false;
     }
+    if (m_guard) m_guard->recoverFromCrash(); // the last worker died during a session: lock the Mac now, whatever the permissions say
     m_clock.start();
     m_outbox.hello({MacConsoleSeat::sessionId(uid), uid, MacWorkerGate::helloToken()});
     m_outbox.caps(m_caps);
@@ -90,6 +99,15 @@ void MacWorker::startSource()
 void MacWorker::sourceFailed(const FrameSource::Failure &failure)
 {
     if (m_finished) return;
+    const bool idle = m_guard && m_policySeen && !m_displayPolicy.current().active;
+    if (failure.kind == FrameSource::Failure::Kind::Fatal && idle) {
+        // Nobody watches and the screen cannot be captured now (a sleeping display). Ending would make launchd restart us every
+        // second (2b-i, G8 and G10): wait quietly, and capture again when a viewer arrives or the timer fires (Ruling R6).
+        if (!std::exchange(m_idleLogged, true)) qInfo() << "Screen capture: unavailable while nobody is connected; waiting for a viewer or the screen";
+        m_idleWaiting = true;
+        m_idleRetry.start();
+        return;
+    }
     qWarning().noquote() << "Screen capture:" << failure.reason;
     if (failure.kind == FrameSource::Failure::Kind::PermissionDenied) {
         denyPermissions(PermissionState{false, true}.missingTokens());
@@ -185,6 +203,9 @@ bool MacWorker::openEncoder(const FrameSource::Geometry &geometry)
 void MacWorker::capture(CVPixelBufferRef image, const FrameSource::Geometry &geometry)
 {
     if (m_finished) return;
+    m_idleLogged = false;
+    m_idleWaiting = false;
+    m_idleRetry.stop();
     const bool changed = geometry != m_geometry;
     if (changed) {
         m_geometry = geometry;
@@ -256,6 +277,14 @@ void MacWorker::handle(const ConsoleWorkerWire::Record &record)
     using ConsoleWorkerWire::Kind;
     if (record.kind == Kind::Stop) {
         finish(0);
+    } else if (record.kind == Kind::DisplayPolicy) {
+        const auto policy = ConsoleWorkerWire::displayPolicy(record);
+        if (!policy) {
+            qWarning() << "Malformed display policy from the broker (is it the paired version?)";
+            finish(1);
+            return;
+        }
+        applyDisplayPolicy(*policy);
     } else if (record.kind == Kind::RequestKeyFrame) {
         m_encoder->requestKeyFrame();
         requestPicture();
@@ -335,16 +364,38 @@ void MacWorker::resetConfig()
     applyConfig({});
 }
 
+void MacWorker::applyDisplayPolicy(const ConsoleWorkerWire::DisplayPolicy &policy)
+{
+    if (!m_displayPolicy.accept(policy)) return; // stale, repeated or contradictory: changes nothing
+    m_policySeen = true;
+    qInfo() << "Display policy: viewer" << (policy.active ? "on" : "off") << "wake" << (policy.wakeEnabled ? "on" : "off") << "revision"
+            << policy.revision;
+    if (m_guard) m_guard->setViewerPolicy(policy.active, policy.wakeEnabled);
+    if (policy.active && m_idleWaiting) {
+        m_idleWaiting = false; // a viewer is waiting: capture again now, the display was just woken
+        m_idleRetry.stop();
+        startSource();
+    }
+}
+
 void MacWorker::finish(int exitCode)
 {
     if (m_finished) return;
     m_finished = true;
     m_heartbeat.stop();
     m_permissionTimer.stop();
+    m_idleRetry.stop();
     m_source->stop();
     m_encoder->close();
     m_input->releaseAll();
     m_socket.disconnectFromServer();
-    Q_EMIT finished(exitCode);
+    if (!m_guard) {
+        Q_EMIT finished(exitCode);
+        return;
+    }
+    // Every way a session ends leaves the Mac locked (Rulings R3 and R7): the guard locks first, then the worker reports that it is done.
+    m_guard->ending([self = QPointer<MacWorker>(this), exitCode] {
+        if (self) Q_EMIT self->finished(exitCode);
+    });
 }
 }

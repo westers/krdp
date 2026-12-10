@@ -15,9 +15,11 @@
 
 #include "ConsoleWorkerOutbox.h"
 #include "ConsoleWorkerWire.h"
+#include "DisplayWakePolicy.h"
 #include "FrameSource.h"
 #include "InputSink.h"
 #include "Permissions.h"
+#include "SessionGuard.h"
 #include "VtEncoder.h"
 
 namespace KRdp
@@ -49,6 +51,17 @@ public:
     /** Tests only: a shorter recheck interval. Before start(). */
     void setPermissionRecheckInterval(int milliseconds) { m_permissionTimer.setInterval(milliseconds); }
 
+    /**
+     * The wake and lock decisions (plan 3). Without one the worker ignores the broker's DisplayPolicy, locks nothing and ends on a
+     * fatal capture error, as before. Before start().
+     */
+    void setSessionGuard(std::shared_ptr<SessionGuard> guard) { m_guard = std::move(guard); }
+
+    /** After a DisplayPolicy was seen and nobody watches, a capture that gave up is tried again after this long instead of ending the worker (Ruling R6). */
+    static constexpr int IdleRetryMs = 2000;
+    /** Tests only: a shorter or longer retry interval. */
+    void setIdleRetryInterval(int milliseconds) { m_idleRetry.setInterval(milliseconds); }
+
     /** Takes over \a socketDescriptor and greets the broker as \a uid's desktop. False when it cannot be used. */
     bool start(qintptr socketDescriptor, quint32 uid);
 
@@ -78,6 +91,7 @@ private:
     void denyPermissions(const QByteArray &tokens);
     /** Ends the session as a missing permission at connect time does, when Accessibility has been switched off since. */
     void recheckPermissions();
+    void applyDisplayPolicy(const ConsoleWorkerWire::DisplayPolicy &policy);
     /** Asks the source for a picture on the next turn of the event loop (never from inside capture()). */
     void requestPicture();
     void finish(int exitCode);
@@ -105,6 +119,12 @@ private:
     bool m_lostFrameLogged = false; // one log line per worker, a keyframe request each time
     std::shared_ptr<Permissions> m_permissions;
     bool m_probeRunning = false; // one Accessibility probe at a time
+    std::shared_ptr<SessionGuard> m_guard;
+    DisplayWakePolicy m_displayPolicy; // the newest accepted policy of this broker connection
+    bool m_policySeen = false; // a policy arrived: the broker is paired and tells us who watches
+    QTimer m_idleRetry; // single shot: capture gave up while nobody watches, try again quietly
+    bool m_idleWaiting = false; // a Fatal was absorbed and no capture has started since
+    bool m_idleLogged = false; // the one log line of this idle period was written
     bool m_started = false;
     bool m_pointerRefusalLogged = false;
     bool m_finished = false;
