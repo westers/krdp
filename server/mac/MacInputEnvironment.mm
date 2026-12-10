@@ -13,13 +13,14 @@ namespace
 class MacInputEnvironment final : public InputEnvironment
 {
 public:
-    // The Text Input Sources calls belong on the main thread; the worker's input arrives on its main thread (the socket's
+    // Main thread only: the Text Input Sources calls belong on the main thread; the worker's input arrives on its main thread (the socket's
     // slot), as the spike's unlock probe did explicitly with dispatch_sync.
     InputContext context() const override
     {
         InputContext result;
         NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
-        result.locked = [session[@"CGSSessionScreenIsLocked"] boolValue]; // nil (no session) reads as NO
+        id lockedValue = session[@"CGSSessionScreenIsLocked"];
+        result.locked = lockedFromSessionValue(session != nil, lockedValue != nil, [lockedValue boolValue]); // no session: locked
         result.usLayout = false; // an unknown layout counts as not U.S.: the safe answer at the lock screen
         if (TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource()) {
             NSString *identifier = (__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyInputSourceID);

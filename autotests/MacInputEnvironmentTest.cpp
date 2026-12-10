@@ -10,6 +10,16 @@ class MacInputEnvironmentTest : public QObject
 {
     Q_OBJECT
 private Q_SLOTS:
+    // No session dictionary is an unknown state: it counts as locked. Without the key a present dictionary is unlocked.
+    void anUnknownSessionCountsAsLocked()
+    {
+        QVERIFY(lockedFromSessionValue(false, false, false));
+        QVERIFY(lockedFromSessionValue(false, true, false));
+        QVERIFY(!lockedFromSessionValue(true, false, false));
+        QVERIFY(!lockedFromSessionValue(true, true, false));
+        QVERIFY(lockedFromSessionValue(true, true, true));
+    }
+
     // The state is only read. What it is depends on the Mac and the session this runs in, so the test pins only that
     // reading twice in a row agrees and never crashes (an ssh session has no window server: the layout may be unknown).
     void readingTheStateIsStableAndNeverPrompts()
