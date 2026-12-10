@@ -9,6 +9,11 @@
 #   status     shows what launchd knows and the log tails; changes nothing        (safe for an agent)
 #   install    STEVE, sudo: writes both plists and loads both jobs
 #   uninstall  STEVE, sudo: unloads both jobs and removes both plists (logs stay)
+# Install as the logged-in user: `sudo scripts/mac/farside-services.sh install` (the owner is $SUDO_USER; a plain root login is refused).
+# Settings are environment variables, and sudo drops them, so pass them through env:
+#   sudo env FARSIDE_LOCK_ON_DISCONNECT=off scripts/mac/farside-services.sh install     (recovery lever: no lock when a client leaves)
+#   also: FARSIDE_BUILD, FARSIDE_ADDRESS (0.0.0.0), FARSIDE_CERT, FARSIDE_KEY, FARSIDE_OWNER. Test hooks: FARSIDE_ROOT, FARSIDE_LAUNCHCTL,
+#   FARSIDE_OWNER_HOME, FARSIDE_OWNER_UID.
 # The login window is NOT served here: no worker can run before somebody logs in (stage 2 of the spec).
 set -euo pipefail
 
@@ -40,11 +45,23 @@ sub() { sed_escape "$(xml_escape "$1")"; }
 
 validate() {
     case "$LOCK" in on|off) ;; *) die "FARSIDE_LOCK_ON_DISCONNECT must be on or off, not '$LOCK'" ;; esac
-    case "$ADDRESS" in
-        *[!0-9.]*) die "FARSIDE_ADDRESS must be an IPv4 address, not '$ADDRESS'" ;;
-        "") die "FARSIDE_ADDRESS is empty" ;;
-    esac
+    local oct IFS=.
+    # shellcheck disable=SC2086
+    set -- $ADDRESS
+    [ $# -eq 4 ] || die "FARSIDE_ADDRESS must be a dotted IPv4 address, not '$ADDRESS'"
+    for oct in "$@"; do
+        case "$oct" in ""|*[!0-9]*) die "FARSIDE_ADDRESS must be a dotted IPv4 address, not '$ADDRESS'" ;; esac
+        [ ${#oct} -le 3 ] && [ "$oct" -le 255 ] || die "FARSIDE_ADDRESS part '$oct' is above 255"
+    done
+    IFS=$' \t\n'
     [ -n "$OWNER_HOME" ] || die "cannot find the home folder of $OWNER"
+    if [ "$OWNER" = root ] || [ "$OWNER_UID" = 0 ]; then
+        die "the owner resolves to root: run it as 'sudo' from the logged-in user's account (or set FARSIDE_OWNER); the worker must run in that user's session, not gui/0"
+    fi
+    local v
+    for v in "$BUILD" "$CERT" "$KEY" "$OWNER_HOME"; do
+        case "$v" in /*) ;; *) die "path must be absolute: '$v'" ;; esac
+    done
 }
 
 lint() { if [ "$(uname -s)" = Darwin ] && command -v plutil >/dev/null 2>&1; then plutil -lint "$@" >/dev/null; fi; }
@@ -78,6 +95,38 @@ check() {
 
 is_loaded() { "$LAUNCHCTL" print "$1" >/dev/null 2>&1; }
 
+# Boot a job out and wait (bounded, 10 s) until launchd no longer knows the label: an immediate bootstrap of the same
+# label can fail with error 5.
+boot_out() {
+    local n=0
+    "$LAUNCHCTL" bootout "$1" 2>/dev/null || true
+    while is_loaded "$1"; do
+        n=$((n + 1))
+        [ "$n" -le 20 ] || die "$1 is still loaded 10 s after bootout; nothing was written. Try: sudo launchctl bootout $1"
+        sleep 0.5
+    done
+}
+
+recovery_report() {
+    {
+        echo "farside-services: could not load $1 ($2)."
+        echo "  plists written: $(ls "$DPLIST" "$APLIST" 2>/dev/null | tr '\n' ' ')"
+        echo "  loaded now:     $(for l in "system/$DLABEL" "gui/$OWNER_UID/$ALABEL"; do is_loaded "$l" && printf '%s ' "$l"; done)"
+        echo "  to retry:       sudo $0 install      to undo: sudo $0 uninstall"
+        echo "  by hand:        sudo launchctl bootstrap $1 $2"
+    } >&2
+}
+
+# Retry a few times (bootstrap right after a bootout can fail with error 5).
+boot_strap() {
+    local n=0
+    until "$LAUNCHCTL" bootstrap "$1" "$2"; do
+        n=$((n + 1))
+        if [ "$n" -ge 4 ]; then recovery_report "$1" "$2"; exit 1; fi
+        sleep 1
+    done
+}
+
 install_services() {
     [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || die "install needs sudo"
     check
@@ -94,15 +143,15 @@ install_services() {
     trap 'rm -rf -- "${INSTALL_SCRATCH:?}"' EXIT
     render_to "$INSTALL_SCRATCH/d.plist" "$INSTALL_SCRATCH/a.plist"
     # A job that is already loaded is booted out first, so the new plist takes effect.
-    "$LAUNCHCTL" bootout "system/$DLABEL" 2>/dev/null || true
-    "$LAUNCHCTL" bootout "gui/$OWNER_UID/$ALABEL" 2>/dev/null || true
+    boot_out "system/$DLABEL"
+    boot_out "gui/$OWNER_UID/$ALABEL"
     install -m 644 "$INSTALL_SCRATCH/d.plist" "$DPLIST"
     install -m 644 "$INSTALL_SCRATCH/a.plist" "$APLIST"
     if [ -z "$ROOT" ]; then chown root:wheel "$DPLIST" "$APLIST"; fi
-    "$LAUNCHCTL" bootstrap system "$DPLIST"
+    boot_strap system "$DPLIST"
     # The agent loads into the owner's login session. Without one (nobody logged in) it loads by itself at the next login.
-    if "$LAUNCHCTL" print "gui/$OWNER_UID" >/dev/null 2>&1 || [ -n "$ROOT" ]; then
-        "$LAUNCHCTL" bootstrap "gui/$OWNER_UID" "$APLIST"
+    if "$LAUNCHCTL" print "gui/$OWNER_UID" >/dev/null 2>&1; then
+        boot_strap "gui/$OWNER_UID" "$APLIST"
     else
         echo "install: $OWNER is not logged in; the worker loads at the next login"
     fi
@@ -113,7 +162,7 @@ uninstall_services() {
     [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || die "uninstall needs sudo"
     "$LAUNCHCTL" bootout "gui/$OWNER_UID/$ALABEL" 2>/dev/null || true
     "$LAUNCHCTL" bootout "system/$DLABEL" 2>/dev/null || true
-    rm -f -- "$DPLIST" "$APLIST"
+    rm -f -- "${DPLIST:?}" "${APLIST:?}"
     echo "uninstall: done. The logs stay in $DLOGDIR and $ALOGDIR"
 }
 
@@ -126,7 +175,10 @@ status() {
     echo "== plists"
     ls -l "$DPLIST" "$APLIST" 2>&1 || true
     for label in "$DLOGDIR/console-host.log" "$ALOGDIR/worker.log"; do
-        [ -f "$label" ] && { echo "--- $label (last 15 lines)"; tail -n 15 "$label"; }
+        if [ -f "$label" ]; then
+            echo "--- $label (last 15 lines)"
+            tail -n 15 "$label" 2>&1 || echo "(cannot read it as this user; try sudo)"
+        fi
     done
     return 0
 }
@@ -144,5 +196,6 @@ case "${1:-}" in
     status) status ;;
     install) install_services ;;
     uninstall) uninstall_services ;;
-    *) echo "usage: $0 render|check|status|install|uninstall" >&2; exit 2 ;;
+    *) echo "usage: $0 render|check|status|install|uninstall
+  install/uninstall: sudo $0 install   (settings through env: sudo env FARSIDE_LOCK_ON_DISCONNECT=off $0 install)" >&2; exit 2 ;;
 esac

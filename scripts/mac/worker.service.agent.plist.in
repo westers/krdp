@@ -13,7 +13,7 @@
     <key>EnvironmentVariables</key><dict><key>QT_MESSAGE_PATTERN</key><string>%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}</string></dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
-    <key>ThrottleInterval</key><integer>1</integer>
+    <key>ThrottleInterval</key><integer>10</integer>
     <key>ProcessType</key><string>Interactive</string>
     <key>Umask</key><integer>63</integer>
     <key>StandardOutPath</key><string>@LOGDIR@/worker.log</string>

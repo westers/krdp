@@ -18,7 +18,7 @@
     <key>EnvironmentVariables</key><dict><key>QT_MESSAGE_PATTERN</key><string>%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}</string></dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
-    <key>ThrottleInterval</key><integer>5</integer>
+    <key>ThrottleInterval</key><integer>10</integer>
     <key>ProcessType</key><string>Background</string>
     <key>Umask</key><integer>63</integer>
     <key>StandardOutPath</key><string>@LOGDIR@/console-host.log</string>

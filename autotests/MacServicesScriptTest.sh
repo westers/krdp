@@ -6,7 +6,7 @@
 set -euo pipefail
 script=$1
 scratch=$(mktemp -d)
-trap 'rm -rf -- "${scratch:?}"' EXIT
+trap 'chmod -R u+rwX -- "${scratch:?}" 2>/dev/null || true; rm -rf -- "${scratch:?}"' EXIT
 
 bin="$scratch/build/bin"
 mkdir -p "$bin/farside-worker.app/Contents/MacOS" "$scratch/root" "$scratch/home"
@@ -18,7 +18,17 @@ printf 'x' >"$scratch/server.key"
 cat >"$scratch/launchctl" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$FAKE_LOG"
-if [ "$1" = print ]; then exit "${FAKE_PRINT_RC:-1}"; fi
+if [ "$1" = bootstrap ] && [ -n "${FAKE_BOOTSTRAP_FAILS:-}" ]; then
+    n=$(cat "$FAKE_BOOTSTRAP_FAILS"); if [ "$n" -gt 0 ]; then echo $((n - 1)) >"$FAKE_BOOTSTRAP_FAILS"; echo "Bootstrap failed: 5" >&2; exit 5; fi
+fi
+if [ "$1" = print ]; then
+    case "$2" in
+        gui/501) [ -z "${FAKE_NO_GUI:-}" ]; exit $? ;;
+        system/io.github.westers.farside.console-host)
+            if [ -n "${FAKE_STICKY:-}" ]; then n=$(cat "$FAKE_STICKY"); if [ "$n" -gt 0 ]; then echo $((n - 1)) >"$FAKE_STICKY"; exit 0; fi; fi ;;
+    esac
+    exit "${FAKE_PRINT_RC:-1}"
+fi
 exit 0
 EOF
 chmod +x "$scratch/launchctl"
@@ -61,9 +71,10 @@ if FARSIDE_ADDRESS='1.2.3.4</string>' "$script" render >/dev/null 2>&1; then fai
 
 # 3. install refuses while the hand-loaded test worker is loaded, and writes nothing.
 : >"$FAKE_LOG"
-if FAKE_PRINT_RC=0 "$script" install >/dev/null 2>&1; then fail "install ran with the test worker loaded"; fi
-[ ! -e "$daemon" ] || fail "a refused install wrote a file"
-if grep -q bootstrap "$FAKE_LOG"; then fail "a refused install called bootstrap"; fi
+out=$(FAKE_PRINT_RC=0 "$script" install 2>&1) && fail "install ran with the test worker loaded"
+case "$out" in *"hand-loaded test worker"*) ;; *) fail "the refusal does not say why: $out" ;; esac
+[ ! -e "$daemon" ] && [ ! -e "$agent" ] || fail "a refused install wrote a file"
+if grep -qE '^(bootstrap|bootout) ' "$FAKE_LOG"; then fail "a refused install changed launchd: $(cat "$FAKE_LOG")"; fi
 
 # 4. install writes both plists as 644 and asks launchd to load them in the right domains.
 : >"$FAKE_LOG"
@@ -72,6 +83,10 @@ if grep -q bootstrap "$FAKE_LOG"; then fail "a refused install called bootstrap"
 [ "$(ls -l "$agent" | cut -c1-10)" = "-rw-r--r--" ] || fail "agent plist mode"
 grep -q "^bootstrap system $daemon\$" "$FAKE_LOG" || fail "no bootstrap of the daemon: $(cat "$FAKE_LOG")"
 grep -q "^bootstrap gui/501 $agent\$" "$FAKE_LOG" || fail "no bootstrap of the agent: $(cat "$FAKE_LOG")"
+# order: daemon bootout, agent bootout, then daemon bootstrap, then agent bootstrap
+order=$(grep -nE '^(bootout|bootstrap) ' "$FAKE_LOG" | cut -d: -f2- | tr '\n' '|')
+want="bootout system/io.github.westers.farside.console-host|bootout gui/501/io.github.westers.farside.worker|bootstrap system $daemon|bootstrap gui/501 $agent|"
+[ "$order" = "$want" ] || fail "launchctl order: $order"
 [ -d "$scratch/home/Library/Logs/Farside" ] || fail "no agent log folder"
 [ -d "$scratch/root/var/log/farside" ] || fail "no daemon log folder"
 
@@ -79,6 +94,49 @@ grep -q "^bootstrap gui/501 $agent\$" "$FAKE_LOG" || fail "no bootstrap of the a
 : >"$FAKE_LOG"
 "$script" install >/dev/null
 grep -q "^bootout system/io.github.westers.farside.console-host\$" "$FAKE_LOG" || fail "second install did not boot the daemon out first"
+
+# 5b. a bootstrap that fails with error 5 is retried, and the retry gives a loaded result; a stuck label is waited out.
+echo 2 >"$scratch/fails"; echo 2 >"$scratch/sticky"; : >"$FAKE_LOG"
+FAKE_BOOTSTRAP_FAILS="$scratch/fails" FAKE_STICKY="$scratch/sticky" "$script" install >/dev/null 2>&1 || fail "install did not survive a transient bootstrap failure"
+[ "$(grep -c '^bootstrap system' "$FAKE_LOG")" = 3 ] || fail "daemon bootstrap was not retried: $(cat "$FAKE_LOG")"
+# a bootstrap that keeps failing says what is installed, what is loaded and how to recover, and exits non-zero.
+echo 99 >"$scratch/fails"
+out=$(FAKE_BOOTSTRAP_FAILS="$scratch/fails" "$script" install 2>&1) && fail "install reported success while bootstrap failed"
+case "$out" in *"to retry:"*"launchctl bootstrap system"*) ;; *) fail "no recovery message: $out" ;; esac
+# the owner not being logged in: the agent is written but not bootstrapped, and it says so.
+: >"$FAKE_LOG"
+out=$(FAKE_NO_GUI=1 "$script" install 2>&1) || fail "install failed with the owner logged out"
+if grep -q '^bootstrap gui' "$FAKE_LOG"; then fail "bootstrapped the agent with no login session"; fi
+case "$out" in *"not logged in"*) ;; *) fail "no not-logged-in note: $out" ;; esac
+[ -e "$agent" ] || fail "the agent plist was not written"
+
+# 5c. refusals: root owner, a relative path, a bad address; the recovery lever is documented as a sudo env form.
+out=$(FARSIDE_OWNER=root FARSIDE_OWNER_UID=0 "$script" install 2>&1) && fail "install accepted a root owner"
+case "$out" in *root*) ;; *) fail "root refusal silent: $out" ;; esac
+if FARSIDE_BUILD=relative/bin "$script" check >/dev/null 2>&1; then fail "a relative build path was accepted"; fi
+for a in 999.1.1.1 1.2.3 1.2.3.4.5 256.0.0.1 a.b.c.d; do
+    if FARSIDE_ADDRESS=$a "$script" render >/dev/null 2>&1; then fail "address '$a' was accepted"; fi
+done
+FARSIDE_ADDRESS=255.0.10.1 "$script" render >/dev/null || fail "a good address was refused"
+usage=$("$script" 2>&1 || true)
+case "$usage" in *"sudo env FARSIDE_LOCK_ON_DISCONNECT=off"*) ;; *) fail "usage does not show the sudo env form" ;; esac
+sudoenv=$(env FARSIDE_LOCK_ON_DISCONNECT=off "$script" render 2>&1) || fail "env form failed"
+has "$agent" "<string>off</string>"
+
+# 5d. sed-special characters in paths come out as the same path in the plist.
+odd="$scratch/we&ird|dir"
+mkdir -p "$odd/bin/farside-worker.app/Contents/MacOS"; : >"$odd/bin/farside-console-host"
+FARSIDE_BUILD="$odd/bin" "$script" render >/dev/null || fail "render with special characters failed"
+has "$daemon" "<string>$scratch/we&amp;ird|dir/bin/farside-console-host</string>"
+"$script" render >/dev/null
+
+# 5e. status survives an unreadable log.
+mkdir -p "$scratch/root/var/log/farside"; echo secret >"$scratch/root/var/log/farside/console-host.log"; chmod 000 "$scratch/root/var/log/farside/console-host.log"
+mkdir -p "$scratch/home/Library/Logs/Farside"; echo mine >"$scratch/home/Library/Logs/Farside/worker.log"
+out=$("$script" status 2>&1) || fail "status aborted on an unreadable log"
+case "$out" in *mine*) ;; *) fail "status skipped the worker log after the unreadable one" ;; esac
+chmod 644 "$scratch/root/var/log/farside/console-host.log"
+"$script" install >/dev/null
 
 # 6. check refuses a missing worker bundle or certificate.
 mv "$bin/farside-worker.app" "$scratch/aside"
