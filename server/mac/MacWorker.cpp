@@ -107,12 +107,17 @@ void MacWorker::denyPermissions(const QByteArray &tokens)
 
 void MacWorker::recheckPermissions()
 {
-    if (m_finished || !m_permissions) return;
-    if (m_permissions->check().accessibility) return;
-    // Events posted without Accessibility are discarded silently: the person at the client would type into nothing. End the
-    // session on the path of a permission that was missing at connect time (2b-i); no new record, no new wording.
-    qWarning().noquote() << "macOS no longer allows this worker:" << permissionName(PermissionKind::Accessibility);
-    denyPermissions(PermissionState{true, false}.missingTokens());
+    if (m_finished || !m_permissions || m_probeRunning) return;
+    m_probeRunning = true;
+    m_permissions->probeAccessibility([this, alive = QPointer<MacWorker>(this)](std::optional<bool> trusted) {
+        if (!alive) return;
+        m_probeRunning = false;
+        if (m_finished || !trusted || *trusted) return; // a probe that could not tell changes nothing
+        // Events posted without Accessibility are discarded silently: the person at the client would type into nothing. End the
+        // session on the path of a permission that was missing at connect time (2b-i); no new record, no new wording.
+        qWarning().noquote() << "macOS no longer allows this worker:" << permissionName(PermissionKind::Accessibility);
+        denyPermissions(PermissionState{true, false}.missingTokens());
+    });
 }
 
 void MacWorker::requestPicture()

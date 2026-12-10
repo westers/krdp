@@ -5,8 +5,11 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDebug>
+#include <QProcess>
+#include <QTimer>
 
 namespace KRdp
 {
@@ -38,19 +41,13 @@ std::optional<PermissionKind> PermissionState::firstMissing() const
     return std::nullopt;
 }
 
-namespace
+int runAccessibilityProbe()
 {
-/** Asks the system for the focused application: fails with kAXErrorAPIDisabled once Accessibility is revoked. */
-bool liveAccessibilityWorks()
-{
-    AXUIElementRef system = AXUIElementCreateSystemWide();
-    CFTypeRef value = nullptr;
-    const AXError error = AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute, &value);
-    if (value) CFRelease(value);
-    CFRelease(system);
-    return accessibilityFromAxError(static_cast<int>(error));
+    return AXIsProcessTrusted() && CGPreflightPostEventAccess() ? 0 : 1;
 }
 
+namespace
+{
 class SystemPermissions final : public Permissions
 {
 public:
@@ -59,14 +56,51 @@ public:
         const bool screen = CGPreflightScreenCaptureAccess();
         const bool ax = AXIsProcessTrusted();
         const bool postEvent = CGPreflightPostEventAccess();
-        const bool axLive = liveAccessibilityWorks();
         static qint64 lastLog = 0;
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         if (now - lastLog >= 10) {
             lastLog = now;
-            qInfo().noquote() << QStringLiteral("Permissions: screen=%1 ax=%2 postEvent=%3 axLive=%4").arg(screen).arg(ax).arg(postEvent).arg(axLive);
+            const int probe = *m_lastProbe; // -1 until a probe has answered
+            qInfo().noquote() << QStringLiteral("Permissions: screen=%1 ax=%2 postEvent=%3 probe=%4")
+                                     .arg(screen).arg(ax).arg(postEvent).arg(probe < 0 ? QStringLiteral("?") : QString::number(probe));
         }
-        return {screen, ax && postEvent && axLive};
+        return {screen, ax && postEvent};
+    }
+
+    void probeAccessibility(std::function<void(std::optional<bool>)> done) override
+    {
+        auto *process = new QProcess;
+        struct State {
+            bool started = false;
+            bool finished = false;
+        };
+        auto state = std::make_shared<State>();
+        auto lastProbe = m_lastProbe;
+        auto finish = [process, state, lastProbe, done = std::move(done)](const ProbeResult &result, const char *how) {
+            if (state->finished) return;
+            state->finished = true;
+            const std::optional<bool> trusted = accessibilityFromProbe(result);
+            if (trusted) *lastProbe = *trusted ? 1 : 0;
+            else qWarning() << "Accessibility probe could not tell:" << how << "; treated as unchanged";
+            process->deleteLater();
+            done(trusted);
+        };
+        QObject::connect(process, &QProcess::started, process, [state] { state->started = true; });
+        QObject::connect(process, &QProcess::finished, process, [state, finish](int code, QProcess::ExitStatus status) {
+            finish({true, false, status == QProcess::CrashExit, code}, "the probe crashed");
+        });
+        QObject::connect(process, &QProcess::errorOccurred, process, [state, finish](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) finish({false, false, false, -1}, "the probe did not start");
+        });
+        QTimer::singleShot(ProbeTimeoutMs, process, [process, state, finish] {
+            if (state->finished) return;
+            process->kill();
+            finish({state->started, true, false, -1}, "the probe timed out");
+        });
+        process->setStandardInputFile(QProcess::nullDevice());
+        process->setStandardOutputFile(QProcess::nullDevice());
+        process->setStandardErrorFile(QProcess::nullDevice());
+        process->start(QCoreApplication::applicationFilePath(), {QString::fromLatin1(ProbeAccessibilityArgument)});
     }
 
     void request(PermissionKind kind) override
@@ -82,6 +116,9 @@ public:
         CFRelease(options);
         if (!CGPreflightPostEventAccess()) CGRequestPostEventAccess();
     }
+
+private:
+    std::shared_ptr<int> m_lastProbe = std::make_shared<int>(-1);
 };
 }
 

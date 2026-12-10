@@ -7,6 +7,7 @@
 #include <QLocalSocket>
 #include <QObject>
 #include <QPointF>
+#include <QPointer>
 #include <QTimer>
 
 #include <memory>
@@ -103,6 +104,7 @@ private:
     bool m_reopened = false; // the encoder was reopened since the last good picture
     bool m_lostFrameLogged = false; // one log line per worker, a keyframe request each time
     std::shared_ptr<Permissions> m_permissions;
+    bool m_probeRunning = false; // one Accessibility probe at a time
     bool m_started = false;
     bool m_pointerRefusalLogged = false;
     bool m_finished = false;

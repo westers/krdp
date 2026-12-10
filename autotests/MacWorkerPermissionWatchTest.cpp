@@ -4,6 +4,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 #include <memory>
 
@@ -31,6 +32,23 @@ public:
         return state;
     }
     void request(PermissionKind) override {}
+};
+
+/** Answers the asynchronous probe by script, like the real probe child: later, and possibly "could not tell". */
+class ProbingPermissions final : public Permissions
+{
+public:
+    std::optional<bool> answer = true;
+    int probes = 0;
+    bool answerNever = false; // a probe that never completes
+    PermissionState check() const override { return {true, true}; }
+    void request(PermissionKind) override {}
+    void probeAccessibility(std::function<void(std::optional<bool>)> done) override
+    {
+        ++probes;
+        if (answerNever) return;
+        QTimer::singleShot(10, [done = std::move(done), a = answer] { done(a); });
+    }
 };
 
 class CountingInput final : public InputSink
@@ -121,6 +139,42 @@ private Q_SLOTS:
         QTRY_VERIFY(rig.permissions->checks >= 3);
         QTest::qWait(5 * Interval);
         QCOMPARE(finished.size(), 0);
+    }
+
+    void aProbeThatSaysNotTrustedEndsTheSession()
+    {
+        Rig rig;
+        auto probing = std::make_shared<ProbingPermissions>();
+        rig.worker->setPermissions(probing);
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        QTRY_VERIFY(probing->probes >= 1);
+        QCOMPARE(finished.size(), 0);
+        probing->answer = false;
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+        QTRY_VERIFY(rig.sawAccessibilityRefusal());
+    }
+
+    void aProbeThatCannotTellChangesNothing()
+    {
+        Rig rig;
+        auto probing = std::make_shared<ProbingPermissions>();
+        probing->answer = std::nullopt;
+        rig.worker->setPermissions(probing);
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        QTRY_VERIFY(probing->probes >= 3);
+        QTest::qWait(5 * Interval);
+        QCOMPARE(finished.size(), 0);
+        QVERIFY(!rig.sawAccessibilityRefusal());
+    }
+
+    void onlyOneProbeRunsAtATime()
+    {
+        Rig rig;
+        auto probing = std::make_shared<ProbingPermissions>();
+        probing->answerNever = true;
+        rig.worker->setPermissions(probing);
+        QTest::qWait(8 * Interval);
+        QCOMPARE(probing->probes, 1);
     }
 
     void theDefaultRecheckIsThreeSeconds()

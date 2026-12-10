@@ -5,6 +5,8 @@
 #include <QByteArray>
 #include <QStringList>
 
+#include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -15,18 +17,41 @@ enum class PermissionKind {
     Accessibility, ///< "Accessibility": the control and the posting of input events
 };
 
-/** kAXErrorAPIDisabled (ApplicationServices/AXError.h), repeated so the decision below builds and tests without macOS headers. */
-constexpr int AxErrorApiDisabled = -25211;
+/** The argument that makes the worker executable a one-shot Accessibility probe (see runAccessibilityProbe). */
+constexpr const char *ProbeAccessibilityArgument = "--probe-accessibility";
+/** How long the parent waits for the probe child before it gives up on that probe. */
+constexpr int ProbeTimeoutMs = 2000;
+
+/** True when the command line asks for the probe. The probe branch of main() runs before anything else starts. */
+inline bool wantsAccessibilityProbe(int argc, char **argv)
+{
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], ProbeAccessibilityArgument) == 0) return true;
+    }
+    return false;
+}
 
 /**
- * Live Accessibility trust from the result of an AX call. AXIsProcessTrusted() and CGPreflightPostEventAccess() keep
- * answering "true" in a running process after the grant is revoked, but a real AX call then fails with
- * kAXErrorAPIDisabled. Any other result (success, kAXErrorNoValue, ...) means the call was allowed.
+ * AXIsProcessTrusted() and CGPreflightPostEventAccess() keep answering "true" in a running process after the grant is
+ * revoked, but a fresh process reads the truth. So the worker asks a short-lived child (its own executable with
+ * ProbeAccessibilityArgument): exit 0 = trusted, exit 1 = not trusted.
  */
-inline bool accessibilityFromAxError(int axError)
+struct ProbeResult {
+    bool started = false; ///< the child was seen to start
+    bool timedOut = false;
+    bool crashed = false;
+    int exitCode = -1;
+};
+
+/** What a probe result means: true/false, or none when the probe could not tell (the caller then changes nothing). */
+inline std::optional<bool> accessibilityFromProbe(const ProbeResult &result)
 {
-    return axError != AxErrorApiDisabled;
+    if (!result.started || result.timedOut || result.crashed) return std::nullopt;
+    return result.exitCode == 0;
 }
+
+/** The child side: exit code 0 when AXIsProcessTrusted() && CGPreflightPostEventAccess(), else 1. Prints nothing, opens nothing. */
+int runAccessibilityProbe();
 
 /** The name System Settings shows. */
 QString permissionName(PermissionKind kind);
@@ -51,6 +76,12 @@ public:
     virtual ~Permissions() = default;
     /** Never prompts. */
     virtual PermissionState check() const = 0;
+    /**
+     * Whether Accessibility is allowed right now, asked in a way that notices a revocation while this process runs.
+     * Asynchronous: \a done runs on the calling thread's event loop with none when the probe could not tell. The default
+     * answers from check() (the fakes of the tests).
+     */
+    virtual void probeAccessibility(std::function<void(std::optional<bool>)> done) { done(check().accessibility); }
     /** Asks macOS for ONE permission: prompts the person at the Mac. Only for the grant run, one kind per run. */
     virtual void request(PermissionKind kind) = 0;
     static std::unique_ptr<Permissions> system();

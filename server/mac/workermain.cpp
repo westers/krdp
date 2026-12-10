@@ -76,6 +76,8 @@ int grantRun()
 
 int main(int argc, char **argv)
 {
+    // The Accessibility probe child (a fresh process reads the live grant): before anything else, no application, no display.
+    if (KRdp::wantsAccessibilityProbe(argc, argv)) return KRdp::runAccessibilityProbe();
     // The worker's memory holds the screen: no core files.
     ::signal(SIGPIPE, SIG_IGN); // a vanished broker is a write error, not a signal death
     const rlimit noCore{0, 0};
