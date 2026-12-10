@@ -18,7 +18,6 @@ public:
     ~MacDisplayPower() override
     {
         releaseAwake();
-        if (m_activity != kIOPMNullAssertionID) IOPMAssertionRelease(m_activity);
     }
 
     bool wake() override
@@ -48,6 +47,9 @@ public:
     {
         release(m_display);
         release(m_system);
+        // The user-activity assertion stays listed by pmset (UserIsActive) until it is released, so it goes with the hold. A later
+        // wake() passes the null id and gets a fresh one (IOPMLib.h: the id is only passed back to report continuous activity).
+        release(m_activity);
     }
 
     std::optional<bool> displayAsleep() const override
