@@ -471,6 +471,13 @@ target_link_libraries(MacPlannedInputSinkTest PRIVATE Qt6::Test Qt6::Core Qt6::G
 add_test(NAME MacPlannedInputSinkTest COMMAND MacPlannedInputSinkTest)
 set_tests_properties(MacPlannedInputSinkTest PROPERTIES TIMEOUT 60)
 
+# macOS wake and lock (plan 3): the marker file and the guard are plain C++ with fakes, so their tests also run here.
+add_executable(MacFileSessionMarkerTest MacFileSessionMarkerTest.cpp ${CMAKE_SOURCE_DIR}/server/mac/FileSessionMarker.cpp)
+target_include_directories(MacFileSessionMarkerTest PRIVATE ${CMAKE_SOURCE_DIR}/server/mac)
+target_link_libraries(MacFileSessionMarkerTest PRIVATE Qt6::Test Qt6::Core)
+add_test(NAME MacFileSessionMarkerTest COMMAND MacFileSessionMarkerTest)
+set_tests_properties(MacFileSessionMarkerTest PROPERTIES TIMEOUT 60)
+
 # The future persistent console broker uses this state machine to revoke the
 # outgoing adapter before an SDDM/Plasma worker can be replaced.
 add_executable(ConsoleHandoffTest ConsoleHandoffTest.cpp)
