@@ -20,6 +20,7 @@
 #include "BrokerLink.h"
 #include "CGEventPoster.h"
 #include "EncoderSupport.h"
+#include "InputSourceChoice.h"
 #include "MacInputEnvironment.h"
 #include "MacWorker.h"
 #include "Permissions.h"
@@ -102,6 +103,7 @@ int main(int argc, char **argv)
         return 2;
     }
     const bool useCapture = sourceName == QLatin1String("capture");
+    const bool realInput = KRdp::usesRealInput(sourceName); // only capture ever posts input
 
     const KRdp::EncoderSupport::Probe &probe = KRdp::EncoderSupport::probe();
     std::unique_ptr<KRdp::MacWorker> worker;
@@ -113,8 +115,8 @@ int main(int argc, char **argv)
         return std::make_unique<KRdp::TestPatternSource>();
     };
     // Real input only with real capture: a test-pattern worker (the tests, old scripts) never moves this Mac's pointer.
-    const auto makeInput = [useCapture]() -> std::unique_ptr<KRdp::InputSink> {
-        if (!useCapture) return std::make_unique<LoggingInput>();
+    const auto makeInput = [realInput]() -> std::unique_ptr<KRdp::InputSink> {
+        if (!realInput) return std::make_unique<LoggingInput>();
         qInfo() << "Input: events are posted to this Mac through CGEvent";
         return std::make_unique<KRdp::PlannedInputSink>(KRdp::makeCGEventPoster(), KRdp::makeMacInputEnvironment());
     };
