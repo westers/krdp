@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Steve Westers
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
-#include <QSignalSpy>
 #include <QTest>
 
 #include <memory>
@@ -12,18 +11,29 @@ using namespace KRdp;
 namespace
 {
 /** A picture of the size a test display has. */
-CVPixelBufferRef makePicture()
+CVPixelBufferRef makePicture(int tag = 0)
 {
     CVPixelBufferRef buffer = nullptr;
     CVPixelBufferCreate(nullptr, 64, 48, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nullptr, &buffer);
+    CVPixelBufferLockBaseAddress(buffer, 0);
+    *static_cast<unsigned char *>(CVPixelBufferGetBaseAddressOfPlane(buffer, 0)) = static_cast<unsigned char>(tag);
+    CVPixelBufferUnlockBaseAddress(buffer, 0);
     return buffer;
+}
+
+/** The tag a test picture was made with. */
+int tagOf(CVPixelBufferRef buffer)
+{
+    CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    const int tag = *static_cast<unsigned char *>(CVPixelBufferGetBaseAddressOfPlane(buffer, 0));
+    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    return tag;
 }
 
 const FrameSource::Geometry TestGeometry{QSize(64, 48), QRect(0, 0, 32, 24), QStringLiteral("Test")};
 
 /** What a fake stream does is decided by the test through this record; the stream itself only reports to it. */
 struct StreamRecord {
-    int number = 0;
     int frameRate = 0;
     bool started = false;
     bool stopped = false;
@@ -65,6 +75,7 @@ private:
 struct Rig {
     QList<std::shared_ptr<StreamRecord>> streams;
     int frames = 0;
+    QList<int> tags; ///< the tag of every picture the frame callback got
     QList<FrameSource::Failure> failures;
     CaptureSupervisor supervisor;
 
@@ -72,7 +83,6 @@ struct Rig {
         : supervisor(
               [this] {
                   auto record = std::make_shared<StreamRecord>();
-                  record->number = int(streams.size()) + 1;
                   streams.append(record);
                   return std::make_unique<FakeStream>(record);
               },
@@ -83,13 +93,16 @@ struct Rig {
     {
         supervisor.start(
             frameRate,
-            [this](CVPixelBufferRef, const FrameSource::Geometry &) { ++frames; },
+            [this](CVPixelBufferRef image, const FrameSource::Geometry &) {
+                ++frames;
+                tags.append(tagOf(image));
+            },
             [this](const FrameSource::Failure &failure) { failures.append(failure); });
     }
     StreamRecord &last() { return *streams.last(); }
-    void sendFrame(StreamRecord &record)
+    void sendFrame(StreamRecord &record, int tag = 0)
     {
-        CVPixelBufferRef picture = makePicture();
+        CVPixelBufferRef picture = makePicture(tag);
         record.events.frame(picture, TestGeometry);
         CVPixelBufferRelease(picture);
     }
@@ -186,9 +199,12 @@ private Q_SLOTS:
 
     void aQuietButLivingStreamIsLeftAlone()
     {
-        Rig rig(fast());
+        CaptureSupervisor::Timing timing = fast();
+        timing.stallMs = 600;
+        timing.initialFrameMs = 5000;
+        Rig rig(timing);
         rig.start();
-        for (int i = 0; i < 12; ++i) { // 12 x 50 ms, far beyond the 200 ms stall limit
+        for (int i = 0; i < 24; ++i) { // 24 x 50 ms = 1.2 s, twice the stall limit, each gap 12 x shorter than it
             rig.last().events.alive(); // "nothing changed" samples of a static screen
             QTest::qWait(50);
         }
@@ -205,11 +221,13 @@ private Q_SLOTS:
 
     void withoutAPictureASnapshotIsTaken()
     {
-        Rig rig(fast());
+        CaptureSupervisor::Timing timing = fast();
+        timing.stallMs = 5000; // a snapshot is no sign of life: keep the stall restart out of this test
+        Rig rig(timing);
         rig.start();
         QTRY_COMPARE(rig.frames, 1);
         QCOMPARE(rig.last().snapshots, 1);
-        QTest::qWait(150);
+        QTest::qWait(300); // 5 x the initial-picture time
         QCOMPARE(rig.last().snapshots, 1); // one picture is enough
     }
 
@@ -228,10 +246,12 @@ private Q_SLOTS:
     {
         Rig rig(fast());
         rig.start();
-        rig.sendFrame(rig.last());
-        QCOMPARE(rig.frames, 1);
-        rig.supervisor.resend();
+        rig.sendFrame(rig.last(), 1);
+        rig.sendFrame(rig.last(), 2);
         QCOMPARE(rig.frames, 2);
+        rig.supervisor.resend();
+        QCOMPARE(rig.frames, 3);
+        QCOMPARE(rig.tags, (QList<int>{1, 2, 2})); // the newest one, not the first
         QCOMPARE(rig.last().snapshots, 0);
     }
 
@@ -248,16 +268,18 @@ private Q_SLOTS:
     {
         CaptureSupervisor::Timing timing = fast();
         timing.initialFrameMs = 5000; // no automatic snapshot: this test asks for the new picture itself
+        timing.stallMs = 2000;
+        timing.settleMs = 200;
         Rig rig(timing);
         rig.start();
         rig.sendFrame(rig.last());
         for (int i = 0; i < 4; ++i) {
             rig.supervisor.displayChanged();
-            QTest::qWait(10);
+            QTest::qWait(20); // each gap a tenth of the settle time
         }
         QTRY_COMPARE(rig.streams.size(), 2);
         rig.last().events.alive(); // the new stream lives, it is only quiet
-        QTest::qWait(80);
+        QTest::qWait(500); // 2.5 x the settle time
         QCOMPARE(rig.streams.size(), 2); // one restart for the whole burst
         QCOMPARE(rig.last().snapshots, 0);
         // The old picture may have another size now: it is not offered again, the new stream is asked for one.
@@ -269,7 +291,10 @@ private Q_SLOTS:
 
     void whatAnOldStreamStillReportsIsIgnored()
     {
-        Rig rig(fast());
+        CaptureSupervisor::Timing timing = fast();
+        timing.initialFrameMs = 5000; // the new stream must not take a picture of its own meanwhile
+        timing.stallMs = 5000;
+        Rig rig(timing);
         rig.start();
         const auto oldStream = rig.streams.first();
         rig.supervisor.displayChanged();
@@ -290,6 +315,111 @@ private Q_SLOTS:
         QCOMPARE(rig.streams.size(), 2);
         QCOMPARE(rig.last().frameRate, 15);
         QVERIFY(rig.streams.first()->stopped);
+    }
+
+    void aPendingRestartDoesNotKillAStreamOpenedMeanwhile()
+    {
+        CaptureSupervisor::Timing timing = fast();
+        timing.initialFrameMs = 5000;
+        timing.stallMs = 5000;
+        timing.restartMinMs = 300;
+        timing.restartMaxMs = 300;
+        timing.settleMs = 20;
+        Rig rig(timing);
+        rig.start();
+        rig.last().events.stopped(QStringLiteral("gone"), false); // a restart is due in 300 ms
+        rig.supervisor.displayChanged(); // the display settles first and opens the stream itself
+        QTRY_COMPARE(rig.streams.size(), 2);
+        QTest::qWait(800); // well beyond the old restart's due time
+        QCOMPARE(rig.streams.size(), 2);
+        QVERIFY(!rig.last().stopped);
+    }
+
+    void aPendingRestartDoesNotKillAStreamStartedAgain()
+    {
+        CaptureSupervisor::Timing timing = fast();
+        timing.initialFrameMs = 5000;
+        timing.stallMs = 5000;
+        timing.restartMinMs = 300;
+        timing.restartMaxMs = 300;
+        Rig rig(timing);
+        rig.start(60);
+        rig.last().events.stopped(QStringLiteral("gone"), false);
+        rig.start(15);
+        QCOMPARE(rig.streams.size(), 2);
+        QTest::qWait(800);
+        QCOMPARE(rig.streams.size(), 2);
+        QVERIFY(!rig.last().stopped);
+        QCOMPARE(rig.supervisor.streamsOpened(), 2);
+    }
+
+    void theRestartPauseDoublesUpToItsLimit()
+    {
+        CaptureSupervisor::Timing timing = fast();
+        timing.initialFrameMs = 5000;
+        timing.stallMs = 5000;
+        timing.restartMinMs = 100;
+        timing.restartMaxMs = 400;
+        timing.maxFailures = 10;
+        Rig rig(timing);
+        rig.start();
+        QElapsedTimer clock;
+        QList<qint64> pauses;
+        for (int i = 0; i < 5; ++i) {
+            QTRY_COMPARE(rig.streams.size(), i + 1);
+            clock.restart();
+            rig.last().events.stopped(QStringLiteral("failure %1").arg(i), false);
+            QTRY_COMPARE_WITH_TIMEOUT(rig.streams.size(), i + 2, 3000);
+            pauses.append(clock.elapsed());
+        }
+        // Pauses of 100, 200, 400, 400, 400 ms: every pause at least its nominal length, none far beyond it.
+        const QList<int> nominal{100, 200, 400, 400, 400};
+        for (int i = 0; i < nominal.size(); ++i) {
+            QVERIFY2(pauses[i] >= nominal[i] - 5, qPrintable(QStringLiteral("pause %1 was %2 ms").arg(i).arg(pauses[i])));
+            QVERIFY2(pauses[i] < nominal[i] + 150, qPrintable(QStringLiteral("pause %1 was %2 ms").arg(i).arg(pauses[i])));
+        }
+    }
+
+    void aSilentStreamThatCanStillSnapshotEndsInFatal()
+    {
+        Rig rig(fast()); // maxFailures 3; the snapshots work, but the stream never says anything
+        rig.start();
+        QTRY_VERIFY_WITH_TIMEOUT(!rig.failures.isEmpty() && rig.failures.last().kind == FrameSource::Failure::Kind::Fatal, 6000);
+        const int opened = rig.streams.size();
+        QCOMPARE(opened, 4); // the first stream plus maxFailures restarts
+        QTest::qWait(400);
+        QCOMPARE(rig.streams.size(), opened);
+    }
+
+    void aReasonThatComesBackAfterARecoveryIsReportedAgain()
+    {
+        Rig rig(fast());
+        rig.start();
+        rig.last().events.stopped(QStringLiteral("the display went away"), false);
+        QTRY_COMPARE(rig.streams.size(), 2);
+        rig.last().events.alive(); // recovered
+        rig.last().events.stopped(QStringLiteral("the display went away"), false);
+        QTRY_COMPARE(rig.streams.size(), 3);
+        QCOMPARE(rig.failures.size(), 2);
+    }
+
+    void resendMayStopTheSupervisorFromItsCallback()
+    {
+        Rig rig(fast());
+        int calls = 0;
+        rig.supervisor.start(
+            60,
+            [&](CVPixelBufferRef image, const FrameSource::Geometry &) {
+                ++calls;
+                if (calls == 2) {
+                    rig.supervisor.stop(); // releases the kept picture while it is being handed out
+                    QCOMPARE(tagOf(image), 7); // still readable
+                }
+            },
+            [](const FrameSource::Failure &) {});
+        rig.sendFrame(rig.last(), 7);
+        rig.supervisor.resend();
+        QCOMPARE(calls, 2);
     }
 
     void stopClosesTheStreamAndSilencesEverything()

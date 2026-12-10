@@ -56,7 +56,7 @@ private:
     void restartNow(const QString &reason);
     void streamStopped(quint64 generation, const QString &reason, bool permissionDenied);
     void alive(quint64 generation);
-    void gotFrame(CVPixelBufferRef image, const FrameSource::Geometry &geometry);
+    void gotFrame(CVPixelBufferRef image, const FrameSource::Geometry &geometry, bool fromSnapshot = false);
     void takeSnapshot(quint64 generation);
     void checkStall();
     void scheduleRestart(const QString &reason);

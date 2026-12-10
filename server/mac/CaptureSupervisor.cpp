@@ -38,6 +38,7 @@ void CaptureSupervisor::start(int frameRate, FrameSource::Frame frame, FrameSour
     m_frame = std::move(frame);
     m_failed = std::move(failed);
     m_running = true;
+    m_restartTimer.stop(); // a pending restart would close the stream opened below
     if (wasRunning) {
         closeStream();
     }
@@ -91,6 +92,7 @@ void CaptureSupervisor::restartNow(const QString &reason)
 {
     if (!m_running) return;
     qInfo().noquote() << "Screen capture restarts:" << reason;
+    m_restartTimer.stop(); // a pending restart would close the stream opened below
     closeStream();
     forgetPicture(); // the screen may have another size now
     open();
@@ -102,13 +104,15 @@ void CaptureSupervisor::alive(quint64 generation)
     m_silence.restart();
     m_failures = 0;
     m_delayMs = m_timing.restartMinMs;
+    m_lastReported.clear(); // a reason that comes back after a recovery is worth reporting again
 }
 
-void CaptureSupervisor::gotFrame(CVPixelBufferRef image, const FrameSource::Geometry &geometry)
+void CaptureSupervisor::gotFrame(CVPixelBufferRef image, const FrameSource::Geometry &geometry, bool fromSnapshot)
 {
     m_gotFrame = true;
     m_initialTimer.stop();
-    alive(m_generation);
+    // A snapshot works without the stream: only what the stream itself delivers proves that it lives.
+    if (!fromSnapshot) alive(m_generation);
     keep(image, geometry);
     if (m_frame) m_frame(image, geometry);
 }
@@ -122,7 +126,7 @@ void CaptureSupervisor::takeSnapshot(quint64 generation)
             m_initialTimer.start(); // try again; the screen may be asleep for now
             return;
         }
-        gotFrame(image, geometry);
+        gotFrame(image, geometry, true);
     });
 }
 
@@ -130,7 +134,12 @@ void CaptureSupervisor::resend()
 {
     if (!m_running) return;
     if (m_last) {
-        if (m_frame) m_frame(m_last, m_lastGeometry);
+        // The callback may stop() us, which releases m_last: work on a copy of our own.
+        CVPixelBufferRef image = CVPixelBufferRetain(m_last);
+        const FrameSource::Geometry geometry = m_lastGeometry;
+        const FrameSource::Frame frame = m_frame;
+        if (frame) frame(image, geometry);
+        CVPixelBufferRelease(image);
     } else if (m_stream) {
         takeSnapshot(m_generation);
     }
