@@ -12,6 +12,12 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+QStringList s_messages;
+void collectMessage(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    s_messages << message;
+}
+
 struct Rig {
     std::shared_ptr<FakePower> power = std::make_shared<FakePower>();
     std::shared_ptr<FakeSession> session = std::make_shared<FakeSession>();
@@ -336,6 +342,24 @@ private Q_SLOTS:
         QTest::qWait(200);
         QCOMPARE(rig.session->requests, 0);
         QVERIFY(!rig.marker->content.has_value());
+    }
+
+    void recoveryWithLockingOffDoesNotSayItIsLocking()
+    {
+        SessionGuard::Options options = fast();
+        options.lockOnDisconnect = false;
+        Rig rig(options);
+        rig.marker->content = QByteArrayLiteral("boot=1 session=7");
+        s_messages.clear();
+        const QtMessageHandler previous = qInstallMessageHandler(collectMessage);
+        rig.guard->recoverFromCrash();
+        qInstallMessageHandler(previous);
+        QTest::qWait(150);
+        QCOMPARE(rig.session->requests, 0);
+        QVERIFY(!rig.marker->content.has_value());
+        const QString all = s_messages.join(u'\n');
+        QVERIFY2(!all.contains(u"locking this Mac"_s), qPrintable(all));
+        QVERIFY2(all.contains(u"locking is off"_s), qPrintable(all));
     }
 
     void recoveryWithNoMarkerDoesNothing()

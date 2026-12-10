@@ -46,6 +46,7 @@ sub() { sed_escape "$(xml_escape "$1")"; }
 validate() {
     case "$LOCK" in on|off) ;; *) die "FARSIDE_LOCK_ON_DISCONNECT must be on or off, not '$LOCK'" ;; esac
     local oct IFS=.
+    case "$ADDRESS" in *.) die "FARSIDE_ADDRESS must be a dotted IPv4 address, not '$ADDRESS'" ;; esac
     # shellcheck disable=SC2086
     set -- $ADDRESS
     [ $# -eq 4 ] || die "FARSIDE_ADDRESS must be a dotted IPv4 address, not '$ADDRESS'"

@@ -129,7 +129,10 @@ void SessionGuard::recoverFromCrash()
         m_marker->clear();
         return;
     }
-    qWarning() << "Session marker: the previous worker ended during a session; locking this Mac";
+    if (m_options.lockOnDisconnect)
+        qWarning() << "Session marker: the previous worker ended during a session; locking this Mac";
+    else
+        qWarning() << "Session marker: the previous worker ended during a session; locking is off, the marker is discarded";
     m_sessionOpen = true;
     startLock(m_options.attempts, true, {});
 }

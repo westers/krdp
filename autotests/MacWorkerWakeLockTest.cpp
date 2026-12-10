@@ -263,7 +263,8 @@ private Q_SLOTS:
         rig.policy(true, true);
         QTRY_VERIFY(rig.guard->viewerActive());
         rig.power->calls.clear();
-        // A newer policy is read after finish() (during ending()) and must not reopen the session.
+        // Defensive regression check: if handle() is ever reached after finish() (the guard has ended the session while the lock is
+        // still being confirmed), it must not reopen the session. The test does not claim the socket delivers a record after finish().
         rig.broker.write(Wire::frame(Wire::Kind::Stop));
         rig.broker.flush();
         QTest::qWait(20);

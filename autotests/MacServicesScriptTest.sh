@@ -118,7 +118,7 @@ case "$out" in *"not logged in"*) ;; *) fail "no not-logged-in note: $out" ;; es
 out=$(FARSIDE_OWNER=root FARSIDE_OWNER_UID=0 "$script" install 2>&1) && fail "install accepted a root owner"
 case "$out" in *root*) ;; *) fail "root refusal silent: $out" ;; esac
 if FARSIDE_BUILD=relative/bin "$script" check >/dev/null 2>&1; then fail "a relative build path was accepted"; fi
-for a in 999.1.1.1 1.2.3 1.2.3.4.5 256.0.0.1 a.b.c.d; do
+for a in 999.1.1.1 1.2.3 1.2.3.4. 1.2.3.4.5 256.0.0.1 a.b.c.d; do
     if FARSIDE_ADDRESS=$a "$script" render >/dev/null 2>&1; then fail "address '$a' was accepted"; fi
 done
 FARSIDE_ADDRESS=255.0.10.1 "$script" render >/dev/null || fail "a good address was refused"
