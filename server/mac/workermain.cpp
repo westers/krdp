@@ -25,6 +25,7 @@
 #include "MacWorker.h"
 #include "Permissions.h"
 #include "PlannedInputSink.h"
+#include "Step3Probe.h"
 #include "ScreenCaptureKitSource.h"
 #include "TestPatternSource.h"
 
@@ -78,6 +79,7 @@ int main(int argc, char **argv)
 {
     // The Accessibility probe child (a fresh process reads the live grant): before anything else, no application, no display.
     if (KRdp::wantsAccessibilityProbe(argc, argv)) return KRdp::runAccessibilityProbe();
+    if (KRdp::wantsStep3Probe(argc, argv)) return KRdp::runStep3Probe(argv[2]); // throwaway, Task 33 removes it
     // The worker's memory holds the screen: no core files.
     ::signal(SIGPIPE, SIG_IGN); // a vanished broker is a write error, not a signal death
     const rlimit noCore{0, 0};
