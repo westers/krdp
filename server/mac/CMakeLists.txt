@@ -53,7 +53,13 @@ set_source_files_properties(ScreenCaptureKitStream.mm PROPERTIES COMPILE_OPTIONS
 target_link_libraries(KRdpMacCapture PUBLIC KRdpMacWorker Qt6::Core Qt6::Gui
     "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation" "-framework ApplicationServices")
 
+krdp_server_library(KRdpMacInput CGEventPoster.mm MacInputEnvironment.mm)
+set_source_files_properties(CGEventPoster.mm MacInputEnvironment.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+target_link_libraries(KRdpMacInput PUBLIC KRdpMacWorker Qt6::Core
+    "-framework AppKit" "-framework ApplicationServices" "-framework Carbon" "-framework CoreGraphics" "-framework Foundation")
+
 add_executable(farside-worker MACOSX_BUNDLE workermain.cpp)
+
 target_link_libraries(farside-worker PRIVATE KRdpMacCapture KRdpMacWorker KRdp Qt6::Core)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
 add_custom_command(TARGET farside-worker POST_BUILD
