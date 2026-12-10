@@ -28,8 +28,10 @@ struct CaptureTiming {
  * changed (once it settles), or after it went silent; a first picture even when the screen never changes; the newest
  * picture again on request. No macOS API in here: a ScreenStream does the capturing, so all of this is tested with a fake.
  *
- * A stream that is quiet is not a stream that is dead: ScreenCaptureKit reports "nothing changed" samples for a static
- * screen, and each one counts as a sign of life. Only complete silence for Timing::stallMs restarts the stream.
+ * A stream that is quiet is not a stream that is dead. A "nothing changed" sample counts as a sign of life, but real
+ * ScreenCaptureKit sends nothing at all for a static screen; so a successful snapshot also restarts the silence clock
+ * (it proves the screen is readable) while it leaves the failure count alone. Snapshots go on while the stream is
+ * silent. Restart after Timing::stallMs only when the stream is silent and the snapshots fail too.
  */
 class CaptureSupervisor : public QObject
 {
@@ -75,7 +77,11 @@ private:
     int m_opened = 0;
     int m_failures = 0; ///< restarts in a row without a sign of life
     int m_delayMs = 0;
-    bool m_gotFrame = false; ///< this stream delivered a picture
+    bool m_gotFrame = false; ///< a picture reached the consumer (stream or snapshot)
+    bool m_streamFrame = false; ///< the stream itself delivered a picture
+    bool m_streamSeen = false; ///< the stream said anything at all (picture or "nothing changed")
+    bool m_loggedSnapshotPath = false;
+    QElapsedTimer m_opening;
     CVPixelBufferRef m_last = nullptr;
     FrameSource::Geometry m_lastGeometry;
     QString m_lastReported;

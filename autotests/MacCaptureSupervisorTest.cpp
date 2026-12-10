@@ -77,12 +77,14 @@ struct Rig {
     int frames = 0;
     QList<int> tags; ///< the tag of every picture the frame callback got
     QList<FrameSource::Failure> failures;
+    bool snapshotsWork = true; ///< what a new stream's snapshots do
     CaptureSupervisor supervisor;
 
     explicit Rig(CaptureSupervisor::Timing timing)
         : supervisor(
               [this] {
                   auto record = std::make_shared<StreamRecord>();
+                  record->snapshotWorks = snapshotsWork;
                   streams.append(record);
                   return std::make_unique<FakeStream>(record);
               },
@@ -214,6 +216,7 @@ private Q_SLOTS:
     void aSilentStreamIsRestarted()
     {
         Rig rig(fast());
+        rig.snapshotsWork = false; // silent, and the screen cannot be read either
         rig.start();
         QTRY_COMPARE_WITH_TIMEOUT(rig.streams.size(), 2, 2000);
         QVERIFY(rig.streams.first()->stopped);
@@ -221,14 +224,25 @@ private Q_SLOTS:
 
     void withoutAPictureASnapshotIsTaken()
     {
+        Rig rig(fast());
+        rig.start();
+        QTRY_COMPARE_WITH_TIMEOUT(rig.frames, 1, 1000);
+        QVERIFY(rig.last().snapshots >= 1);
+        QTest::qWait(300);
+        QCOMPARE(rig.streams.size(), 1); // the snapshots keep the silent stream from being restarted
+    }
+
+    void snapshotsStopOnceTheStreamDeliversAPicture()
+    {
         CaptureSupervisor::Timing timing = fast();
-        timing.stallMs = 5000; // a snapshot is no sign of life: keep the stall restart out of this test
+        timing.stallMs = 5000; // no stall restart (a new stream) while this test counts snapshots
         Rig rig(timing);
         rig.start();
-        QTRY_COMPARE(rig.frames, 1);
-        QCOMPARE(rig.last().snapshots, 1);
-        QTest::qWait(300); // 5 x the initial-picture time
-        QCOMPARE(rig.last().snapshots, 1); // one picture is enough
+        QTRY_VERIFY_WITH_TIMEOUT(rig.last().snapshots >= 1, 1000);
+        rig.sendFrame(rig.last());
+        const int snapshots = rig.last().snapshots;
+        QTest::qWait(400); // 6 x the initial-picture time
+        QCOMPARE(rig.last().snapshots, snapshots);
     }
 
     void aFailedSnapshotIsTriedAgain()
@@ -380,15 +394,42 @@ private Q_SLOTS:
         }
     }
 
-    void aSilentStreamThatCanStillSnapshotEndsInFatal()
+    void aSilentStreamWhoseSnapshotsSucceedIsLeftAlone()
     {
-        Rig rig(fast()); // maxFailures 3; the snapshots work, but the stream never says anything
+        CaptureSupervisor::Timing timing = fast();
+        timing.stallMs = 600; // a real static screen: the stream says nothing, the snapshots work
+        Rig rig(timing);
+        rig.start();
+        QTest::qWait(1800); // three stall intervals
+        QCOMPARE(rig.supervisor.streamsOpened(), 1);
+        QCOMPARE(rig.streams.size(), 1);
+        QVERIFY(!rig.streams.first()->stopped);
+        QVERIFY(rig.frames >= 3); // pictures keep coming through the snapshots
+        QVERIFY(rig.failures.isEmpty());
+    }
+
+    void aSilentStreamWhoseSnapshotsFailTooEndsInFatal()
+    {
+        Rig rig(fast()); // maxFailures 3
+        rig.snapshotsWork = false;
         rig.start();
         QTRY_VERIFY_WITH_TIMEOUT(!rig.failures.isEmpty() && rig.failures.last().kind == FrameSource::Failure::Kind::Fatal, 6000);
         const int opened = rig.streams.size();
         QCOMPARE(opened, 4); // the first stream plus maxFailures restarts
         QTest::qWait(400);
         QCOMPARE(rig.streams.size(), opened);
+    }
+
+    void aSnapshotDoesNotResetTheFailureCount()
+    {
+        Rig rig(fast()); // maxFailures 3; the snapshots work, the streams keep dying
+        rig.start();
+        for (int i = 0; i < 4; ++i) {
+            QTRY_COMPARE(rig.streams.size(), i + 1);
+            QTRY_VERIFY_WITH_TIMEOUT(rig.frames >= i + 1, 1000); // a snapshot picture arrived for this stream
+            rig.last().events.stopped(QStringLiteral("failure %1").arg(i), false);
+        }
+        QCOMPARE(rig.failures.last().kind, FrameSource::Failure::Kind::Fatal);
     }
 
     void aReasonThatComesBackAfterARecoveryIsReportedAgain()
