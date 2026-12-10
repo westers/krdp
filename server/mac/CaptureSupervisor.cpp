@@ -74,7 +74,7 @@ void CaptureSupervisor::open()
     };
     events.alive = [this, generation] { alive(generation); };
     events.stopped = [this, generation](const QString &reason, bool permissionDenied) { streamStopped(generation, reason, permissionDenied); };
-    m_initialTimer.start();
+    m_initialTimer.start(m_timing.initialFrameMs); // explicit: armQuiet() may have changed the interval
     m_stallTimer.start();
     m_stream->start(m_frameRate, std::move(events));
 }
@@ -113,7 +113,7 @@ void CaptureSupervisor::alive(quint64 generation)
     m_failures = 0;
     m_delayMs = m_timing.restartMinMs;
     m_lastReported.clear(); // a reason that comes back after a recovery is worth reporting again
-    armQuiet(); // "nothing changed" samples are signs of life too
+    armQuiet(); // any stream sample is a sign of life (but a static screen sends none: snapshots prove that)
 }
 
 void CaptureSupervisor::gotFrame(CVPixelBufferRef image, const FrameSource::Geometry &geometry, bool fromSnapshot)
@@ -146,7 +146,10 @@ void CaptureSupervisor::gotFrame(CVPixelBufferRef image, const FrameSource::Geom
 void CaptureSupervisor::armQuiet()
 {
     // Next snapshot when nothing (stream sample or snapshot) came for the quiet time; the first one comes after initialFrameMs.
-    if (m_running && m_stream) m_initialTimer.start(m_gotFrame || m_streamSeen ? quietMs() : m_timing.initialFrameMs);
+    if (!m_running || !m_stream) return;
+    // start(ms) would change the timer's interval for good; the interval is always set explicitly.
+    m_initialTimer.setInterval(m_gotFrame || m_streamSeen ? quietMs() : m_timing.initialFrameMs);
+    m_initialTimer.start();
 }
 
 int CaptureSupervisor::quietMs() const
@@ -160,7 +163,7 @@ void CaptureSupervisor::takeSnapshot(quint64 generation)
     m_stream->snapshot([this, generation](CVPixelBufferRef image, const FrameSource::Geometry &geometry) {
         if (generation != m_generation || !m_running) return;
         if (!image) {
-            m_initialTimer.start(); // try again; the screen may be asleep for now
+            m_initialTimer.start(m_timing.initialFrameMs); // try again; the screen may be asleep for now
             return;
         }
         gotFrame(image, geometry, true);

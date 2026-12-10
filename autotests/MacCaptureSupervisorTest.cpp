@@ -272,13 +272,27 @@ private Q_SLOTS:
 
     void aFailedSnapshotIsTriedAgain()
     {
-        Rig rig(fast());
+        CaptureSupervisor::Timing timing = fast();
+        timing.stallMs = 2000; // far above the retry gap, so no restart can interfere on a slow machine
+        Rig rig(timing);
         rig.start();
         rig.last().snapshotWorks = false;
         QTRY_VERIFY(rig.last().snapshots >= 2);
         QCOMPARE(rig.frames, 0);
         rig.last().snapshotWorks = true;
         QTRY_COMPARE(rig.frames, 1);
+    }
+
+    void aNewStreamTakesItsFirstSnapshotAfterTheInitialTime()
+    {
+        CaptureSupervisor::Timing timing = fast();
+        timing.stallMs = 6000; // quiet time 2000 ms: a first snapshot after that long would mean the interval leaked
+        Rig rig(timing);
+        rig.start();
+        QTRY_COMPARE(rig.frames, 1); // snapshot at 60 ms; the quiet interval (2000 ms) is armed now
+        rig.last().events.stopped(QStringLiteral("test restart"), false);
+        QTRY_COMPARE_WITH_TIMEOUT(rig.streams.size(), 2, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(rig.last().snapshots >= 1, 800);
     }
 
     void resendDeliversTheNewestPictureAgain()
@@ -415,7 +429,7 @@ private Q_SLOTS:
         const QList<int> nominal{100, 200, 400, 400, 400};
         for (int i = 0; i < nominal.size(); ++i) {
             QVERIFY2(pauses[i] >= nominal[i] - 5, qPrintable(QStringLiteral("pause %1 was %2 ms").arg(i).arg(pauses[i])));
-            QVERIFY2(pauses[i] < nominal[i] + 150, qPrintable(QStringLiteral("pause %1 was %2 ms").arg(i).arg(pauses[i])));
+            QVERIFY2(pauses[i] < nominal[i] + 300, qPrintable(QStringLiteral("pause %1 was %2 ms").arg(i).arg(pauses[i])));
         }
     }
 

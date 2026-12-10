@@ -25,7 +25,9 @@ public:
     struct Events {
         /** A new picture. The image is valid only during the call: retain it to keep it. */
         std::function<void(CVPixelBufferRef image, const FrameSource::Geometry &geometry)> frame;
-        /** The stream is alive: called for every sample it delivers, a picture or "nothing changed". */
+        /** The stream is alive: called for every sample it delivers, a picture or "nothing changed". Real ScreenCaptureKit delivers
+         *  one sample after open and then nothing on a static screen, so this is not a heartbeat: a quiet stream is proven alive
+         *  by successful snapshots (CaptureSupervisor). */
         std::function<void()> alive;
         /** The stream ended or could not start. \a permissionDenied: macOS refused Screen Recording. */
         std::function<void(const QString &reason, bool permissionDenied)> stopped;

@@ -28,8 +28,9 @@ struct CaptureTiming {
  * changed (once it settles), or after it went silent; a first picture even when the screen never changes; the newest
  * picture again on request. No macOS API in here: a ScreenStream does the capturing, so all of this is tested with a fake.
  *
- * A stream that is quiet is not a stream that is dead. A "nothing changed" sample counts as a sign of life, but real
- * ScreenCaptureKit sends nothing at all for a static screen; so a successful snapshot also restarts the silence clock
+ * A stream that is quiet is not a stream that is dead. Real ScreenCaptureKit (gate A) delivers one sample after open and
+ * then nothing on a static screen, so liveness of a quiet stream is proven by successful snapshots, not by samples: a
+ * successful snapshot restarts the silence clock
  * (it proves the screen is readable) while it leaves the failure count alone. A snapshot is taken whenever neither the
  * stream nor a snapshot was heard for max(initialFrameMs, stallMs/3), whether or not the stream ever sent a picture.
  * Restart after Timing::stallMs only when the stream is silent and the snapshots fail too. Snapshots may lack the

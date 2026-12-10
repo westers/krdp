@@ -160,7 +160,7 @@ public:
 
     void snapshot(Snapshot done) override
     {
-        if (!m_alive || !m_filter || !m_configuration) {
+        if (!m_alive || !*m_alive || !m_filter || !m_configuration) {
             done(nullptr, {});
             return;
         }

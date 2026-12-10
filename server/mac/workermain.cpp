@@ -148,6 +148,7 @@ int main(int argc, char **argv)
     QObject::connect(notifier, &QSocketNotifier::activated, &application, [&] {
         char byte;
         [[maybe_unused]] const auto got = ::read(signalPipe[0], &byte, 1);
+        qInfo() << "stop requested (signal)";
         if (worker) worker->requestStop(); // releases held input and emits finished(0)
         else QCoreApplication::exit(0);
     });
