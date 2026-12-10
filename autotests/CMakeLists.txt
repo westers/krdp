@@ -205,6 +205,12 @@ if(DBUS_RUN_SESSION_EXECUTABLE AND GDBUS_EXECUTABLE AND BASH_EXECUTABLE)
         -- ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/VirtualSessionBusTest.sh)
 endif()
 
+if(BASH_EXECUTABLE)
+    add_test(NAME MacServicesScriptTest COMMAND ${BASH_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/MacServicesScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh)
+    set_tests_properties(MacServicesScriptTest PROPERTIES TIMEOUT 60)
+endif()
+
 find_program(KREADCONFIG6_EXECUTABLE kreadconfig6)
 if(KREADCONFIG6_EXECUTABLE AND BASH_EXECUTABLE)
     add_test(NAME VirtualSessionLockConfigTest COMMAND ${BASH_EXECUTABLE}

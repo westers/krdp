@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>io.github.westers.farside.worker</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@WORKER@/Contents/MacOS/farside-worker</string>
+        <string>--lock-on-disconnect</string>
+        <string>@LOCK@</string>
+    </array>
+    <key>LimitLoadToSessionType</key><string>Aqua</string>
+    <key>EnvironmentVariables</key><dict><key>QT_MESSAGE_PATTERN</key><string>%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>1</integer>
+    <key>ProcessType</key><string>Interactive</string>
+    <key>Umask</key><integer>63</integer>
+    <key>StandardOutPath</key><string>@LOGDIR@/worker.log</string>
+    <key>StandardErrorPath</key><string>@LOGDIR@/worker.log</string>
+    <key>SoftResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+    <key>HardResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+</dict>
+</plist>
