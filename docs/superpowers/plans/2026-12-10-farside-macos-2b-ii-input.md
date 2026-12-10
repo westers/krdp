@@ -61,7 +61,7 @@ for L in unit loopback; do TMPDIR=/tmp/m1 QT_QPA_PLATFORM=offscreen KRDP_CLIENT_
 python3 -I $W/scripts/check-platform-boundary.py
 ```
 
-Expected: every test passes (a skip is acceptable only where it also skips on `master`) and the boundary check prints `platform boundary: clean`. At the start of 2b-ii the unit set was 169/169 and the loopback set 15/15 (2b-i ledger); each task below says how many unit tests it adds on Linux. To run one test: `... ctest --test-dir $W/build -R '^MacKeymapTest$' --output-on-failure` with the same environment variables.
+Expected: every test passes (a skip is acceptable only where it also skips on `master`) and the boundary check prints `platform boundary: clean`. At the start of 2b-ii the unit set was 169/169 and the loopback set 15/15 (2b-i ledger); each task below says how many unit tests it adds on Linux. Test counts in the Definitions of Done are test functions (slots); QtTest's `Totals:` line also counts its own `initTestCase` and `cleanupTestCase`, so it reads 2 more. To run one test: `... ctest --test-dir $W/build -R '^MacKeymapTest$' --output-on-failure` with the same environment variables.
 
 **Mac**, "sync, build and test on the Mac" (identical to 2a and 2b). If key authentication needs the agent: `export SSH_AUTH_SOCK=/home/westers/.ssh/agent/s.PB909sSi0C.agent.I8zhJRf2tX`.
 
@@ -97,14 +97,14 @@ $W/scripts/mac/farside-build-request.sh test    # Mac ctest, signed, TMPDIR=<m2>
 
 Verified on Hal (a probe program using the installed WinPR 3.33.1, compiled and run in a scratch folder, removed afterwards): the exact evdev numbers WinPR produces for the RDP scancodes this plan's key table assumes (30 for 0x1E, 29/97 for left/right Ctrl, 125/126 for left/right Win, 105 for the extended Left arrow, 75 for keypad 4, 59 for F1, 83 for keypad dot, 139 for Menu, 0 for the Yen key), and the complete set of nonzero evdev codes WinPR can produce for scancodes 1 to 0x7F with and without the extended bit (the table and the deliberately-unmapped list in Task 11 together cover exactly that set). Verified by `grep -c` against the tree at `7a2479dd`: every anchor for an edit of an existing file.
 
-NOT verified (nothing was compiled, run or linked, and the Mac was not touched): every line of C++ and ObjC++ in this plan, every test's pass or fail, and every "Expected:" below, which is a prediction until its step runs. The macOS virtual key numbers in `MacKeyCodes.def` are written from the Carbon `kVK_*` list; `MacKeyCodesSdkTest` (Task 11) compares every one of them with the SDK header, so a transcription error is found on the Mac, not in a live test. The CoreGraphics and Carbon calls (`CGEventCreateKeyboardEvent`, `CGEventCreateMouseEvent`, `CGEventCreateScrollWheelEvent2`, `CGEventKeyboardSetUnicodeString`, `CGEventSetIntegerValueField` with `kCGMouseEventClickState`/`kCGMouseEventButtonNumber`/`kCGMouseEventDeltaX`/`kCGKeyboardEventAutorepeat`, `CGSessionCopyCurrentDictionary`, `TISCopyCurrentKeyboardLayoutInputSource`, `IsSecureEventInputEnabled`) are the ones the 2b plan verified in the SDK headers or that the working spike used; their live behaviour (scroll sign and speed, Caps Lock, typing into the lock screen from the worker, F-keys) is exactly what gate B measures. Risks are listed per task and again in "Gaps and risks".
+Verified by a pre-flight review (2026-12-10): the pure code and tests of Tasks 11 to 14 (`MacKeymap`, `InputPlanner`, `PlannedInputSink` with their three test files, as written in this plan after the review fixes) were extracted into a scratch folder, compiled with Qt 6.10 and WinPR on Hal and run: `MacKeymapTest` 12/12, `MacInputPlannerTest` 34/34, `MacPlannedInputSinkTest` 15/15 (QtTest totals, including its two housekeeping slots); the key numbers of `MacKeyCodes.def` additions and the NX_KEYTYPE values were read from the SDK headers on the Mac (`Events.h`, `ev_keymap.h`); the scratch folder was removed. NOT verified (the ObjC++ was not compiled, nothing was linked on the Mac, no CMake edit was run): every line of ObjC++ (`CGEventPoster.mm`, `MacInputEnvironment.mm`), `MacWorker` edits and Task 15 to 17 code, every test's pass or fail, and every "Expected:" below, which is a prediction until its step runs. The macOS virtual key numbers in `MacKeyCodes.def` are written from the Carbon `kVK_*` list; `MacKeyCodesSdkTest` (Task 11) compares every one of them with the SDK header, so a transcription error is found on the Mac, not in a live test. The CoreGraphics and Carbon calls (`CGEventCreateKeyboardEvent`, `CGEventCreateMouseEvent`, `CGEventCreateScrollWheelEvent2`, `CGEventKeyboardSetUnicodeString`, `CGEventSetIntegerValueField` with `kCGMouseEventClickState`/`kCGMouseEventButtonNumber`/`kCGMouseEventDeltaX`/`kCGKeyboardEventAutorepeat`, `CGSessionCopyCurrentDictionary`, `TISCopyCurrentKeyboardLayoutInputSource`, `IsSecureEventInputEnabled`) are the ones the 2b plan verified in the SDK headers or that the working spike used; their live behaviour (scroll sign and speed, Caps Lock, typing into the lock screen from the worker, F-keys) is exactly what gate B measures. Risks are listed per task and again in "Gaps and risks".
 
 ## Review Focus
 
 1. **A held key or button must never survive the end of a connection.** Disconnect, the broker's Stop, SIGTERM (`requestStop`), loss of control, and a plain destructor all release everything, buttons first, newest key first, with modifier flags shrinking correctly. A stuck Command on the console Mac is the worst failure of this plan. (Task 12 `releaseAllReleasesKeysNewestFirstWithShrinkingFlags`, Task 13 `releaseAllReleasesButtonsBeforeKeys`, Task 14 `destroyingTheSinkReleasesEverything`, Task 17 `disconnectStopSigtermAndControlLossReleaseWhatIsHeld`; live B8, B9.)
 2. **A click is never delivered before the move that precedes it.** Motion is coalesced for speed; if coalescing reorders a move behind the click that follows it, every click lands in the wrong place. (Task 14 `aClickIsNeverAheadOfItsMove`, `aBurstOfMovesIsOneEvent`; live B2.)
 3. **At the lock screen on a non-U.S. layout nothing is typed, and a key already held is still released.** The password must never be typed on the wrong layout, and a refusal must not leave a modifier down. (Task 12 `lockedScreenOnANonUsLayoutRefusesPressesButNotReleases`, Task 14 `refusalsAreLoggedOnceInAWhileWithoutTheKey`; live B12.)
-4. **Garbage in never reaches the Mac.** A scancode that maps to nothing, a keysym of 0, a huge or NaN coordinate, a wheel delta of INT_MAX, a press of a button that is already down: dropped or clamped, never posted, never a crash. (Task 11 completeness test, Task 12 `keysWithoutAMacEquivalentAreRefusedNotPosted`, Task 13 `nonsenseWheelIsClampedAndANonFinitePositionIsRefused`, `aDuplicatePressAndAStrayReleaseAreSilent`.)
+4. **Garbage in never reaches the Mac.** A scancode that maps to nothing, a keysym of 0, a huge or NaN coordinate, a wheel delta of INT_MAX, a press of a button that is already down, a key with no Mac equivalent (R19): dropped or clamped, never posted, never a crash. (Task 11 completeness test, Task 12 `keysWithoutAMacEquivalentAreRefusedNotPosted`, Task 13 `nonsenseWheelIsClampedAndANonFinitePositionIsRefused`, `aDuplicatePressAndAStrayReleaseAreSilent`.)
 5. **No key, character or password in any log line.** The refusal and lock-screen lines are fixed phrases with a count. (Task 14 `logLinesNeverContainTheInput`, Task 17 `nothingTypedAppearsInAnyLogLine`; live B11 greps the real logs for a distinctive wrong password.)
 
 ## File structure
@@ -112,7 +112,7 @@ NOT verified (nothing was compiled, run or linked, and the Mac was not touched):
 Created:
 
 - `server/mac/MacKeyCodes.def`: one X-macro list of the macOS virtual key codes this plan uses (name without the `kVK_` prefix, value).
-- `server/mac/MacKeymap.h/.cpp`: the `Key` enum from the list, `Flag` constants (CGEventFlags bits written out), `forEvdev`, `deliberatelyUnmapped`, `usKeyForCharacter`, `keyForControlKeysym`, `characterForKeysym`. Qt Core only (builds on Linux).
+- `server/mac/MacKeymap.h/.cpp`: the `Key` enum from the list, `Flag` constants (CGEventFlags bits written out), `Media` constants (the NX_KEYTYPE_* numbers), `forEvdev`, `deliberatelyUnmapped`, `usKeyForCharacter`, `keyForControlKeysym`, `characterForKeysym`. Qt Core only (builds on Linux).
 - `server/mac/InputPlanner.h/.cpp`: `PlannedEvent`, `InputContext`, `Refusal`, `Plan`, `InputPlannerOptions`, `InputPlanner`. Qt Core and Gui types only (builds on Linux).
 - `server/mac/EventPoster.h`: `EventPoster`, the interface that posts one `PlannedEvent`.
 - `server/mac/InputEnvironment.h`: `InputEnvironment` (lock state, layout, secure input), `isUsLayoutId`.
@@ -120,21 +120,29 @@ Created:
 - `server/mac/CGEventMapping.h`: header-only CoreGraphics enum choices (no posting).
 - `server/mac/CGEventPoster.h/.mm`: the only code that calls `CGEventCreate*` and `CGEventPost`.
 - `server/mac/MacInputEnvironment.h/.mm`: the only code that reads the session dictionary, the keyboard layout and secure-input state.
-- Tests: `autotests/MacKeymapTest.cpp`, `autotests/MacKeyCodesSdkTest.cpp` (Mac only), `autotests/MacInputPlannerTest.cpp`, `autotests/MacPlannedInputSinkTest.cpp`, `autotests/MacCGEventMappingTest.cpp` (Mac only), `autotests/MacWorkerInputTest.cpp` (Mac only, `gpu` label).
+- Tests: `autotests/MacKeymapTest.cpp`, `autotests/MacKeyCodesSdkTest.cpp` (Mac only), `autotests/MacInputPlannerTest.cpp`, `autotests/MacPlannedInputSinkTest.cpp`, `autotests/MacCGEventMappingTest.cpp` (Mac only), `autotests/MacWorkerInputTest.cpp` and `autotests/MacWorkerPermissionWatchTest.cpp` (Mac only, `gpu` label).
 
 Modified:
 
-- `server/mac/CMakeLists.txt` (sources, new `KRdpMacInput` library, worker link), `server/mac/workermain.cpp` (real input behind `--source capture`), `autotests/MacTests.cmake`, `autotests/CMakeLists.txt` (three Linux unit tests), `autotests/TestLabels.cmake`.
+- `server/mac/CMakeLists.txt` (sources, new `KRdpMacInput` library, worker link), `server/mac/workermain.cpp` (real input behind `--source capture`), `server/mac/MacWorker.h/.cpp` (the Accessibility recheck, Task 16b), `autotests/MacTests.cmake`, `autotests/CMakeLists.txt` (three Linux unit tests), `autotests/TestLabels.cmake`.
 - Outside the worktree (Task 20): `/home/westers/dev/farside/HANDOFF-CODEX.md`, evidence folder `/home/westers/dev/farside/evidence/2026-12-10-macos-2b-ii/`.
 
 ## Rulings (made while writing this plan; Steve may reverse any)
 
 - **R1 Modifiers (spec 4.5, as the task asked: recorded, not asked):** Windows/Super to Command, Alt to Option, Ctrl to Control, left and right each. So Ctrl+C from Hal is Control-C on the Mac, and Win+C is Command-C. One table (Task 11), one place to change.
-- **R2 Real posting only with `--source capture`.** A worker started with `--source testpattern` (the tests, the default of the old scripts) keeps the counting `LoggingInput`; it never posts. Cost if wrong: none.
+- **R2 Real posting only with `--source capture` (the default).** A worker started with `--source testpattern` (the tests, a hand-started check) keeps the counting `LoggingInput`; it never posts. NOTE the option's default is `capture` and `worker.agent.plist.in` passes no `--source`: a worker started without it (launchd, by hand) posts real input, which is what gate B wants. Cost if wrong: none.
 - **R3 Relative pointer input is dropped** with one throttled log line ("Input dropped"); the Mac does not advertise it.
 - **R4 Typing text (keysym events, scancode 0).** An ASCII character on a U.S./ABC layout becomes real key taps (with Shift keys for shifted characters): this is the path the spike proved at the lock screen. Any other character is posted as a Unicode string when unlocked, and refused when locked. Control keysyms (Return, BackSpace, Tab, Escape, Delete) are key taps on any layout.
 - **R5 Caps Lock is posted as a key press by default** (`InputPlannerOptions::capsLockAsFlag = false`). Whether macOS toggles on a posted Caps Lock key is unproven: live B5 decides, and the alternative (the planner toggles an `AlphaShift` flag on later events and posts no key) is built and tested so a switch is one line.
-- **R6 Deliberately unmapped** (dropped with the "Key input dropped" line): NumLock, ScrollLock (the server sends them to sync lock state), PrintScreen, Pause, Menu, the JIS keys, media and browser keys, F21 to F24. The exact list is in Task 11. Mac F13 to F20 are mapped.
+- **R6 What is mapped and what is not (Decision D4: Steve said "support them").** Mapped: everything in the Task 11 table, including the stand-ins of R15 to R18. Still dropped with the "Key input dropped" line (R19): Help, Stop, browser/mail/search/homepage/refresh keys, F21 to F24. The exact list is `kUnmapped` in Task 11. Mac F13 to F20 are mapped.
+- **R15 Media keys are NX system-defined events, not key codes.** Volume up/down, mute, play/pause, next, previous (and brightness down/up, which WinPR cannot produce) are posted as an `NSEvent` of type `NSEventTypeSystemDefined`, subtype 8, `data1 = (NX_KEYTYPE_* << 16) | (0xA00 down or 0xB00 up)`, converted with `-CGEvent` and posted to the HID tap (the method every media-key tool on macOS uses). The planner produces a `MediaKey` event; only `CGEventPoster.mm` knows NSEvent. A held media key repeats as a fresh down (volume held keeps changing). Media keys are not typed characters, so the lock-screen layout refusal (R12) does not apply to them. Cost if wrong: the keys do nothing (macOS accepts the event and ignores it); the rest is unaffected. Confirmable only live (G-B7).
+- **R16 NumLock to keypad Clear; ScrollLock to F14; PrintScreen to F13; Pause to F15.** A Mac keyboard has no such keys; these are the conventional stand-ins (Clear is the Mac's NumLock position, F13 to F15 sit where PrintScreen, ScrollLock and Pause sit on a PC board). They share a Mac key with the real F13/F14/F15 on purpose (the uniqueness test lists them). The server sends NumLock and ScrollLock presses to sync lock state, so Clear and F14 are also pressed at connect time if the client's lock state needs it; that is harmless but visible as one stray key tap. Cost if wrong: change a table row.
+- **R17 Menu to the Mac contextual-menu key code (`kVK_ContextualMenu`, 0x6E).** It exists in the SDK header (verified on the Mac); whether an app reacts is up to the app. Alternative if G-B7 shows nothing happens anywhere: post Control-click at the pointer (a pointer feature, not done). Cost if wrong: Menu does nothing.
+- **R18 JIS keys WinPR can produce:** Ro (evdev 89) to `kVK_JIS_Underscore` (0x5E), Katakana (90) to `kVK_JIS_Kana` (0x68), the keypad comma of JIS/Brazilian keypads (121, `KEY_KPCOMMA`) to `kVK_JIS_KeypadComma` (0x5F). The Yen key yields evdev 0 in WinPR and never reaches the wire. Only a JIS keyboard on the client can confirm them live; the key numbers are checked against the SDK by `MacKeyCodesSdkTest`.
+- **R19 Not supported** (dropped with the "Key input dropped" line): KEY_HELP 138, KEY_STOPCD 166 (macOS has no stop media key), mail 155, bookmarks 156, back 158, forward 159, homepage 172, refresh 173, search 217, F21 to F24 (191 to 194). Each is a table row if Steve wants one.
+- **R20 Media keys and the non-U.S. lock-screen refusal:** exempt (R15).
+- **R21 Accessibility is rechecked every 3 s while a session runs (Decision D5, Task 16b).** Only Accessibility is rechecked here; a lost Screen Recording permission already surfaces through the capture failure path. The recheck reuses `denyPermissions`; the client sees the session end and the next connection is refused with the permission message. Cost if wrong: one more timer in the worker.
+- **R22 Merge (Decision D6):** local fast-forward of `macos-server` into `master` after gate B and the Sol gate pass; never a push.
 - **R7 Click count** cycles 1, 2, 3, 1 for the same button within 500 ms and 4 points of the previous press.
 - **R8 Scroll** is posted in pixels: 40 px per 120 wire units, the fractional remainder carried to the next event, at most 20 notches per record. Wire vertical positive means "down" and wire horizontal positive means "right"; CGEvent wheel values are the opposite, so the planner negates both (one rule, tested). The live check B4 can only flip this one rule.
 - **R9 Pointer events carry the modifier flags held at that moment** (Command-click, Shift-drag).
@@ -144,21 +152,19 @@ Modified:
 - **R13 No `SecondaryFn`/`NumericPad` flags** are set on arrows or keypad keys (Hammerspoon-style posting without them works for arrows; setting `Fn` risks Fn+Arrow being read as Home/End).
 - **R14 Display wake is not part of this plan** (plan 3). Live tests hold the display awake as in gate A (`caffeinate -d -u -t 3600`, started by Steve).
 
-## Decisions for Steve
+## Decisions (Steve, 2026-12-10: all six settled; the plan is written for them)
 
-Six decisions that are really Steve's; everything else is a Ruling above. The plan is written for the recommendation.
+**D1. Scroll direction: APPROVED.** The Mac scrolls like the client's wheel (wheel down moves the content up), whatever the Mac's "Natural scrolling" setting is. Live B4 confirms the sign and records whether posted events honour the system setting.
 
-**D1. Scroll direction.** Option A (recommended): the Mac scrolls like the client's wheel, so wheel down moves the content up, whatever the Mac's "Natural scrolling" setting is (this is what Steve feels on Hal). Option B: follow the Mac's own natural-scrolling setting (a Mac used with this setting off would then scroll "backwards" from Hal's wheel). Recommendation A; B needs a setting and a settings window, which stage 1 does not have. The sign is confirmed live in B4; posted events may or may not honour the system setting, and B4 records which.
+**D2. Order of the lock-screen live steps: APPROVED.** First a harmless probe with a throw-away string (`aaa` then three Backspaces, Task 18), then a deliberately wrong distinctive password (B11), then the real password (B10). Steve types every one of them on the client; no agent sees any.
 
-**D2. Order of the lock-screen live steps.** Recommendation: first a harmless probe with a throw-away string (type `aaa`, then three Backspaces, see the dots appear and vanish: Task 18), then a deliberately wrong password with a distinctive string (B11: checks that nothing is logged, and that a wrong password does not lock Steve out: macOS delays only after several failures), then the real password (B10). Steve types every one of them on the client; no agent sees any. Alternative: skip the real password and treat B11 as the last step (then the product contract "unlock remotely" stays unproven).
+**D3. Non-ASCII text at the lock screen on a U.S. layout is refused: APPROVED.** Plain ASCII passwords work.
 
-**D3. Non-ASCII text at the lock screen, on a U.S. layout, is refused** (the planner types only U.S. keyboard keys there; a Unicode string into the secure field is unproven and the spike did not try it). Recommendation: accept; this is the same safe limitation as the approved non-U.S. one, and plain ASCII passwords work.
+**D4. Special keys: APPROVED, "support them" (Steve asked why they were left out; after the explanation he answered "support them").** In scope for 2b-ii: media keys (volume up, volume down, mute, play/pause, next, previous; brightness down/up are mapped too but WinPR cannot produce them, so they cannot be sent from the Hal client), the JIS keys WinPR can produce (Ro, Katakana, keypad comma), and NumLock, ScrollLock, PrintScreen, Pause and Menu. Each stand-in is a Ruling (R6, R15 to R19) that Steve may reverse; the media path is new code (NX system-defined events through `NSEvent`, Task 15) and only gate B (G-B7) can confirm that it works. Not supported (R19, nothing on a Mac to map to): Help, Stop, browser/mail/search/homepage/refresh keys, F21 to F24.
 
-**D4. Not supported in 2b-ii:** media and volume keys (they are system-defined events, not key codes), the JIS keys, NumLock/ScrollLock/PrintScreen/Pause/Menu. Recommendation: accept; add on request, each is a small table entry or a new event kind.
+**D5. Accessibility switched off while a client is connected: APPROVED BY RECOMMENDATION (Steve asked for an explanation; the controller recommended adding the check).** New Task 16b: the worker asks the existing `Permissions` interface about Accessibility every 3 s while a session runs and, when it is gone, ends the session through the refusal path 2b-i built (`permission-missing: accessibility`, Ruling R21). No new wire record.
 
-**D5. Accessibility switched off while a client is connected is not detected.** The sink would post events that macOS silently discards until the next connection, which the broker then refuses with the permission message (2b-i). Recommendation: accept; a periodic check that ends the worker costs a timer and a new failure path for a rare action.
-
-**D6. What happens after gate B.** Recommendation: if G-B passes, the final tasks (review, Sol gate, docs) run and Steve decides about merging `macos-server` into `master` (nothing is pushed or merged by the plan). If the lock-screen investigation (Task 18) fails, stop there, report, and keep the pointer-and-typing work unmerged until Steve says whether "Console is the physical display in any state" may ship with a documented lock-screen typing limitation.
+**D6. After gate B: "merge if all goes well".** If gate B and the Sol gate pass, Task 20 Step 9 fast-forwards `macos-server` into `master` locally (no push, no tag; the branch and worktree stay). If the lock-screen investigation (Task 18) fails, stop there and report; the pointer-and-typing work stays unmerged until Steve says whether "Console is the physical display in any state" may ship with a documented lock-screen typing limitation.
 
 ---
 
@@ -180,7 +186,8 @@ Six decisions that are really Steve's; everything else is a Ruling above. The pl
 - Produces (all in `namespace KRdp::MacKeymap`):
   - `namespace Key { enum : quint16 { ANSI_A = 0x00, ... } }` (names exactly as in `MacKeyCodes.def`, for example `Key::ANSI_A`, `Key::Return`, `Key::Shift`, `Key::LeftArrow`).
   - `namespace Flag { inline constexpr quint64 AlphaShift, Shift, Control, Alternate, Command; }` (CGEventFlags bits: 0x10000, 0x20000, 0x40000, 0x80000, 0x100000).
-  - `struct MacKey { quint16 code = 0; quint64 modifier = 0; };` (`modifier` is the `Flag` bit a modifier key sets while held; 0 for every other key, Caps Lock included).
+  - `namespace Media { inline constexpr quint8 SoundUp = 0, SoundDown = 1, BrightnessUp = 2, BrightnessDown = 3, Mute = 7, Play = 16, Next = 17, Previous = 18, None = 0xFF; }` (the `NX_KEYTYPE_*` numbers of `IOKit/hidsystem/ev_keymap.h`, checked by `MacKeyCodesSdkTest`).
+  - `struct MacKey { quint16 code = 0; quint64 modifier = 0; quint8 media = Media::None; bool isMedia() const; };` (`modifier` is the `Flag` bit a modifier key sets while held; 0 for every other key, Caps Lock included; `media` is not `None` for a system key such as volume, and then `code` is unused).
   - `struct UsCharacter { quint16 code = 0; bool shift = false; };`
   - `std::optional<MacKey> forEvdev(quint32 evdev);` `bool deliberatelyUnmapped(quint32 evdev);` `QList<quint32> mappedEvdev();` `QList<quint32> unmappedEvdev();` (both lists sorted ascending)
   - `std::optional<UsCharacter> usKeyForCharacter(char32_t character);` (printable ASCII 0x20 to 0x7E on a U.S. layout; none otherwise)
@@ -262,6 +269,7 @@ MACKEY(F17, 0x40)
 MACKEY(ANSI_KeypadDecimal, 0x41)
 MACKEY(ANSI_KeypadMultiply, 0x43)
 MACKEY(ANSI_KeypadPlus, 0x45)
+MACKEY(ANSI_KeypadClear, 0x47)
 MACKEY(ANSI_KeypadDivide, 0x4B)
 MACKEY(ANSI_KeypadEnter, 0x4C)
 MACKEY(ANSI_KeypadMinus, 0x4E)
@@ -278,6 +286,8 @@ MACKEY(ANSI_Keypad7, 0x59)
 MACKEY(F20, 0x5A)
 MACKEY(ANSI_Keypad8, 0x5B)
 MACKEY(ANSI_Keypad9, 0x5C)
+MACKEY(JIS_Underscore, 0x5E)
+MACKEY(JIS_KeypadComma, 0x5F)
 MACKEY(F5, 0x60)
 MACKEY(F6, 0x61)
 MACKEY(F7, 0x62)
@@ -285,10 +295,12 @@ MACKEY(F3, 0x63)
 MACKEY(F8, 0x64)
 MACKEY(F9, 0x65)
 MACKEY(F11, 0x67)
+MACKEY(JIS_Kana, 0x68)
 MACKEY(F13, 0x69)
 MACKEY(F16, 0x6A)
 MACKEY(F14, 0x6B)
 MACKEY(F10, 0x6D)
+MACKEY(ContextualMenu, 0x6E)
 MACKEY(F12, 0x6F)
 MACKEY(F15, 0x71)
 MACKEY(Help, 0x72)
@@ -347,9 +359,25 @@ inline constexpr quint64 Alternate = 0x00080000;
 inline constexpr quint64 Command = 0x00100000;
 }
 
+/** NX_KEYTYPE_* (IOKit/hidsystem/ev_keymap.h): the system keys macOS takes as system-defined events, not as key codes (Ruling R15). */
+namespace Media
+{
+inline constexpr quint8 SoundUp = 0;
+inline constexpr quint8 SoundDown = 1;
+inline constexpr quint8 BrightnessUp = 2;
+inline constexpr quint8 BrightnessDown = 3;
+inline constexpr quint8 Mute = 7;
+inline constexpr quint8 Play = 16;
+inline constexpr quint8 Next = 17;
+inline constexpr quint8 Previous = 18;
+inline constexpr quint8 None = 0xFF; ///< not a system key
+}
+
 struct MacKey {
     quint16 code = 0;
     quint64 modifier = 0; ///< the Flag bit this key holds while down; 0 for every key that is not Shift/Control/Option/Command
+    quint8 media = Media::None; ///< a system key (Media::*): then `code` is unused
+    bool isMedia() const { return media != Media::None; }
 };
 
 struct UsCharacter {
@@ -359,7 +387,7 @@ struct UsCharacter {
 
 /** The Mac key for a Linux evdev key number (Ctrl to Control, Alt to Option, Super to Command); none when it has no equivalent. */
 std::optional<MacKey> forEvdev(quint32 evdev);
-/** True for an evdev number the table leaves out on purpose (see Ruling R6): NumLock, ScrollLock, PrintScreen, Pause, Menu, JIS and media keys, F21 to F24. */
+/** True for an evdev number the table leaves out on purpose (Ruling R19): Help, Stop, browser/mail/search keys, F21 to F24. */
 bool deliberatelyUnmapped(quint32 evdev);
 QList<quint32> mappedEvdev(); ///< ascending
 QList<quint32> unmappedEvdev(); ///< ascending
@@ -392,6 +420,7 @@ Create `autotests/MacKeymapTest.cpp`:
 using namespace KRdp;
 namespace Flag = KRdp::MacKeymap::Flag;
 namespace Key = KRdp::MacKeymap::Key;
+namespace Media = KRdp::MacKeymap::Media;
 
 namespace
 {
@@ -423,13 +452,16 @@ private Q_SLOTS:
         QVERIFY(std::is_sorted(unmapped.cbegin(), unmapped.cend()));
         QCOMPARE(QSet<quint32>(mapped.cbegin(), mapped.cend()).size(), mapped.size()); // no evdev number twice
         QCOMPARE(QSet<quint32>(unmapped.cbegin(), unmapped.cend()).size(), unmapped.size());
-        QSet<quint16> targets;
+        QSet<quint32> targets;
+        const QSet<quint32> aliases{70, 99, 119}; // ScrollLock, PrintScreen, Pause share F14, F13, F15 with the real F keys on purpose (Ruling R16)
         for (const quint32 evdev : mapped) {
             QVERIFY(!MacKeymap::deliberatelyUnmapped(evdev));
             const auto key = MacKeymap::forEvdev(evdev);
             QVERIFY(key);
-            QVERIFY2(!targets.contains(key->code), qPrintable(QStringLiteral("two evdev numbers map to the same Mac key, second is %1").arg(evdev)));
-            targets.insert(key->code);
+            if (aliases.contains(evdev)) continue;
+            const quint32 identity = key->isMedia() ? (0x10000u | key->media) : key->code; // a system key has no key code of its own
+            QVERIFY2(!targets.contains(identity), qPrintable(QStringLiteral("two evdev numbers map to the same Mac key, second is %1").arg(evdev)));
+            targets.insert(identity);
         }
         for (const quint32 evdev : unmapped) QVERIFY(!MacKeymap::forEvdev(evdev));
     }
@@ -508,6 +540,43 @@ private Q_SLOTS:
         QCOMPARE(codeOf(190), quint16(Key::F20));
     }
 
+    // Decision D4: the keys a PC has and a Mac has not. Each stand-in is a Ruling (R16 to R18); a wrong one is one table row.
+    void lockKeysMenuAndJisKeysUseTheirStandIns()
+    {
+        QCOMPARE(codeOf(69), quint16(Key::ANSI_KeypadClear)); // NumLock
+        QCOMPARE(codeOf(70), quint16(Key::F14)); // ScrollLock
+        QCOMPARE(codeOf(99), quint16(Key::F13)); // PrintScreen
+        QCOMPARE(codeOf(119), quint16(Key::F15)); // Pause
+        QCOMPARE(codeOf(139), quint16(Key::ContextualMenu)); // Menu
+        QCOMPARE(codeOf(89), quint16(Key::JIS_Underscore)); // Ro
+        QCOMPARE(codeOf(90), quint16(Key::JIS_Kana)); // Katakana
+        QCOMPARE(codeOf(121), quint16(Key::JIS_KeypadComma)); // keypad comma
+        for (const quint32 evdev : {69u, 70u, 99u, 119u, 139u, 89u, 90u, 121u}) {
+            QVERIFY(!MacKeymap::forEvdev(evdev)->isMedia());
+            QVERIFY(!MacKeymap::deliberatelyUnmapped(evdev));
+        }
+    }
+
+    void mediaKeysMapToSystemKeyTypesAndStopStaysUnmapped()
+    {
+        struct Row {
+            quint32 evdev;
+            quint8 media;
+        };
+        const Row rows[] = {{113, Media::Mute}, {114, Media::SoundDown}, {115, Media::SoundUp}, {163, Media::Next},
+                            {164, Media::Play}, {165, Media::Previous}, {224, Media::BrightnessDown}, {225, Media::BrightnessUp}};
+        for (const Row &row : rows) {
+            const auto key = MacKeymap::forEvdev(row.evdev);
+            QVERIFY2(key, qPrintable(QString::number(row.evdev)));
+            QVERIFY(key->isMedia());
+            QCOMPARE(key->media, row.media);
+            QCOMPARE(key->modifier, quint64(0));
+        }
+        QVERIFY(!MacKeymap::forEvdev(30)->isMedia());
+        QVERIFY(!MacKeymap::forEvdev(166)); // Stop: macOS has no system key for it (Ruling R19)
+        QVERIFY(MacKeymap::deliberatelyUnmapped(166));
+    }
+
     // The kernel numbers the table is keyed by are what WinPR really produces (the 2b plan believed this; here it is checked).
     void winprProducesTheKernelNumbersTheTableAssumes()
     {
@@ -577,7 +646,7 @@ private Q_SLOTS:
         QCOMPARE(*MacKeymap::characterForKeysym(0x41), char32_t(U'A'));
         QCOMPARE(*MacKeymap::characterForKeysym(0xE9), char32_t(0xE9));
         QCOMPARE(*MacKeymap::characterForKeysym(0x010020AC), char32_t(0x20AC)); // euro sign
-        QCOMPARE(*MacKeymap::characterForKeysym(0x01001F600), char32_t(0x1F600)); // beyond the BMP
+        QCOMPARE(*MacKeymap::characterForKeysym(0x0101F600), char32_t(0x1F600)); // beyond the BMP
         QVERIFY(!MacKeymap::characterForKeysym(0));
         QVERIFY(!MacKeymap::characterForKeysym(0x1F)); // control
         QVERIFY(!MacKeymap::characterForKeysym(0x80)); // C1 control
@@ -622,7 +691,7 @@ On the Mac, `autotests/MacTests.cmake`: append at the end of the file:
 
 # macOS input (2b-ii). The pure tests compile their sources directly; the SDK test compares MacKeyCodes.def with Carbon.
 krdp_mac_test(MacKeymapTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/MacKeymap.cpp LINK freerdp winpr)
-krdp_mac_test(MacKeyCodesSdkTest LINK "-framework Carbon" "-framework ApplicationServices")
+krdp_mac_test(MacKeyCodesSdkTest LINK "-framework Carbon" "-framework ApplicationServices" "-framework IOKit")
 ```
 
 `autotests/TestLabels.cmake`: in the `unit` list, replace `MacCaptureErrorClassTest MacPermissionsTest MacOwnerGateTest` (occurs once) with `MacCaptureErrorClassTest MacPermissionsTest MacOwnerGateTest MacKeymapTest MacKeyCodesSdkTest`.
@@ -636,6 +705,7 @@ Create `autotests/MacKeyCodesSdkTest.cpp` (Mac only, no posting; it only compare
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <Carbon/Carbon.h> // kVK_*
+#include <IOKit/hidsystem/ev_keymap.h> // NX_KEYTYPE_*
 
 #include "MacKeymap.h"
 
@@ -660,6 +730,19 @@ private Q_SLOTS:
         QCOMPARE(MacKeymap::Flag::Control, quint64(kCGEventFlagMaskControl));
         QCOMPARE(MacKeymap::Flag::Alternate, quint64(kCGEventFlagMaskAlternate));
         QCOMPARE(MacKeymap::Flag::Command, quint64(kCGEventFlagMaskCommand));
+    }
+
+    // The media keys are posted by these numbers (Ruling R15): a wrong one would change the wrong thing, such as brightness for volume.
+    void theMediaKeyTypesEqualTheSdkValues()
+    {
+        QCOMPARE(int(MacKeymap::Media::SoundUp), int(NX_KEYTYPE_SOUND_UP));
+        QCOMPARE(int(MacKeymap::Media::SoundDown), int(NX_KEYTYPE_SOUND_DOWN));
+        QCOMPARE(int(MacKeymap::Media::BrightnessUp), int(NX_KEYTYPE_BRIGHTNESS_UP));
+        QCOMPARE(int(MacKeymap::Media::BrightnessDown), int(NX_KEYTYPE_BRIGHTNESS_DOWN));
+        QCOMPARE(int(MacKeymap::Media::Mute), int(NX_KEYTYPE_MUTE));
+        QCOMPARE(int(MacKeymap::Media::Play), int(NX_KEYTYPE_PLAY));
+        QCOMPARE(int(MacKeymap::Media::Next), int(NX_KEYTYPE_NEXT));
+        QCOMPARE(int(MacKeymap::Media::Previous), int(NX_KEYTYPE_PREVIOUS));
     }
 };
 
@@ -691,6 +774,7 @@ struct Entry {
     quint32 evdev;
     quint16 code;
     quint64 modifier;
+    quint8 media = Media::None; ///< a system key: `code` is unused
 };
 
 // Sorted by evdev number (the kernel's KEY_*). Ctrl to Control, Alt to Option, Super to Command (Ruling R1).
@@ -763,6 +847,8 @@ constexpr Entry kTable[] = {
     {66, Key::F8, 0},
     {67, Key::F9, 0},
     {68, Key::F10, 0},
+    {69, Key::ANSI_KeypadClear, 0}, // NumLock (Ruling R16)
+    {70, Key::F14, 0}, // ScrollLock (R16)
     {71, Key::ANSI_Keypad7, 0},
     {72, Key::ANSI_Keypad8, 0},
     {73, Key::ANSI_Keypad9, 0},
@@ -779,9 +865,12 @@ constexpr Entry kTable[] = {
     {86, Key::ISO_Section, 0},
     {87, Key::F11, 0},
     {88, Key::F12, 0},
+    {89, Key::JIS_Underscore, 0}, // Ro (R18)
+    {90, Key::JIS_Kana, 0}, // Katakana (R18)
     {96, Key::ANSI_KeypadEnter, 0},
     {97, Key::RightControl, Flag::Control},
     {98, Key::ANSI_KeypadDivide, 0},
+    {99, Key::F13, 0}, // PrintScreen (R16)
     {100, Key::RightOption, Flag::Alternate},
     {102, Key::Home, 0},
     {103, Key::UpArrow, 0},
@@ -793,8 +882,17 @@ constexpr Entry kTable[] = {
     {109, Key::PageDown, 0},
     {110, Key::Help, 0}, // Insert: the Mac keyboard has Help in that place
     {111, Key::ForwardDelete, 0},
+    {113, 0, 0, Media::Mute}, // system keys (Ruling R15)
+    {114, 0, 0, Media::SoundDown},
+    {115, 0, 0, Media::SoundUp},
+    {119, Key::F15, 0}, // Pause (R16)
+    {121, Key::JIS_KeypadComma, 0}, // keypad comma (R18)
     {125, Key::Command, Flag::Command},
     {126, Key::RightCommand, Flag::Command},
+    {139, Key::ContextualMenu, 0}, // Menu (R17)
+    {163, 0, 0, Media::Next},
+    {164, 0, 0, Media::Play},
+    {165, 0, 0, Media::Previous},
     {183, Key::F13, 0},
     {184, Key::F14, 0},
     {185, Key::F15, 0},
@@ -803,12 +901,13 @@ constexpr Entry kTable[] = {
     {188, Key::F18, 0},
     {189, Key::F19, 0},
     {190, Key::F20, 0},
+    {224, 0, 0, Media::BrightnessDown}, // WinPR cannot produce these two; a client that sends the kernel numbers can
+    {225, 0, 0, Media::BrightnessUp},
 };
 
-// Sorted. Ruling R6: NumLock 69, ScrollLock 70 (the server sends them to sync lock state), JIS Ro 89, Katakana 90, PrintScreen 99,
-// media keys 113 to 115, Pause 119, JIS keypad comma 121, Help 138, Menu 139, mail/bookmarks/back/forward 155 to 159,
-// song and media 163 to 166, homepage/refresh 172/173, F21 to F24 191 to 194, search 217.
-constexpr quint32 kUnmapped[] = {69, 70, 89, 90, 99, 113, 114, 115, 119, 121, 138, 139, 155, 156, 158, 159, 163, 164, 165, 166, 172, 173, 191, 192, 193, 194, 217};
+// Sorted. Ruling R19 (what macOS has no key for): Help 138, mail 155, bookmarks 156, back 158, forward 159, Stop 166 (no NX stop key),
+// homepage 172, refresh 173, F21 to F24 191 to 194, search 217.
+constexpr quint32 kUnmapped[] = {138, 155, 156, 158, 159, 166, 172, 173, 191, 192, 193, 194, 217};
 
 // The U.S. typing tables, from the spike (evidence/2026-12-08-macos-spike/server-probe/keymap.h) where they unlocked the Mac.
 constexpr char kPlainChars[] = "abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;',./` ";
@@ -828,7 +927,7 @@ std::optional<MacKey> forEvdev(quint32 evdev)
 {
     const auto it = std::lower_bound(std::begin(kTable), std::end(kTable), evdev, [](const Entry &entry, quint32 value) { return entry.evdev < value; });
     if (it == std::end(kTable) || it->evdev != evdev) return std::nullopt;
-    return MacKey{it->code, it->modifier};
+    return MacKey{it->code, it->modifier, it->media};
 }
 
 bool deliberatelyUnmapped(quint32 evdev)
@@ -886,7 +985,7 @@ Add the source to the Mac worker library: in `server/mac/CMakeLists.txt` replace
 - [ ] **Step 6: Run the test on Hal to verify it passes**
 
 Run the Linux block's configure and build, then `ctest --test-dir $W/build -R '^MacKeymapTest$' --output-on-failure` (environment as in the Linux block).
-Expected: `Totals: 8 passed, 0 failed`. If `everyKeyWinprCanProduceIsMappedOrDeliberatelyUnmapped` names an evdev number, the table and the WinPR set differ: add the number to the table or to `kUnmapped` (keeping both sorted) after deciding which with Ruling R6; do not loosen the test.
+Expected: `Totals: 12 passed, 0 failed` (10 test functions plus the `initTestCase` and `cleanupTestCase` QtTest counts). If `everyKeyWinprCanProduceIsMappedOrDeliberatelyUnmapped` names an evdev number, the table and the WinPR set differ: add the number to the table or to `kUnmapped` (keeping both sorted) after deciding which with Ruling R6; do not loosen the test.
 
 - [ ] **Step 7: Run the Linux sets, the boundary check and the Mac build**
 
@@ -903,7 +1002,7 @@ git commit -m "mac input: key table from evdev to macOS key codes, U.S. typing t
 Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 ```
 
-**Definition of Done:** [ ] `MacKeymapTest` 8/8 on Hal and on the Mac; [ ] `MacKeyCodesSdkTest` passes on the Mac; [ ] Linux unit 170/170, loopback 15/15, boundary clean; [ ] committed; [ ] no background task left running; [ ] nothing outside the worktree and `~/dev/farside-spike/` touched.
+**Definition of Done:** [ ] `MacKeymapTest` 10/10 on Hal and on the Mac; [ ] `MacKeyCodesSdkTest` 3/3 on the Mac (key codes, flag bits, media key types); [ ] Linux unit 170/170, loopback 15/15, boundary clean; [ ] committed; [ ] no background task left running; [ ] nothing outside the worktree and `~/dev/farside-spike/` touched.
 
 **[Jev] step (optional, bounded judgment):** after Step 6, the table rows for the keypad, navigation and F13 to F20 keys may be spot-checked against the Carbon header by classification: for each of the 20 rows "is the Mac key named in this row the one the evdev name describes? yes/no" with the evidence being the row and the SDK constant's name. The SDK test already proves the numbers; this checks the meaning (for example that evdev 110 Insert going to Help is intended). Jev does not change the table; any "no" is reported to the controller.
 
@@ -925,7 +1024,7 @@ Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 
 ```cpp
 struct PlannedEvent {
-    enum class Kind : quint8 { Key, Text, MouseMove, MouseDrag, MouseButton, Scroll };
+    enum class Kind : quint8 { Key, Text, MouseMove, MouseDrag, MouseButton, Scroll, MediaKey };
     Kind kind = Kind::Key;
     quint64 flags = 0;          // CGEventFlags to set (modifiers held, after this event)
     // Key
@@ -943,6 +1042,7 @@ struct PlannedEvent {
     // Scroll (pixels, CGEvent sign: positive vertical scrolls the content down)
     qint32 scrollX = 0;
     qint32 scrollY = 0;
+    quint8 mediaKey = 0;        // MediaKey: NX_KEYTYPE_* (MacKeymap::Media), with `down`
     bool operator==(const PlannedEvent &) const = default;
 };
 struct InputContext { bool locked = false; bool usLayout = true; };
@@ -981,6 +1081,8 @@ using namespace KRdp;
 namespace Wire = KRdp::ConsoleWorkerWire;
 namespace Flag = KRdp::MacKeymap::Flag;
 namespace Key = KRdp::MacKeymap::Key;
+
+namespace Media = KRdp::MacKeymap::Media;
 
 namespace
 {
@@ -1091,7 +1193,7 @@ private Q_SLOTS:
     void keysWithoutAMacEquivalentAreRefusedNotPosted()
     {
         InputPlanner planner;
-        for (const quint32 evdev : {69u, 70u, 99u, 139u, 217u, 4000u, 0xFFFFFFFFu}) {
+        for (const quint32 evdev : {138u, 155u, 166u, 191u, 217u, 4000u, 0xFFFFFFFFu}) { // Help, mail, Stop, F21, search: no Mac key (R19)
             const Plan plan = press(planner, evdev);
             QVERIFY2(plan.events.isEmpty(), qPrintable(QString::number(evdev)));
             QVERIFY(plan.refusal == Refusal::UnmappedKey);
@@ -1265,6 +1367,73 @@ private Q_SLOTS:
         QVERIFY(!press(planner, 30).events[0].autorepeat);
     }
 
+    void lockKeysMenuAndJisKeysAreTypedAsTheirStandIns()
+    {
+        InputPlanner planner;
+        const struct {
+            quint32 evdev;
+            quint16 code;
+        } rows[] = {{69, Key::ANSI_KeypadClear}, {70, Key::F14}, {99, Key::F13}, {119, Key::F15}, {139, Key::ContextualMenu},
+                    {89, Key::JIS_Underscore}, {90, Key::JIS_Kana}, {121, Key::JIS_KeypadComma}};
+        for (const auto &row : rows) {
+            const Plan down = press(planner, row.evdev);
+            QVERIFY(down.refusal == Refusal::None);
+            QCOMPARE(down.events.size(), 1);
+            QVERIFY(down.events[0].kind == PlannedEvent::Kind::Key);
+            QCOMPARE(down.events[0].keyCode, row.code);
+            QCOMPARE(down.events[0].flags, quint64(0));
+            QCOMPARE(release(planner, row.evdev).events[0].keyCode, row.code);
+        }
+        QVERIFY(!planner.holdsAnything());
+    }
+
+    void mediaKeysArePostedAsSystemKeysAndARepeatIsAFreshPress()
+    {
+        InputPlanner planner;
+        const Plan down = press(planner, 114); // volume down
+        QCOMPARE(down.events.size(), 1);
+        QVERIFY(down.events[0].kind == PlannedEvent::Kind::MediaKey);
+        QCOMPARE(down.events[0].mediaKey, Media::SoundDown);
+        QVERIFY(down.events[0].down);
+        QVERIFY(planner.holdsAnything());
+        const Plan repeat = press(planner, 114); // the client repeats the held key
+        QCOMPARE(repeat.events.size(), 1);
+        QVERIFY(repeat.events[0].kind == PlannedEvent::Kind::MediaKey);
+        QVERIFY(repeat.events[0].down);
+        QVERIFY(!repeat.events[0].autorepeat);
+        const Plan up = release(planner, 114);
+        QCOMPARE(up.events.size(), 1);
+        QVERIFY(up.events[0].kind == PlannedEvent::Kind::MediaKey);
+        QCOMPARE(up.events[0].mediaKey, Media::SoundDown);
+        QVERIFY(!up.events[0].down);
+        QVERIFY(!planner.holdsAnything());
+        QCOMPARE(press(planner, 113).events[0].mediaKey, Media::Mute);
+        QCOMPARE(press(planner, 164).events[0].mediaKey, Media::Play);
+    }
+
+    void mediaKeysIgnoreTheNonUsLockRefusalButTypingKeysDoNot()
+    {
+        InputPlanner planner;
+        QCOMPARE(press(planner, 115, LockedOther).events.size(), 1); // volume up (Ruling R20)
+        QVERIFY(press(planner, 30, LockedOther).refusal == Refusal::LockedNonUsLayout);
+        QCOMPARE(release(planner, 115, LockedOther).events.size(), 1);
+    }
+
+    void releaseAllReleasesAHeldMediaKeyAsASystemKey()
+    {
+        InputPlanner planner;
+        press(planner, 29); // Control
+        press(planner, 164); // play/pause
+        const QList<PlannedEvent> released = planner.releaseAll();
+        QCOMPARE(released.size(), 2);
+        QVERIFY(released[0].kind == PlannedEvent::Kind::MediaKey);
+        QCOMPARE(released[0].mediaKey, Media::Play);
+        QVERIFY(!released[0].down);
+        QCOMPARE(released[0].flags, Flag::Control);
+        QCOMPARE(released[1].keyCode, quint16(Key::Control));
+        QVERIFY(!planner.holdsAnything());
+    }
+
     void relativePointerInputIsRefused()
     {
         InputPlanner planner;
@@ -1327,6 +1496,7 @@ struct PlannedEvent {
         MouseDrag, ///< pointer moved with `button` held
         MouseButton, ///< `button` goes down or up
         Scroll, ///< pixels
+        MediaKey, ///< a system key (volume, play, ...): an NX system-defined event, with mediaKey and down (Ruling R15)
     };
     Kind kind = Kind::Key;
     quint64 flags = 0; ///< CGEventFlags to set: the modifiers held after this event
@@ -1341,6 +1511,7 @@ struct PlannedEvent {
     int clickState = 1; ///< MouseButton: 1 single, 2 double, 3 triple click
     qint32 scrollX = 0; ///< Scroll: pixels, CGEvent sign
     qint32 scrollY = 0; ///< Scroll: pixels, CGEvent sign (positive scrolls the content down)
+    quint8 mediaKey = 0; ///< MediaKey: NX_KEYTYPE_* (MacKeymap::Media)
     bool operator==(const PlannedEvent &) const = default;
 };
 
@@ -1396,12 +1567,14 @@ private:
         quint32 evdev;
         quint16 code;
         quint64 modifier;
+        quint8 media; ///< MacKeymap::Media::None for an ordinary key
     };
 
     Plan planKey(const ConsoleWorkerWire::Input &input, const InputContext &context);
     Plan planText(const ConsoleWorkerWire::Input &input, const InputContext &context);
     QList<PlannedEvent> tap(const MacKeymap::UsCharacter &character) const;
     quint64 heldFlags() const;
+    PlannedEvent eventFor(const HeldKey &key, bool down) const; ///< the event of a held key (ordinary or system key), flags as held right now
 
     InputPlannerOptions m_options;
     QList<HeldKey> m_keys; ///< in press order
@@ -1503,21 +1676,32 @@ Plan InputPlanner::planKey(const ConsoleWorkerWire::Input &input, const InputCon
     }
     if (!down) {
         if (held == m_keys.end()) return {}; // a release of a key this planner never pressed (refused, or pressed before control began)
-        const quint16 code = held->code;
+        const HeldKey gone = *held;
         m_keys.erase(held);
-        return planOf({keyEvent(code, false, heldFlags())});
+        return planOf({eventFor(gone, false)}); // flags after the removal: a released modifier has already dropped its bit
     }
     const auto mapped = MacKeymap::forEvdev(evdev);
     if (!mapped) return refuse(Refusal::UnmappedKey);
     if (held != m_keys.end()) { // the client repeats a key it holds
         if (mapped->modifier != 0) return {}; // a held modifier repeating changes nothing
-        PlannedEvent repeat = keyEvent(mapped->code, true, heldFlags());
-        repeat.autorepeat = true;
+        PlannedEvent repeat = eventFor(*held, true);
+        repeat.autorepeat = !mapped->isMedia(); // a held volume key is a fresh press each time (Ruling R15)
         return planOf({repeat});
     }
-    if (context.locked && !context.usLayout) return refuse(Refusal::LockedNonUsLayout);
-    m_keys.append({evdev, mapped->code, mapped->modifier});
-    return planOf({keyEvent(mapped->code, true, heldFlags())}); // heldFlags() already includes this key's own modifier bit
+    if (context.locked && !context.usLayout && !mapped->isMedia()) return refuse(Refusal::LockedNonUsLayout); // R20: media keys are not typing
+    m_keys.append({evdev, mapped->code, mapped->modifier, mapped->media});
+    return planOf({eventFor(m_keys.last(), true)}); // heldFlags() already includes this key's own modifier bit
+}
+
+PlannedEvent InputPlanner::eventFor(const HeldKey &key, bool down) const
+{
+    if (key.media == MacKeymap::Media::None) return keyEvent(key.code, down, heldFlags());
+    PlannedEvent event;
+    event.kind = PlannedEvent::Kind::MediaKey;
+    event.mediaKey = key.media;
+    event.down = down;
+    event.flags = heldFlags();
+    return event;
 }
 
 QList<PlannedEvent> InputPlanner::tap(const MacKeymap::UsCharacter &character) const
@@ -1561,7 +1745,7 @@ QList<PlannedEvent> InputPlanner::releaseAll()
     QList<PlannedEvent> events;
     while (!m_keys.isEmpty()) {
         const HeldKey held = m_keys.takeLast();
-        events.append(keyEvent(held.code, false, heldFlags())); // flags after the removal: a released modifier drops its bit
+        events.append(eventFor(held, false)); // flags after the removal: a released modifier drops its bit
     }
     m_capsDown = false;
     return events;
@@ -1579,7 +1763,7 @@ Add the source to the Mac worker library: in `server/mac/CMakeLists.txt` replace
 - [ ] **Step 5: Run the tests on Hal to verify they pass**
 
 Rebuild and run `ctest --test-dir $W/build -R '^MacInputPlannerTest$' --output-on-failure` (Linux environment).
-Expected: `Totals: 15 passed, 0 failed`. A failure of `modifiersAreHeldAsFlagsOnTheKeysAfterThem` on the Command flag value means `heldFlags()` is not computed after the append (check the order in `planKey`).
+Expected: `Totals: 21 passed, 0 failed` (19 test functions + 2). A failure of `modifiersAreHeldAsFlagsOnTheKeysAfterThem` on the Command flag value means `heldFlags()` is not computed after the append (check the order in `planKey`).
 
 - [ ] **Step 6: Run the Linux sets, the boundary check and the Mac test**
 
@@ -1596,7 +1780,7 @@ git commit -m "mac input: planner for keys, modifier flags, typed text and the l
 Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 ```
 
-**Definition of Done:** [ ] `MacInputPlannerTest` 15/15 on Hal and the Mac; [ ] Linux unit 171/171, loopback 15/15, boundary clean; [ ] committed; [ ] no background task left running.
+**Definition of Done:** [ ] `MacInputPlannerTest` 19/19 on Hal and the Mac; [ ] Linux unit 171/171, loopback 15/15, boundary clean; [ ] committed; [ ] no background task left running.
 
 ---
 
@@ -1865,7 +2049,7 @@ The first line of the replacement text must be a blank line then `    void aMove
 
 - [ ] **Step 2: Run to verify the new tests fail**
 
-Rebuild on Hal, `ctest -R '^MacInputPlannerTest$' --output-on-failure`. Expected: the 15 earlier slots pass, the new ones FAIL (for example `aMoveWithNoButtonIsAMouseMoveWithItsDelta`: `events.size() 0`, because Task 12's `plan` refuses pointer input).
+Rebuild on Hal, `ctest -R '^MacInputPlannerTest$' --output-on-failure`. Expected: the 19 earlier slots pass, the new ones FAIL (for example `aMoveWithNoButtonIsAMouseMoveWithItsDelta`: `events.size() 0`, because Task 12's `plan` refuses pointer input).
 
 - [ ] **Step 3: Extend the header**
 
@@ -2059,7 +2243,7 @@ QList<PlannedEvent> InputPlanner::releaseAll()
     }
     while (!m_keys.isEmpty()) {
         const HeldKey held = m_keys.takeLast();
-        events.append(keyEvent(held.code, false, heldFlags())); // flags after the removal: a released modifier drops its bit
+        events.append(eventFor(held, false)); // flags after the removal: a released modifier drops its bit
     }
     m_capsDown = false;
     return events;
@@ -2075,7 +2259,7 @@ bool InputPlanner::holdsAnything() const
 
 - [ ] **Step 5: Run to verify all pass**
 
-Rebuild, `ctest -R '^MacInputPlannerTest$' --output-on-failure` on Hal. Expected: `Totals: 28 passed, 0 failed` (15 + 13). If `clicksInARowCountUpToThreeThenStartOver` fails at the third click, check `m_lastClickMs` is updated on every press, not only on a counted one.
+Rebuild, `ctest -R '^MacInputPlannerTest$' --output-on-failure` on Hal. Expected: `Totals: 34 passed, 0 failed` (32 test functions: 19 + 13; + 2). If `clicksInARowCountUpToThreeThenStartOver` fails at the third click, check `m_lastClickMs` is updated on every press, not only on a counted one.
 
 - [ ] **Step 6: Linux sets, boundary, Mac**
 
@@ -2091,7 +2275,7 @@ git commit -m "mac input: planner for pointer moves, drags, buttons, click count
 Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 ```
 
-**Definition of Done:** [ ] `MacInputPlannerTest` 28/28 on Hal and the Mac; [ ] Linux unit 171/171, loopback 15/15, boundary clean; [ ] committed; [ ] no background task left running.
+**Definition of Done:** [ ] `MacInputPlannerTest` 32/32 on Hal and the Mac; [ ] Linux unit 171/171, loopback 15/15, boundary clean; [ ] committed; [ ] no background task left running.
 
 ---
 
@@ -2566,6 +2750,26 @@ private Q_SLOTS:
         QCOMPARE(g_messages[1], QStringLiteral("Keyboard input while the Mac is locked; secure input off"));
     }
 
+    void aMediaKeyIsPostedAsASystemKeyAndReleasedWhenTheSinkGoes()
+    {
+        QList<PlannedEvent> log;
+        {
+            PlannedInputSink sink(std::make_unique<RecordingPoster>(log), std::make_shared<FakeEnvironment>());
+            Wire::Input input;
+            input.type = Wire::Input::Type::Key;
+            input.eventType = QEvent::KeyPress;
+            input.nativeScanCode = 114; // volume down
+            sink.inject(input, QPointF());
+            QCOMPARE(log.size(), 1);
+            QVERIFY(log[0].kind == PlannedEvent::Kind::MediaKey);
+            QCOMPARE(log[0].mediaKey, MacKeymap::Media::SoundDown);
+            QVERIFY(log[0].down);
+        }
+        QCOMPARE(log.size(), 2); // a held system key is let go too
+        QVERIFY(log[1].kind == PlannedEvent::Kind::MediaKey);
+        QVERIFY(!log[1].down);
+    }
+
     void onlyTheTwoUsLayoutsAreUs()
     {
         QVERIFY(isUsLayoutId(QStringLiteral("com.apple.keylayout.US")));
@@ -2747,7 +2951,7 @@ Add the source to the Mac worker library: in `server/mac/CMakeLists.txt` replace
 - [ ] **Step 5: Run to verify the tests pass**
 
 Rebuild on Hal; `ctest -R '^MacPlannedInputSinkTest$' --output-on-failure` (Linux environment).
-Expected: `Totals: 12 passed, 0 failed`. If `aBurstOfMovesIsOneEvent` shows `log.size()` 50, the move is being posted at once; if `aClickIsNeverAheadOfItsMove` shows the press first, `flushMove()` is missing before `post`.
+Expected: `Totals: 15 passed, 0 failed` (13 test functions + 2). If `aBurstOfMovesIsOneEvent` shows `log.size()` 50, the move is being posted at once; if `aClickIsNeverAheadOfItsMove` shows the press first, `flushMove()` is missing before `post`.
 
 - [ ] **Step 6: Linux sets, boundary, Mac**
 
@@ -2764,7 +2968,7 @@ git commit -m "mac input: sink with motion coalescing, ordered posting, release 
 Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 ```
 
-**Definition of Done:** [ ] `MacPlannedInputSinkTest` 12/12 on Hal and the Mac; [ ] Linux unit 172/172, loopback 15/15, boundary clean; [ ] committed; [ ] no background task left running.
+**Definition of Done:** [ ] `MacPlannedInputSinkTest` 13/13 on Hal and the Mac; [ ] Linux unit 172/172, loopback 15/15, boundary clean; [ ] committed; [ ] no background task left running.
 
 ---
 
@@ -2781,7 +2985,7 @@ Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 
 **Interfaces:**
 - Consumes: Task 12/13 `PlannedEvent` (all fields), Task 14 `EventPoster`.
-- Produces: `std::unique_ptr<EventPoster> KRdp::makeCGEventPoster();` (declared in `CGEventPoster.h`; the returned poster posts through a `kCGEventSourceStateHIDSystemState` source to `kCGHIDEventTap`, as the spike did); header-only helpers in `KRdp::CGEventMapping`: `CGEventType mouseDown(quint8 button)`, `mouseUp(quint8)`, `mouseDrag(quint8)`, `CGMouseButton createButton(quint8 button)`, `bool needsButtonNumber(quint8 button)` (button numbers 0 left, 1 right, 2 and above "other"); a CMake library `KRdpMacInput` that Task 16 links into the worker.
+- Produces: `std::unique_ptr<EventPoster> KRdp::makeCGEventPoster();` (declared in `CGEventPoster.h`; the returned poster posts through a `kCGEventSourceStateHIDSystemState` source to `kCGHIDEventTap`, as the spike did); header-only helpers in `KRdp::CGEventMapping`: `CGEventType mouseDown(quint8 button)`, `mouseUp(quint8)`, `mouseDrag(quint8)`, `CGMouseButton createButton(quint8 button)`, `bool needsButtonNumber(quint8 button)` (button numbers 0 left, 1 right, 2 and above "other"), and for media keys (Ruling R15) `MediaEventSubtype` (8), `mediaState(bool down)` (0xA00 down, 0xB00 up) and `mediaData1(quint8 nxKey, bool down)` (`(nxKey << 16) | state`); a CMake library `KRdpMacInput` that Task 16 links into the worker.
 
 - [ ] **Step 1: Write the failing mapping test**
 
@@ -2826,6 +3030,17 @@ private Q_SLOTS:
         QVERIFY(!CGEventMapping::needsButtonNumber(1));
         QVERIFY(CGEventMapping::needsButtonNumber(2));
         QVERIFY(CGEventMapping::needsButtonNumber(4));
+    }
+
+    // The words of a media key event (Ruling R15), the part that does not need AppKit. Whether macOS accepts the event is live only (G-B7).
+    void aMediaKeyEventCarriesTheKeyTypeAndTheState()
+    {
+        QCOMPARE(CGEventMapping::MediaEventSubtype, short(8));
+        QCOMPARE(CGEventMapping::mediaState(true), qint64(0xA00));
+        QCOMPARE(CGEventMapping::mediaState(false), qint64(0xB00));
+        QCOMPARE(CGEventMapping::mediaData1(7, true), qint64(0x70A00)); // mute, down
+        QCOMPARE(CGEventMapping::mediaData1(0, false), qint64(0xB00)); // volume up, up
+        QCOMPARE(CGEventMapping::mediaData1(16, true), qint64(0x100A00)); // play, down
     }
 };
 
@@ -2874,6 +3089,18 @@ inline bool needsButtonNumber(quint8 button)
 {
     return button >= 2;
 }
+
+// Media keys are system-defined events (NX_SUBTYPE_AUX_CONTROL_BUTTONS = 8), not key codes. data1 holds the NX_KEYTYPE_* in its
+// high half and the state in its low half; the same state value is also the event's modifier-flag word (Ruling R15).
+inline constexpr short MediaEventSubtype = 8;
+inline constexpr qint64 mediaState(bool down)
+{
+    return down ? 0xA00 : 0xB00;
+}
+inline constexpr qint64 mediaData1(quint8 nxKey, bool down)
+{
+    return (qint64(nxKey) << 16) | mediaState(down);
+}
 }
 ```
 
@@ -2908,6 +3135,7 @@ Create `server/mac/CGEventPoster.mm`:
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "CGEventPoster.h"
 
+#import <AppKit/AppKit.h> // NSEvent: the media keys
 #import <ApplicationServices/ApplicationServices.h>
 
 #include <QDebug>
@@ -2955,6 +3183,9 @@ public:
             break;
         case PlannedEvent::Kind::Scroll:
             postScroll(event);
+            break;
+        case PlannedEvent::Kind::MediaKey:
+            postMedia(event);
             break;
         }
         if (event.pauseAfterMs != 0) QThread::msleep(event.pauseAfterMs);
@@ -3014,6 +3245,29 @@ private:
         finish(CGEventCreateScrollWheelEvent2(m_source, kCGScrollEventUnitPixel, 2, event.scrollY, event.scrollX, 0), event.flags);
     }
 
+    // Media keys (Ruling R15): a system-defined NSEvent, subtype 8, converted to a CGEvent and posted to the same HID tap.
+    // Whether macOS acts on one posted by this process is proven only live (G-B7).
+    void postMedia(const PlannedEvent &event)
+    {
+        @autoreleasepool {
+            NSEvent *media = [NSEvent otherEventWithType:NSEventTypeSystemDefined
+                                                location:NSZeroPoint
+                                           modifierFlags:NSEventModifierFlags(quint64(CGEventMapping::mediaState(event.down)) | event.flags)
+                                               timestamp:0
+                                            windowNumber:0
+                                                 context:nil
+                                                 subtype:CGEventMapping::MediaEventSubtype
+                                                   data1:NSInteger(CGEventMapping::mediaData1(event.mediaKey, event.down))
+                                                   data2:-1];
+            CGEventRef created = media.CGEvent; // owned by the NSEvent: never released here
+            if (!created) {
+                if (!std::exchange(m_createFailureLogged, true)) qWarning() << "macOS refused to create an input event";
+                return;
+            }
+            CGEventPost(kCGHIDEventTap, created);
+        }
+    }
+
     CGEventSourceRef m_source = nullptr;
     bool m_createFailureLogged = false;
 };
@@ -3034,7 +3288,7 @@ In `server/mac/CMakeLists.txt` replace the line `add_executable(farside-worker M
 krdp_server_library(KRdpMacInput CGEventPoster.mm MacInputEnvironment.mm)
 set_source_files_properties(CGEventPoster.mm MacInputEnvironment.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 target_link_libraries(KRdpMacInput PUBLIC KRdpMacWorker Qt6::Core
-    "-framework ApplicationServices" "-framework Carbon" "-framework CoreGraphics" "-framework Foundation")
+    "-framework AppKit" "-framework ApplicationServices" "-framework Carbon" "-framework CoreGraphics" "-framework Foundation")
 
 add_executable(farside-worker MACOSX_BUNDLE workermain.cpp)
 ```
@@ -3090,7 +3344,7 @@ Nothing links `KRdpMacInput` into the worker yet (Task 16 does), so no behaviour
 
 - [ ] **Step 5: Build and run the mapping test on the Mac**
 
-Sync, then build and test (helper `build` then `test`, or the unsigned block with `-R '^(MacCGEventMappingTest)$'`). Expected: the whole tree builds (the new library compiles and links as a static library), `MacCGEventMappingTest` 2/2 pass, the rest of the Mac suite is unchanged (46 plus Tasks 11 to 14's tests: 50/50 before this task, 51/51 after).
+Sync, then build and test (helper `build` then `test`, or the unsigned block with `-R '^(MacCGEventMappingTest)$'`). Expected: the whole tree builds (the new library compiles and links as a static library), `MacCGEventMappingTest` 3/3 pass, the rest of the Mac suite is unchanged (46 plus Tasks 11 to 14's tests: 50/50 before this task, 51/51 after).
 
 - [ ] **Step 6: Commit**
 
@@ -3103,7 +3357,7 @@ git commit -m "mac input: the CGEvent poster (HID tap), event type mapping, inpu
 Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 ```
 
-**Definition of Done:** [ ] the Mac tree builds clean (no new warning from the two new files); [ ] `MacCGEventMappingTest` passes; [ ] nothing was posted: no test creates a `CGEvent`; [ ] committed; [ ] no background task left running.
+**Definition of Done:** [ ] the Mac tree builds clean (no new warning from the two new files; AppKit links into the library only); [ ] `MacCGEventMappingTest` 3/3 passes; [ ] nothing was posted: no test creates a `CGEvent`; [ ] committed; [ ] no background task left running.
 
 ---
 
@@ -3159,7 +3413,7 @@ QTEST_GUILESS_MAIN(MacInputEnvironmentTest)
 
 `autotests/MacTests.cmake`: append `krdp_mac_test(MacInputEnvironmentTest LINK KRdpMacInput)`. `autotests/TestLabels.cmake`: replace `MacPlannedInputSinkTest MacCGEventMappingTest` (once) with `MacPlannedInputSinkTest MacCGEventMappingTest MacInputEnvironmentTest`.
 
-Sync and build: the placeholder environment already satisfies the test (it returns the same answer twice), so this test is green at once and is a guard, not a red step; the red/green of this task is Step 3 below (the real reader replaces the placeholder and the test must stay green).
+Sync and build: the placeholder environment already satisfies the test (it returns the same answer twice), so this test is green at once and is a guard, not a red step; the red/green of this task is Step 2 below (the real reader replaces the placeholder and the test must stay green). This test is a smoke guard, not proof: what the real reader returns at the lock screen is only shown live (Task 18 Step 6).
 
 - [ ] **Step 2: Write the real environment**
 
@@ -3251,6 +3505,240 @@ Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 ```
 
 **Definition of Done:** [ ] Mac suite 52/52 (46 + Tasks 11 to 16: Keymap, SdkTest, Planner, Sink, Mapping, Environment); [ ] Linux sets unchanged and green; [ ] the worker was NOT started in capture mode by any agent; [ ] committed; [ ] no background task left running.
+
+---
+
+### Task 16b: Accessibility revoked during a session ends the session
+
+**Built and tested:** Mac (fake `Permissions`, hardware encoder so the `gpu` label, like `MacWorkerTest`). **Untested after it:** whether a real `AXIsProcessTrusted` turns false in a running process when the switch is turned off in System Settings (live G-B13). Decision D5 (Steve: add the check), Ruling R21.
+
+**Files:**
+- Modify: `server/mac/MacWorker.h`, `server/mac/MacWorker.cpp`
+- Create: `autotests/MacWorkerPermissionWatchTest.cpp`
+- Modify: `autotests/MacTests.cmake`, `autotests/TestLabels.cmake`
+
+**Interfaces:**
+- Consumes: `Permissions` / `PermissionState` / `PermissionKind` (`server/mac/Permissions.h`, 2b-i: `check()` const, never prompts; `PermissionState{screenRecording, accessibility}`; `missingTokens()`), `MacWorker::setPermissions`, `MacWorker::denyPermissions` (private; it sends `Error` with `ConsoleWorkerWire::PermissionMissingError + ": " + tokens` and calls `finish(1)`), `MacWorker::finish` (releases every held key and button through `InputSink::releaseAll`).
+- Produces: `static constexpr int MacWorker::PermissionRecheckMs = 3000;`, `void MacWorker::setPermissionRecheckInterval(int milliseconds)` (tests only, before `start()`), private `void recheckPermissions()` and `QTimer m_permissionTimer`. Behaviour: once `start()` has passed the permission gate and a `Permissions` object is set, a repeating timer calls `m_permissions->check()`; when `.accessibility` is false the worker logs `macOS no longer allows this worker: Accessibility` and calls `denyPermissions(PermissionState{true, false}.missingTokens())`, which is the same refusal path as a missing permission at connect time (the broker's `ConsoleWorkerEndpoint` turns the `permission-missing` Error into `permissionMissing`, the client is disconnected, the next connection is refused with the permission message, launchd restarts the worker). `finish()` stops the timer. Only Accessibility is rechecked (a lost Screen Recording permission already ends capture through `sourceFailed`). No wire change.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `autotests/MacWorkerPermissionWatchTest.cpp`:
+
+```cpp
+// SPDX-FileCopyrightText: 2026 Steve Westers
+// SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
+#include <QLocalSocket>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <memory>
+
+#include "ConsoleWorkerWire.h"
+#include "LocalPair.h"
+#include "MacWorker.h"
+#include "Permissions.h"
+#include "TestPatternSource.h"
+
+using namespace KRdp;
+namespace Wire = KRdp::ConsoleWorkerWire;
+
+namespace
+{
+constexpr int Interval = 100; // ms; every positive wait below is at least 30 times this, every negative wait covers 5 intervals
+
+class FakePermissions final : public Permissions
+{
+public:
+    PermissionState state{true, true};
+    mutable int checks = 0;
+    PermissionState check() const override
+    {
+        ++checks;
+        return state;
+    }
+    void request(PermissionKind) override {}
+};
+
+class CountingInput final : public InputSink
+{
+public:
+    explicit CountingInput(std::shared_ptr<int> releases)
+        : m_releases(std::move(releases))
+    {
+    }
+    void inject(const Wire::Input &, const QPointF &) override {}
+    void releaseAll() override { ++*m_releases; }
+
+private:
+    std::shared_ptr<int> m_releases;
+};
+
+struct Rig {
+    QTemporaryDir directory;
+    QLocalSocket broker;
+    Wire::Deframer deframer;
+    std::shared_ptr<FakePermissions> permissions = std::make_shared<FakePermissions>();
+    std::shared_ptr<int> releases = std::make_shared<int>(0);
+    std::unique_ptr<MacWorker> worker;
+
+    Rig()
+    {
+        LocalPair pair(directory.filePath(QStringLiteral("s")));
+        broker.setSocketDescriptor(pair.server);
+        worker = std::make_unique<MacWorker>(std::make_unique<TestPatternSource>(QSize(640, 480)), std::make_unique<CountingInput>(releases), Wire::EncoderCaps{});
+        worker->setPermissions(permissions);
+        worker->setPermissionRecheckInterval(Interval);
+        worker->start(pair.client, 501);
+    }
+    /** True once the broker side has read the permission refusal for Accessibility. */
+    bool sawAccessibilityRefusal()
+    {
+        deframer.feed(broker.readAll());
+        while (const auto record = deframer.next()) {
+            if (record->kind == Wire::Kind::Error && record->payload == QByteArray(Wire::PermissionMissingError.data()) + ": accessibility") return true;
+        }
+        return false;
+    }
+};
+}
+
+class MacWorkerPermissionWatchTest : public QObject
+{
+    Q_OBJECT
+private Q_SLOTS:
+    void revokingAccessibilityEndsTheSessionWithThePermissionRefusal()
+    {
+        Rig rig;
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        QTRY_VERIFY(rig.permissions->checks >= 2); // it is being watched
+        QCOMPARE(finished.size(), 0);
+        rig.permissions->state.accessibility = false;
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+        QCOMPARE(finished.first().first().toInt(), 1); // launchd restarts the worker
+        QTRY_VERIFY(rig.sawAccessibilityRefusal());
+    }
+
+    void aGrantedPermissionKeepsTheSessionAlive()
+    {
+        Rig rig;
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        QTRY_VERIFY(rig.permissions->checks >= 3);
+        QTest::qWait(5 * Interval);
+        QCOMPARE(finished.size(), 0);
+        QVERIFY(!rig.sawAccessibilityRefusal());
+    }
+
+    void revokingReleasesWhatIsHeld()
+    {
+        Rig rig;
+        QTRY_VERIFY(rig.permissions->checks >= 1);
+        QCOMPARE(*rig.releases, 0);
+        rig.permissions->state.accessibility = false;
+        QTRY_VERIFY_WITH_TIMEOUT(*rig.releases >= 1, 3000); // finish() releases every key and button
+    }
+
+    void aLostScreenRecordingPermissionIsNotThisChecksBusiness()
+    {
+        Rig rig;
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        rig.permissions->state.screenRecording = false; // capture failure ends the session through sourceFailed, not here
+        QTRY_VERIFY(rig.permissions->checks >= 3);
+        QTest::qWait(5 * Interval);
+        QCOMPARE(finished.size(), 0);
+    }
+
+    void theDefaultRecheckIsThreeSeconds()
+    {
+        QCOMPARE(MacWorker::PermissionRecheckMs, 3000);
+    }
+};
+
+QTEST_GUILESS_MAIN(MacWorkerPermissionWatchTest)
+#include "MacWorkerPermissionWatchTest.moc"
+```
+
+Notes: a worker whose permissions are missing at `start()` never starts the timer (it ends at once, 2b-i); this test starts with both allowed. `finished.first().first()` is the exit code. The fake counts `check()` calls on the main thread only.
+
+`autotests/MacTests.cmake`: append `krdp_mac_test(MacWorkerPermissionWatchTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::Gui Qt6::Network)`. `autotests/TestLabels.cmake`: replace `MacVtEncoderTest MacWorkerTest MacWorkerSeamTest` (once, in the `gpu` list) with `MacVtEncoderTest MacWorkerTest MacWorkerSeamTest MacWorkerPermissionWatchTest`.
+
+Sync and build on the Mac. Expected: FAIL to compile (`setPermissionRecheckInterval` is not a member of `MacWorker`).
+
+- [ ] **Step 2: Implement**
+
+In `server/mac/MacWorker.h`:
+
+(a) Replace `    static constexpr int MaxLostPictures = 5;` (once) with:
+
+```cpp
+    static constexpr int MaxLostPictures = 5;
+
+    /** While a session runs, macOS is asked this often whether Accessibility is still allowed (Decision D5, Ruling R21). */
+    static constexpr int PermissionRecheckMs = 3000;
+    /** Tests only: a shorter recheck interval. Before start(). */
+    void setPermissionRecheckInterval(int milliseconds) { m_permissionTimer.setInterval(milliseconds); }
+```
+
+(b) Replace `    void denyPermissions(const QByteArray &tokens);` (once) with `    void denyPermissions(const QByteArray &tokens);
+    /** Ends the session as a missing permission at connect time does, when Accessibility has been switched off since. */
+    void recheckPermissions();`.
+
+(c) Replace `    QTimer m_heartbeat;` (once) with `    QTimer m_heartbeat;
+    QTimer m_permissionTimer;`.
+
+In `server/mac/MacWorker.cpp`:
+
+(d) Replace the constructor line `    connect(&m_heartbeat, &QTimer::timeout, this, [this] { m_outbox.heartbeat(); });` (once) with that line followed by:
+
+```cpp
+    m_permissionTimer.setInterval(PermissionRecheckMs);
+    connect(&m_permissionTimer, &QTimer::timeout, this, [this] { recheckPermissions(); });
+```
+
+(e) In `start()`, replace `    requestPicture(); // a screen that has not changed sends nothing for the new encoder to start from` (once) with:
+
+```cpp
+    if (m_permissions) m_permissionTimer.start(); // a permission switched off later ends the session (Task 16b)
+    requestPicture(); // a screen that has not changed sends nothing for the new encoder to start from
+```
+
+(f) In `finish()`, replace `    m_finished = true;\n    m_heartbeat.stop();` (once together) with `    m_finished = true;\n    m_heartbeat.stop();\n    m_permissionTimer.stop();`.
+
+(g) Add after the function `denyPermissions` (before `void MacWorker::requestPicture()`):
+
+```cpp
+void MacWorker::recheckPermissions()
+{
+    if (m_finished || !m_permissions) return;
+    if (m_permissions->check().accessibility) return;
+    // Events posted without Accessibility are discarded silently: the person at the client would type into nothing. End the
+    // session on the path of a permission that was missing at connect time (2b-i); no new record, no new wording.
+    qWarning().noquote() << "macOS no longer allows this worker:" << permissionName(PermissionKind::Accessibility);
+    denyPermissions(PermissionState{true, false}.missingTokens());
+}
+```
+
+- [ ] **Step 3: Run the test on the Mac**
+
+Sync, build, `ctest -R '^MacWorkerPermissionWatchTest$' --output-on-failure` (short `TMPDIR`). Expected: `Totals: 7 passed, 0 failed` (5 test functions + 2). To prove the main test can fail: temporarily delete the `if (m_permissions) m_permissionTimer.start();` line, rebuild, run: `revokingAccessibilityEndsTheSession...` and `revokingReleasesWhatIsHeld` FAIL (no `finished`, no release) and `aGrantedPermissionKeepsTheSessionAlive` FAILS at `checks >= 3`; restore with `git checkout server/mac/MacWorker.cpp` and re-apply (e) only if the checkout dropped it (commit first, then do the red run on the committed file and `git checkout` it back). Record both results in the commit message body.
+
+- [ ] **Step 4: Whole Mac suite, Linux sets, boundary**
+
+Whole Mac suite (helper `test`): 53/53 (52 + this one), nothing else changed (`MacWorkerTest`, `MacWorkerSeamTest` still pass: they set no `Permissions`, or a fake whose `check()` stays allowed). Linux sets: nothing shared changed: unit 172/172, loopback 15/15, boundary clean.
+
+- [ ] **Step 5: Commit**
+
+```bash
+cd /home/westers/dev/krdp/.work/macos-server
+git add server/mac/MacWorker.h server/mac/MacWorker.cpp autotests/MacWorkerPermissionWatchTest.cpp autotests/MacTests.cmake autotests/TestLabels.cmake
+git commit -m "mac worker: end the session when Accessibility is switched off while it runs" \
+  -m "Red/green shown: without the timer start the revoke tests fail; with it all 5 pass." \
+  -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
+```
+
+**Definition of Done:** [ ] `MacWorkerPermissionWatchTest` 5/5 on the Mac; [ ] the red run was seen; [ ] Mac suite 53/53; Linux sets unchanged and green; [ ] committed; [ ] no background task left running. Live check: G-B13.
 
 ---
 
@@ -3520,14 +4008,14 @@ QTEST_GUILESS_MAIN(MacWorkerInputTest)
 
 - [ ] **Step 2: Register and run**
 
-`autotests/MacTests.cmake`: append `krdp_mac_test(MacWorkerInputTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::Gui Qt6::Network)`. `autotests/TestLabels.cmake`: replace `MacVtEncoderTest MacWorkerTest MacWorkerSeamTest` (once, in the `gpu` list) with `MacVtEncoderTest MacWorkerTest MacWorkerSeamTest MacWorkerInputTest`.
+`autotests/MacTests.cmake`: append `krdp_mac_test(MacWorkerInputTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::Gui Qt6::Network)`. `autotests/TestLabels.cmake`: replace `MacWorkerSeamTest MacWorkerPermissionWatchTest` (once, in the `gpu` list, after Task 16b) with `MacWorkerSeamTest MacWorkerPermissionWatchTest MacWorkerInputTest`.
 
 Sync to the Mac, build, `ctest -R '^MacWorkerInputTest$' --output-on-failure` (with the short `TMPDIR`).
-Expected: PASS 5/5 first time, because Tasks 12 to 16 already built every piece. To prove the tests can fail (not only pass): temporarily comment out the `m_input->releaseAll();` line in `MacWorker::finish` (`server/mac/MacWorker.cpp`), rebuild, and run `-R '^MacWorkerInputTest$'`. Expected: `disconnectStopSigtermAndControlLossReleaseWhatIsHeld` FAILS for the Disconnect, Stop and Sigterm endings (the sink's destructor is not reached while the worker lives: events stay at 3) and passes for ControlLoss. Restore the line with `git checkout server/mac/MacWorker.cpp`, rebuild, and run again: PASS. Record both results in the commit message body.
+Expected: PASS 5/5 first time, because Tasks 12 to 16b already built every piece. To prove the tests can fail (not only pass): temporarily comment out the `m_input->releaseAll();` line in `MacWorker::finish` (`server/mac/MacWorker.cpp`), rebuild, and run `-R '^MacWorkerInputTest$'`. Expected: `disconnectStopSigtermAndControlLossReleaseWhatIsHeld` FAILS at the Disconnect ending (events stay at 3: the sink's destructor is not reached while the worker lives); a failed `QTRY_COMPARE` ends the test function, so Stop and Sigterm are not reached in that run: to see each fail, move that ending first in the `for` list and re-run (they fail the same way); ControlLoss passes (its release is in `handle()`). Restore the line with `git checkout server/mac/MacWorker.cpp`, rebuild, and run again: PASS. Record both results in the commit message body.
 
 - [ ] **Step 3: Whole Mac suite, then commit**
 
-Run the whole Mac suite (helper `test`). Expected: 53/53 (52 + this one). Linux sets are untouched by this task.
+Run the whole Mac suite (helper `test`). Expected: 54/54 (53 + this one). Linux sets are untouched by this task.
 
 ```bash
 cd /home/westers/dev/krdp/.work/macos-server
@@ -3538,7 +4026,7 @@ git commit -m "mac input: worker tests for the whole path, releases on every way
 Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 ```
 
-**Definition of Done:** [ ] `MacWorkerInputTest` 5/5; [ ] the red run was seen and `MacWorker.cpp` is unchanged in the commit (`git show --stat HEAD` lists only the three test files); [ ] Mac suite 53/53; [ ] no background task left running.
+**Definition of Done:** [ ] `MacWorkerInputTest` 5/5; [ ] the red run was seen and `MacWorker.cpp` is unchanged in the commit (`git show --stat HEAD` lists only the three test files); [ ] Mac suite 54/54; [ ] no background task left running.
 
 ---
 
@@ -3546,7 +4034,7 @@ Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 
 This task has no product code. Its answer decides whether the rest of the plan can ship the product contract ("Console is the physical display in any state; the user unlocks remotely"). The spike proved typing into the real lock screen from a per-user LaunchAgent with a U.S. layout (2026-12-08). What is NOT proven is the same through this worker: signed with the self-made identity, hardened runtime, `PlannedInputSink`, `CGEventPoster`. The agent prepares each step, **Steve** runs those marked **Steve**, and the agent records results in `/home/westers/dev/farside/evidence/2026-12-10-macos-2b-ii/live-results.md` (create it with a heading and the date; the folder is outside the repository and not under version control). `$FA` is `~/dev/farside-spike/m2/src/scripts/mac/farside-agent.sh`; the worker agent's label is `io.github.westers.farside.worker.test`; `$B` is `~/dev/farside-spike/m2/build/bin`.
 
-Preconditions: Tasks 11 to 17 committed and green on Hal and the Mac; the build helper running in Steve's Terminal (`~/farside-build-helper.sh`); the broker started by Steve as in 2b-i G3; Hal's `mac` profile; the Mac holds its display awake (`caffeinate -d -u -t 3600` started by Steve; display wake is plan 3, Ruling R14).
+Preconditions: Tasks 11 to 17 (including 16b) committed and green on Hal and the Mac; the build helper running in Steve's Terminal (`~/farside-build-helper.sh`); the broker started by Steve as in 2b-i G3; Hal's `mac` profile; the Mac holds its display awake (`caffeinate -d -u -t 3600` started by Steve; display wake is plan 3, Ruling R14).
 
 - [ ] **Step 1: Build, sign and load the new worker (agent, through the helper).**
 
@@ -3617,19 +4105,20 @@ The agent prepares the sheet and records results in `/home/westers/dev/farside/e
 | **G-B4** scroll | Steve | In a long document or web page: wheel down, wheel up, tilt/shift-wheel for horizontal if the client has it, a fast flick, a single notch. | wheel down moves the content up (as on Hal), both ways, at a usable speed (one notch moves about 40 px). If the direction is wrong, the agent flips the single negation in `InputPlanner::planWheel` (Ruling R8, Decision D1) and the step is repeated; record which. If a notch is too fast or slow, change `InputPlannerOptions::pixelsPerNotch` in the one place the sink is built (`workermain.cpp` passes the default today) and repeat. Record whether the Mac's natural-scrolling setting changes the direction (Decision D1). |
 | **G-B5** typing | Steve | In TextEdit: type a sentence with capitals; `0123456789`; the shifted row `!@#$%^&*()`; ``-=[]\;',./` ``; Tab, Return, Backspace, forward Delete (Del key); arrows, Home, End, PageUp, PageDown; the keypad digits with and without Num Lock on the client; Caps Lock on, type letters, Caps Lock off. | each character appears as typed on a U.S. keyboard; Caps Lock turns letters to capitals and back (if it does NOT, record "Ruling R5 plan B needed" and the agent sets `capsLockAsFlag = true` in the one place the sink is built and repeats). Note what Home/End/PageUp do in TextEdit (Mac's own meaning: Home goes to the top of the document, as on any Mac). |
 | **G-B6** modifiers and shortcuts | Steve | In TextEdit: Win+A (Command-A, select all), Win+C, Win+V, Win+Z, Win+Shift+Z; Alt+Left/Right (Option: word jump); Alt+Backspace (Option-Delete: delete a word); Shift+arrows selection; Ctrl+A / Ctrl+E (Control: line start and end in Mac text fields); Win+Space (Spotlight); Win+Tab (app switcher: hold Win, tap Tab). | each acts as the Mac shortcut named (Ruling R1). Record anything Hal's own desktop swallows before it reaches the Mac (for example Win on Plasma): the client's shortcut-inhibit prompt is the client's matter, not a server defect. |
-| **G-B7** function keys and special keys | Steve | F1 to F12 once each in TextEdit (note: on a Mac they may mean brightness, volume or Mission Control depending on the Mac's keyboard setting); Escape; Insert (Help); PrintScreen, Pause, NumLock, ScrollLock (deliberately ignored: nothing should happen and nothing should break). | F-keys behave as the Mac treats F-key presses with no Fn (record each; F13 and above are inert on a Mac keyboard); the ignored keys do nothing. Record any key that does something unexpected. |
+| **G-B7** function, lock, menu, system and JIS keys (Decision D4, Rulings R15 to R19) | Steve | (a) F1 to F12 once each in TextEdit (on a Mac they may mean brightness, volume or Mission Control depending on the keyboard setting); Escape; Insert (Help). (b) NumLock, ScrollLock, PrintScreen, Pause, Menu: in System Settings > Keyboard > Keyboard Shortcuts pick any shortcut, click its key field to record, and press each of the five once from Hal. (c) Media keys on the client's keyboard, if it has them: volume down, volume up, mute, play/pause, next, previous; hold a volume key. For play/pause, next and previous open Music (or QuickTime) with a track first. (d) JIS keys (Ro, Katakana, keypad comma): only with a JIS keyboard on the client, else record "not tested". Brightness keys cannot be sent by an RDP client (WinPR yields no code) and are not testable. | (a) F-keys behave as the Mac treats F-key presses with no Fn (record each; F13 and above are inert on a Mac keyboard). (b) the recorder shows keypad Clear for NumLock, F14 for ScrollLock, F13 for PrintScreen, F15 for Pause and the contextual-menu key for Menu; if one shows something else, or Menu opens no menu in an app that has a context menu, record it: Rulings R16, R17 are single table rows that Steve may reverse. (c) each press changes the Mac's output volume by one step (the volume overlay shows in the picture), mute toggles, a held volume key keeps changing it, play/pause, next and previous act on the player; if nothing happens, the NX path (Ruling R15) is not accepted from this worker: record the `worker.log` lines, stop that part and open a defect (everything else is unaffected). (d) recorded as tested or "not tested: no JIS keyboard"; the HANDOFF entry must say which. In every case nothing may break or stay stuck. **Confirmable only here:** R15 (NX events accepted), the F-key identities of R16, R17 (Menu does something), R18 (needs a JIS keyboard), held-volume repeat, and the Mac's meaning of F1 to F12. |
 | **G-B8** forced disconnect with keys and button held | Steve | Hold the Win key and the left mouse button (drag started on the desktop), then kill the client process on Hal (`kill -9` of the Farside client, or unplug the network). At the Mac: type `abc` in TextEdit with its own keyboard and click once. | the Mac types plain `abc` (not shortcuts), the click is a plain click, no drag is in progress. The agent also reads `worker.log`: the worker logged the lost connection and restarted by launchd as in 2b-i. |
 | **G-B9** SIGTERM with a key held | Steve | Reconnect; hold Control; **Steve** runs `launchctl kill SIGTERM gui/$(id -u)/io.github.westers.farside.worker.test` (over ssh from Hal or at the Mac) while holding it. At the Mac type `abc` with its own keyboard. | plain `abc`; the worker was restarted by launchd within 3 s (2b-i G8) and the client reconnects or is refused with a message. |
 | **G-B10** lock and unlock from Hal | Steve | The lock probe of Task 18 passed. Connect, lock the Mac, wait for the lock screen on Hal, type the real password on the client and press Return once. The agent polls `ioreg -n Root -d1 \| grep -i IOConsoleLocked` over ssh every 2 s for 20 s. | `IOConsoleLocked` goes from Yes to No within about 10 s and the desktop is on Hal. The password appears in no file: the agent greps `worker.log` and the broker log (as the `B11` step does) after the run. |
 | **G-B11** wrong password, and nothing logged | Steve | Lock again. Type a deliberately wrong, distinctive password such as `Zq7!notmypassword` and Return (once). Then the right one (G-B10 again). The agent, afterwards: `ssh $MAC 'grep -c -F "Zq7" ~/dev/farside-spike/m2/logs/worker.log ~/dev/farside-spike/m2/logs/*.log'` and the broker's log. | the wrong password is refused by macOS (the lock screen shakes) and the Mac stays locked; the grep count is 0 in every file; a correct password then unlocks. The wrong string is not secret (a test string), so the agent may grep for it; the real password is never grepped for and never written. |
 | **G-B12** non-U.S. layout refusal (optional) | Steve | Switch the Mac's input source to another layout (for example German), lock, type `abc` from Hal at the lock screen, switch back. | nothing is typed; `worker.log` has `Key input refused: the Mac is locked and its keyboard layout is not U.S.` and no key or character; with the Mac unlocked, typing on that layout works as Unicode text. Switch back to U.S. afterwards. |
-| **G-B13** cleanup | Steve, agent | `$FA unload`; Ctrl-C the broker; stop the helper (Ctrl-C) if no more builds are planned; the agent lists new crash reports (read-only): `ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null \| grep -i farside` and removes nothing it did not create. | no new Farside crash report; the Mac is unlocked, no key or button stuck (Steve presses a few keys on the Mac keyboard). |
+| **G-B13** Accessibility revoked mid-session (Decision D5, Ruling R21) | Steve, agent | Connected with the Mac unlocked, Steve switches Farside Worker OFF in System Settings > Privacy & Security > Accessibility (at the Mac). The agent reads `worker.log` (read-only) after about 10 s. Steve switches it back ON afterwards and reconnects. | within about 5 s (3 s recheck plus the poll) the client is disconnected and `worker.log` has `macOS no longer allows this worker: Accessibility`; a reconnect while it is still OFF is refused with the permission message (the 2b-i path); after it is ON again a new connection works and input arrives. If the log line never appears (macOS reports a running process as still trusted until it restarts), record it: the recheck then only helps after a restart and Gap 12 stays open. |
+| **G-B14** cleanup | Steve, agent | `$FA unload`; Ctrl-C the broker; stop the helper (Ctrl-C) if no more builds are planned; the agent lists new crash reports (read-only): `ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null \| grep -i farside` and removes nothing it did not create. | no new Farside crash report; the Mac is unlocked, no key or button stuck (Steve presses a few keys on the Mac keyboard). |
 
 If any criterion fails: stop and report with log excerpts (no keys, no passwords); do not retry with different permissions, signing or trust settings. A failure that is a defect in the planner or sink (a wrong key, a wrong flag) is fixed in a new task with a unit test first, then the step is repeated.
 
 **[Jev] step (bounded judgment, after the run):** the agent gathers every line of `worker.log` written during the run (`ssh $MAC 'sed -n "/Input: events are posted/,\$p" ~/dev/farside-spike/m2/logs/worker.log'`), then each line is classified "indicates an input problem: yes/no" against the evidence of the line itself; the "yes" lines go into `live-results.md` for the investigator. Jev classifies; it does not decide pass or fail.
 
-**Definition of Done:** [ ] every step has a recorded result in `live-results.md`, with the Ruling it touched (R1, R4, R5, R8, R11); [ ] the sign of the scroll and the Caps Lock mode are recorded as decided; [ ] no stuck key after G-B8, G-B9 (Steve confirms in writing in the file); [ ] the Mac is unlocked and the signing and worker state is as before; [ ] no background task left by the agent.
+**Definition of Done:** [ ] every step has a recorded result in `live-results.md`, with the Ruling it touched (R1, R4, R5, R8, R11, R15 to R18, R21); [ ] the sign of the scroll and the Caps Lock mode are recorded as decided, and for every key class of G-B7 (a) to (d) whether it worked, did not work, or was not tested; [ ] no stuck key after G-B8, G-B9 (Steve confirms in writing in the file); [ ] the Mac is unlocked and the signing and worker state is as before; [ ] no background task left by the agent.
 
 ---
 
@@ -3638,7 +4127,7 @@ If any criterion fails: stop and report with log excerpts (no keys, no passwords
 **Built and tested:** Hal, Mac, Sol (Linux full suite). This task is run by the controller with one reviewer subagent on the most capable model, then fix rounds, then agents for the gates.
 
 **Files:**
-- Modify (inside the worktree, committed): `docs/superpowers/plans/2026-12-09-farside-macos-2b-screen-and-input.md` (a one-paragraph pointer under "2b-ii (outline)"), `docs/superpowers/specs/2026-12-08-farside-macos-server-design.md` (section 4.5, only where gate B changed a statement), `.superpowers/sdd/2026-12-10-farside-macos-2b-ii-input/progress.md` (the SDD ledger)
+- Modify (inside the worktree, committed): `docs/superpowers/plans/2026-12-09-farside-macos-2b-screen-and-input.md` (a one-paragraph pointer under "2b-ii (outline)"), `docs/superpowers/specs/2026-12-08-farside-macos-server-design.md` (section 4.5, only where gate B changed a statement), `.superpowers/sdd/2026-12-10-farside-macos-2b-ii-input/progress.md` (the SDD ledger: `.superpowers/` is git-ignored, so it is edited but never `git add`ed)
 - Modify (outside the worktree, not committed by an agent): `/home/westers/dev/farside/HANDOFF-CODEX.md` (new entry at the top of section 8)
 - Create (outside the worktree): `/home/westers/dev/farside/evidence/2026-12-10-macos-2b-ii/{live-results.md,sol/,mac/}`
 
@@ -3648,7 +4137,7 @@ If any criterion fails: stop and report with log excerpts (no keys, no passwords
 
 - [ ] **Step 3: Linux sets on Hal** ("the Linux sets"). Expected: unit 172/172, loopback 15/15, boundary clean.
 
-- [ ] **Step 4: Mac full suite** (helper `test`, or the unsigned block). Expected: 53/53 plus any test added by fix rounds. Save the output to `/home/westers/dev/farside/evidence/2026-12-10-macos-2b-ii/mac/ctest.txt`.
+- [ ] **Step 4: Mac full suite** (helper `test`, or the unsigned block). Expected: 54/54 plus any test added by fix rounds. Save the output to `/home/westers/dev/farside/evidence/2026-12-10-macos-2b-ii/mac/ctest.txt`.
 
 - [ ] **Step 5: Sol full gate** (Linux; the same method as 2b-i; the baseline there was 205/206 with the single miss `WorkerEndToEndTest` HEVC resize caused by Sol's GPU memory held by `llama-server`, reproduced on the 2a baseline: that miss is an environment fact, not a regression, and must be the only one). Commands, from Hal:
 
@@ -3670,7 +4159,7 @@ scp -o BatchMode=yes 'sol:/var/tmp/farside-mac1/logs-2bii/{results,totals,ctest,
 - [ ] **Step 6: Documentation.**
   - The 2b plan's outline: under the heading `# 2b-ii (outline): real input and the unlock gate` add one sentence: "Superseded by `docs/superpowers/plans/2026-12-10-farside-macos-2b-ii-input.md`, which is the plan that was executed."
   - Spec section 4.5: add the two facts gate B settled (the scroll rule as decided, Caps Lock mode as decided) and "typing at the lock screen is U.S./ABC layouts only" if gate B confirmed it; leave everything else.
-  - `HANDOFF-CODEX.md` section 8: a new top entry, newest first, in the file's style: what was built (the three layers), the test counts, what gate B proved and did not (name every step that was not run), the rulings R1 to R14 with the ones Steve should review, the decisions D1 to D6 with their outcome, the commit range, the open items (Gaps and risks below), and that nothing is pushed or merged.
+  - `HANDOFF-CODEX.md` section 8: a new top entry, newest first, in the file's style: what was built (the three layers), the test counts, what gate B proved and did not (name every step that was not run), the rulings R1 to R22 with the ones Steve should review (R15 to R19: the media-key path and every stand-in key), the decisions D1 to D6 with their outcome, which key classes of G-B7 were and were not tested (JIS keys need a JIS keyboard; brightness cannot be sent), the commit range, the open items (Gaps and risks below), and that nothing is pushed or merged.
   - Evidence folder: `live-results.md` complete; `sol/` and `mac/` as above.
   - SDD ledger: one line per task and per fix round, deferred minors, rulings.
 
@@ -3680,37 +4169,51 @@ scp -o BatchMode=yes 'sol:/var/tmp/farside-mac1/logs-2bii/{results,totals,ctest,
 
 ```bash
 cd /home/westers/dev/krdp/.work/macos-server
-git add docs/superpowers/plans/2026-12-09-farside-macos-2b-screen-and-input.md docs/superpowers/specs/2026-12-08-farside-macos-server-design.md .superpowers/sdd/2026-12-10-farside-macos-2b-ii-input/progress.md
-git commit -m "docs: 2b-ii wrap-up: plan pointer, spec 4.5 facts from gate B, ledger" \
+git add docs/superpowers/plans/2026-12-09-farside-macos-2b-screen-and-input.md docs/superpowers/specs/2026-12-08-farside-macos-server-design.md
+git commit -m "docs: 2b-ii wrap-up: plan pointer, spec 4.5 facts from gate B" \
   -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM"
 ```
 
-Then the controller reports to Steve and asks, per D6, whether to merge `macos-server` into `master` (the skill `superpowers:finishing-a-development-branch`); nothing is pushed.
+- [ ] **Step 9: Merge (Decision D6, Ruling R22: Steve said "merge if all goes well").** Only if gate B (Tasks 18 and 19) passed with no open Critical or Important finding, the Sol gate shows only the known environment miss, and the reviewer's Critical and Important findings are fixed. Otherwise stop, report, and leave the branch alone. Checks and the merge, in the main checkout (read each result before the next command):
 
-**Definition of Done:** [ ] reviewer's Critical and Important findings fixed and re-verified; [ ] Hal unit 172/172 (or the new total), loopback 15/15, boundary clean; [ ] Mac suite all green; [ ] Sol gate: only the known environment miss, evidence copied; [ ] HANDOFF entry and evidence written; [ ] cleanup pass done and reported (what was found, what was removed, what is left for Steve); [ ] no background task left running; [ ] nothing pushed.
+```bash
+cd /home/westers/dev/krdp
+git status --short -- . ':!docs/issues' | head        # nothing tracked may be modified
+git branch --show-current                             # must print: master
+git merge-base --is-ancestor master macos-server && echo "fast-forward possible"
+git merge --ff-only macos-server
+git log --oneline -3 && git rev-parse --short master macos-server    # the two hashes must be equal
+```
+
+If `--ff-only` refuses (master moved), stop and report; do not merge with a merge commit, rebase or force. No push, no tag, no `git branch -d`, no worktree removal: the branch is not pushed, so by the housekeeping rule it stays (list it for Steve). The main checkout is Hal's source tree: run the merge only when no build or test is running there, and never touch its `build/` or `.deps/`. Record the hashes in the ledger and the HANDOFF entry.
+
+Then the controller reports to Steve what was merged (hash range) and what was not tested.
+
+**Definition of Done:** [ ] reviewer's Critical and Important findings fixed and re-verified; [ ] Hal unit 172/172 (or the new total), loopback 15/15, boundary clean; [ ] Mac suite all green; [ ] Sol gate: only the known environment miss, evidence copied; [ ] HANDOFF entry and evidence written; [ ] cleanup pass done and reported (what was found, what was removed, what is left for Steve); [ ] merged into local `master` by fast-forward (hashes recorded) or the reason it was not; [ ] no background task left running; [ ] nothing pushed.
 
 ---
 
 ## What Steve can do when 2b-ii is finished
 
-- Move, click, drag, right-click, scroll and type on the Mac mini from the Hal client, with Windows key as Command, Alt as Option, Ctrl as Control.
+- Move, click, drag, right-click, scroll and type on the Mac mini from the Hal client, with Windows key as Command, Alt as Option, Ctrl as Control; use volume, mute and play/pause/next/previous keys, NumLock/ScrollLock/PrintScreen/Pause/Menu as their Mac stand-ins (R15 to R18), and the JIS keys WinPR can send.
+- Be disconnected, with the permission message on the next try, when Accessibility is switched off during a session (Task 16b).
 - Lock the Mac, see the lock screen, type the real password and unlock it from Hal (U.S. or ABC layout on the Mac).
 - Lose the connection, kill the client or the worker with a key or button held, and find nothing stuck on the Mac.
 - Read in the worker log that input was refused and why, without any key or text in the log.
 
 ## What Steve still cannot do after 2b-ii
 
-- Use media/volume keys, JIS keys, NumLock/ScrollLock/PrintScreen/Pause/Menu, or relative-pointer games (Rulings R3, R6; Decision D4).
+- Use Help, Stop, browser/mail/search/homepage/refresh keys or F21 to F24 (R19), brightness keys (an RDP client cannot send them), the JIS Yen key (WinPR gives it no code), or relative-pointer games (R3).
 - Type non-ASCII text or use a non-U.S. layout at the lock screen (refused with a log line; the memory note `macos-nonus-layout-unlock-todo` stays a very-low-priority todo).
 - Wake a sleeping display from the client (plan 3; use `caffeinate -d -u` meanwhile), use clipboard or sound, change monitors, run the server as an installed service, or see the login window (plans 3 to 6, stage 2).
-- Be told when Accessibility is switched off during a session (Decision D5).
 
 ## Spec coverage
 
 | Spec / plan 2b item | Where |
 |---|---|
 | Spec 4.5 `CGEvent` from evdev events through a key table | Tasks 11, 12, 15 |
+| Decision D4: media, JIS, NumLock/ScrollLock/PrintScreen/Pause/Menu supported | Task 11 table (R6, R15 to R19), Task 12 `MediaKey` events, Task 15 NX poster, live G-B7 |
 | Spec 4.5 default mapping Super to Command, Alt to Option, Ctrl to Control | Task 11 (R1), live G-B6 |
 | Spec 4.5 held keys released on disconnect | Tasks 12, 13, 14, 17; live G-B8, G-B9 |
 | 2b outline Task 11 (key table, WinPR numbering check) | Task 11 |
@@ -3721,7 +4224,7 @@ Then the controller reports to Steve and asks, per D6, whether to merge `macos-s
 | Pointer coordinates (encoded picture pixels to global points, Retina) | already `MacWorker::pointFor` (2b-i); exercised in Task 17 and live G-B2 |
 | Single main display first; multiple displays out of scope | geometry is the one captured display (2b-i); nothing here assumes more |
 | Cursor drawn into the picture (D2) | unchanged (2b-i) |
-| Accessibility handling when missing | unchanged: the worker refuses the connection with the permission reason (2b-i); revoked mid-session is Decision D5 |
+| Accessibility handling when missing | at connect time unchanged (2b-i); revoked mid-session: Task 16b (Decision D5, Ruling R21), live G-B13 |
 | Rate limiting / coalescing of motion | Task 14, Ruling R10 |
 | Key repeat is client-side | Task 12 (a repeated press becomes an auto-repeat event, Ruling in `planKey`) |
 | Secure input / lock screen investigation | Task 18 |
@@ -3739,6 +4242,9 @@ Then the controller reports to Steve and asks, per D6, whether to merge `macos-s
 6. **Hal's desktop grabs some shortcuts** (Super, Alt-Tab) before the client sees them; whether Win+Space reaches the Mac depends on the client's shortcut inhibition (client matter).
 7. **Display sleep** stops capture and probably swallows the first input events (plan 3); gate B holds the display awake.
 8. **Deferred from 2b-i, still open:** `Permissions::request(Accessibility)` may show two macOS prompts (`AXIsProcessTrustedWithOptions` and `CGRequestPostEventAccess`); untested; irrelevant while the grant stands, to be fixed before the installer plan.
-9. **Hardware keys that macOS treats as system-defined events** (volume, brightness, play) are not key codes and would need `NSEvent` system-defined posting: out of scope (D4).
+9. **Media keys through `NSEvent` from a non-GUI process (Ruling R15)** are the least certain new code: the event is built by `NSEvent otherEventWithType:` in a process that has no `NSApplication`, converted with `-CGEvent` and posted to the HID tap; this is the method media-key tools use, but nothing here has run. If macOS ignores them, only the `postMedia` function changes (or the event is posted from a helper with an `NSApplication`); every other key is unaffected. Brightness keys and the JIS keys cannot be exercised with the Hal client.
 10. **A client that sends Unicode events for ordinary typing** (some layouts) would have every ASCII character typed as a U.S. key tap: right for a U.S. Mac layout, wrong for a Mac on another layout only if the layout check misreports; the check is the Mac's current layout, read per key.
+12. **Accessibility revoked at run time (Task 16b):** `AXIsProcessTrusted()` may keep returning true in a running process after the switch is turned off (macOS caches the answer per process in some versions); G-B13 shows it. If so the recheck still catches revocation after the next worker restart, which is what happens anyway when launchd restarts it.
+13. **NumLock/ScrollLock presses the server sends to sync lock state (R16)** reach the Mac as a keypad Clear tap and an F14 tap at connect time; harmless in most apps, visible in a key recorder.
+14. **Scroll position:** the poster ignores a Scroll event's `point` (macOS delivers it where the pointer is). A wheel record that arrives before any move at that place would scroll under the old pointer position; the client sends moves first in practice; G-B4 watches for it (one `CGEventSetLocation` call if not).
 11. **`HIDSystemState` source merges the Mac's own physical modifier state** into posted events: a Mac keyboard's Shift held locally while Steve types from Hal will shift Hal's keys too. Same in the spike; accepted.
