@@ -57,6 +57,10 @@ lacks "$daemon" "@"
 lacks "$agent" "@"
 has "$daemon" "<key>Core</key><integer>0</integer>"
 has "$daemon" "QT_MESSAGE_PATTERN"
+has "$daemon" "<key>HOME</key><string>/var/root</string>"
+has "$daemon" "<key>USER</key><string>root</string>"
+has "$daemon" "<key>LOGNAME</key><string>root</string>"
+has "$daemon" "<key>SHELL</key><string>/bin/sh</string>"
 has "$agent" "QT_MESSAGE_PATTERN"
 
 # 2. the lock switch and the address are values, and a bad value is refused before anything is written.
