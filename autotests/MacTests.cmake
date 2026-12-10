@@ -86,3 +86,4 @@ krdp_mac_test(MacPlannedInputSinkTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/Mac
 krdp_mac_test(MacCGEventMappingTest LINK "-framework CoreGraphics")
 krdp_mac_test(MacInputEnvironmentTest LINK KRdpMacInput)
 krdp_mac_test(MacWorkerPermissionWatchTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::Gui Qt6::Network)
+krdp_mac_test(MacWorkerInputTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::Gui Qt6::Network)
