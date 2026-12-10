@@ -2,36 +2,43 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "VtEncoder.h"
 
+#include <QDebug>
+
 #include <CoreMedia/CoreMedia.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace KRdp
 {
 namespace
 {
 const QByteArray StartCode = QByteArray::fromRawData("\0\0\0\1", 4);
+}
 
-bool isKeyFrame(CMSampleBufferRef sample)
+bool VtEncoder::isKeyFrameSample(CMSampleBufferRef sample)
 {
     const CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, false);
     if (!attachments || CFArrayGetCount(attachments) == 0) return true;
     const auto first = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(attachments, 0));
-    return !CFDictionaryContainsKey(first, kCMSampleAttachmentKey_NotSync);
+    // The key is present on dependent frames only, but only its value says so: "NotSync = false" is still a sync sample.
+    const auto notSync = static_cast<CFBooleanRef>(CFDictionaryGetValue(first, kCMSampleAttachmentKey_NotSync));
+    return !(notSync && CFBooleanGetValue(notSync));
 }
 
-/** Length-prefixed (4 byte) NAL units to Annex B, parameter sets in front of a keyframe. */
-QByteArray annexB(CMSampleBufferRef sample, bool hevc, bool keyFrame)
+QByteArray VtEncoder::toAnnexB(CMSampleBufferRef sample, bool hevc, bool keyFrame)
 {
     QByteArray result;
+    const CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sample);
+    if (!format) return {};
+    int nalHeader = 0; // the length prefix of every NAL unit in the sample: 1, 2 or 4 bytes, as the format says
+    size_t count = 0;
+    const auto read = [format, hevc, &nalHeader](size_t index, const uint8_t **set, size_t *size, size_t *total) {
+        return hevc ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format, index, set, size, total, &nalHeader)
+                    : CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, index, set, size, total, &nalHeader);
+    };
+    if (read(0, nullptr, nullptr, &count) != noErr || nalHeader < 1 || nalHeader > 4) return {};
     if (keyFrame) {
-        const CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sample);
-        size_t count = 0;
-        const auto read = [format, hevc](size_t index, const uint8_t **set, size_t *size, size_t *total) {
-            return hevc ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format, index, set, size, total, nullptr)
-                        : CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, index, set, size, total, nullptr);
-        };
-        if (read(0, nullptr, nullptr, &count) != noErr) return {};
         for (size_t i = 0; i < count; ++i) {
             const uint8_t *set = nullptr;
             size_t size = 0;
@@ -45,17 +52,16 @@ QByteArray annexB(CMSampleBufferRef sample, bool hevc, bool keyFrame)
     QByteArray data(qsizetype(total), Qt::Uninitialized);
     if (!total || CMBlockBufferCopyDataBytes(block, 0, total, data.data()) != kCMBlockBufferNoErr) return {};
     qsizetype offset = 0;
-    while (offset + 4 <= data.size()) {
+    while (offset + nalHeader <= data.size()) {
         quint32 length = 0;
-        for (int i = 0; i < 4; ++i) length = (length << 8) | quint8(data[offset + i]);
-        offset += 4;
+        for (int i = 0; i < nalHeader; ++i) length = (length << 8) | quint8(data[offset + i]);
+        offset += nalHeader;
         if (qsizetype(length) > data.size() - offset) return {};
         result += StartCode;
         result.append(data.constData() + offset, qsizetype(length));
         offset += qsizetype(length);
     }
-    return result;
-}
+    return offset == data.size() ? result : QByteArray(); // bytes left over: the sample is not what the format says
 }
 
 VtEncoder::~VtEncoder()
@@ -70,12 +76,20 @@ int VtEncoder::bitRate(QSize size, int frameRate, quint8 quality)
     return int(std::clamp(rate, 500000.0, 200000000.0));
 }
 
-void VtEncoder::setNumber(CFStringRef key, int value)
+OSStatus VtEncoder::setProperty(CFStringRef key, CFTypeRef value)
 {
-    if (!m_session) return;
+    if (!m_session) return kVTInvalidSessionErr;
+    const OSStatus status = VTSessionSetProperty(m_session, key, value);
+    if (status != noErr) qWarning().noquote() << "VideoToolbox refused" << QString::fromCFString(key) << "(status" << int(status) << ")";
+    return status;
+}
+
+OSStatus VtEncoder::setNumber(CFStringRef key, int value)
+{
     CFNumberRef number = CFNumberCreate(nullptr, kCFNumberIntType, &value);
-    VTSessionSetProperty(m_session, key, number);
+    const OSStatus status = setProperty(key, number);
     CFRelease(number);
+    return status;
 }
 
 bool VtEncoder::open(const Config &config, Output output, QString *error)
@@ -100,11 +114,17 @@ bool VtEncoder::open(const Config &config, Output output, QString *error)
     }
     m_config = config;
     m_output = std::move(output);
-    VTSessionSetProperty(m_session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
-    VTSessionSetProperty(m_session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
-    VTSessionSetProperty(m_session, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue);
-    VTSessionSetProperty(m_session, kVTCompressionPropertyKey_ProfileLevel,
-                         hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel);
+    m_sizeMismatchLogged = false;
+    // Pictures are decoded in the order they are sent, so reordering must be off: no encoder that cannot do that is usable.
+    if (setProperty(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse) != noErr) {
+        close();
+        if (error) *error = QStringLiteral("VideoToolbox cannot turn frame reordering off");
+        return false;
+    }
+    // The rest tunes latency and quality: a refusal is logged by setProperty() and the encoder still works.
+    setProperty(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+    setProperty(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue);
+    setProperty(kVTCompressionPropertyKey_ProfileLevel, hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel);
     // Keyframes come on request (a new client, a lost frame), with a slow refresh behind them.
     setNumber(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, 60);
     setNumber(kVTCompressionPropertyKey_ExpectedFrameRate, config.frameRate);
@@ -127,6 +147,12 @@ void VtEncoder::close()
 bool VtEncoder::encode(CVPixelBufferRef image, qint64 timeUs)
 {
     if (!m_session || !image) return false;
+    if (CVPixelBufferGetWidth(image) != size_t(m_config.size.width()) || CVPixelBufferGetHeight(image) != size_t(m_config.size.height())) {
+        if (!std::exchange(m_sizeMismatchLogged, true)) {
+            qWarning() << "A picture of" << CVPixelBufferGetWidth(image) << "x" << CVPixelBufferGetHeight(image) << "does not fit the encoder's" << m_config.size;
+        }
+        return false;
+    }
     CFDictionaryRef options = nullptr;
     if (m_keyFrameWanted) {
         const void *keys[] = {kVTEncodeFrameOptionKey_ForceKeyFrame};
@@ -144,8 +170,8 @@ bool VtEncoder::encode(CVPixelBufferRef image, qint64 timeUs)
                 output({}, false); // a lost picture: the next one would reference it
                 return;
             }
-            const bool key = isKeyFrame(sample);
-            const QByteArray data = annexB(sample, hevc, key);
+            const bool key = isKeyFrameSample(sample);
+            const QByteArray data = toAnnexB(sample, hevc, key);
             output(data, data.isEmpty() ? false : key); // empty data: a sample that could not be converted
         });
     if (options) CFRelease(options);

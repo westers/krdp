@@ -49,14 +49,24 @@ public:
     /** The target bit rate for a size, rate and quality (0..100): 0.02 to 0.12 bits per pixel. */
     static int bitRate(QSize size, int frameRate, quint8 quality);
 
+    /**
+     * One encoder sample as Annex B: parameter sets in front of a keyframe, every NAL unit behind a start code. The length of
+     * the sample's NAL length prefix is read from its format description. Empty when the sample cannot be converted.
+     */
+    static QByteArray toAnnexB(CMSampleBufferRef sample, bool hevc, bool keyFrame);
+    /** False only when the sample says it depends on an earlier one (kCMSampleAttachmentKey_NotSync is true). */
+    static bool isKeyFrameSample(CMSampleBufferRef sample);
+
 protected:
     Config m_config; ///< also set by a test double
 
 private:
-    void setNumber(CFStringRef key, int value);
+    OSStatus setNumber(CFStringRef key, int value);
+    OSStatus setProperty(CFStringRef key, CFTypeRef value);
 
     VTCompressionSessionRef m_session = nullptr;
     Output m_output;
     bool m_keyFrameWanted = false;
+    bool m_sizeMismatchLogged = false;
 };
 }

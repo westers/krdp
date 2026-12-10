@@ -4,6 +4,8 @@
 #include <QMutex>
 #include <QTest>
 
+#include <CoreMedia/CoreMedia.h>
+
 #include "TestPatternSource.h"
 #include "VtEncoder.h"
 
@@ -15,6 +17,71 @@ struct Packet {
     QByteArray data;
     bool key = false;
 };
+
+/** The NAL units of an Annex B stream, without their start codes. */
+QList<QByteArray> splitNals(const QByteArray &annexB)
+{
+    const QByteArray startCode("\0\0\0\1", 4);
+    QList<QByteArray> nals;
+    qsizetype at = annexB.indexOf(startCode);
+    while (at >= 0) {
+        const qsizetype next = annexB.indexOf(startCode, at + 4);
+        nals.append(annexB.mid(at + 4, next < 0 ? -1 : next - at - 4));
+        at = next;
+    }
+    return nals;
+}
+
+/** One real keyframe from the hardware encoder. */
+QByteArray encodeOneKeyFrame()
+{
+    QMutex mutex;
+    QByteArray first;
+    VtEncoder encoder;
+    QString error;
+    if (!encoder.open({QSize(640, 480), 30, 80, VideoCodec::Avc420},
+                      [&](const QByteArray &data, bool key) {
+                          QMutexLocker lock(&mutex);
+                          if (first.isEmpty() && key) first = data;
+                      },
+                      &error)) {
+        return {};
+    }
+    TestPatternSource source(QSize(640, 480));
+    int sent = 0;
+    source.start(30, [&](CVPixelBufferRef image, const FrameSource::Geometry &) { if (sent < 1) encoder.encode(image, ++sent * 33333); }, {});
+    for (int i = 0; i < 100 && sent < 1; ++i) QTest::qWait(50);
+    source.stop();
+    encoder.flush();
+    QMutexLocker lock(&mutex);
+    return first;
+}
+
+/** A sample whose NAL units are \a nals behind a length prefix of \a prefix bytes, described by SPS and PPS from the keyframe. */
+CMSampleBufferRef makeSample(const QList<QByteArray> &keyFrameNals, int prefix, QByteArray &storage)
+{
+    QList<QByteArray> parameterSets;
+    for (const auto &nal : keyFrameNals) {
+        const int type = quint8(nal[0]) & 0x1f;
+        if (type == 7 || type == 8) parameterSets.append(nal);
+        else {
+            for (int shift = prefix - 1; shift >= 0; --shift) storage.append(char((nal.size() >> (8 * shift)) & 0xff));
+            storage += nal;
+        }
+    }
+    const uint8_t *pointers[] = {reinterpret_cast<const uint8_t *>(parameterSets[0].constData()), reinterpret_cast<const uint8_t *>(parameterSets[1].constData())};
+    const size_t sizes[] = {size_t(parameterSets[0].size()), size_t(parameterSets[1].size())};
+    CMFormatDescriptionRef format = nullptr;
+    if (CMVideoFormatDescriptionCreateFromH264ParameterSets(nullptr, 2, pointers, sizes, prefix, &format) != noErr) return nullptr;
+    CMBlockBufferRef block = nullptr;
+    CMBlockBufferCreateWithMemoryBlock(nullptr, storage.data(), size_t(storage.size()), kCFAllocatorNull, nullptr, 0, size_t(storage.size()), 0, &block);
+    CMSampleBufferRef sample = nullptr;
+    const size_t length = size_t(storage.size());
+    CMSampleBufferCreateReady(nullptr, block, format, 1, 0, nullptr, 1, &length, &sample);
+    CFRelease(block);
+    CFRelease(format);
+    return sample;
+}
 
 int firstNalType(const QByteArray &data, bool hevc)
 {
@@ -79,6 +146,77 @@ private Q_SLOTS:
         QVERIFY(firstNalType(packets[1].data, hevc) != parameterSet);
         QVERIFY(packets[5].key);
         QCOMPARE(firstNalType(packets[5].data, hevc), parameterSet);
+    }
+
+    void aPictureOfAnotherSizeIsRefused()
+    {
+        VtEncoder encoder;
+        QString error;
+        QVERIFY2(encoder.open({QSize(640, 480), 30, 80, VideoCodec::Avc420}, [](const QByteArray &, bool) {}, &error), qPrintable(error));
+        TestPatternSource wrong(QSize(320, 240));
+        int calls = 0;
+        bool accepted = true;
+        wrong.start(30, [&](CVPixelBufferRef image, const FrameSource::Geometry &) { ++calls; accepted = encoder.encode(image, 0); }, {});
+        QTRY_VERIFY_WITH_TIMEOUT(calls > 0, 5000);
+        wrong.stop();
+        QVERIFY(!accepted);
+    }
+
+    void theNalLengthPrefixComesFromTheFormatDescription()
+    {
+        const QList<QByteArray> nals = splitNals(encodeOneKeyFrame());
+        QVERIFY(nals.size() >= 3); // SPS, PPS, picture
+        for (const int prefix : {2, 4}) { // a 1-byte prefix cannot hold a picture of this size
+            QByteArray storage;
+            CMSampleBufferRef sample = makeSample(nals, prefix, storage);
+            QVERIFY2(sample, "cannot build a test sample");
+            QByteArray expected;
+            for (const auto &nal : nals) expected += QByteArray("\0\0\0\1", 4) + nal;
+            QCOMPARE(VtEncoder::toAnnexB(sample, false, true), expected);
+            QByteArray withoutSets;
+            for (const auto &nal : nals) {
+                const int type = quint8(nal[0]) & 0x1f;
+                if (type != 7 && type != 8) withoutSets += QByteArray("\0\0\0\1", 4) + nal;
+            }
+            QCOMPARE(VtEncoder::toAnnexB(sample, false, false), withoutSets);
+            CFRelease(sample);
+        }
+    }
+
+    void aSampleThatIsNotWhatItsFormatSaysGivesNothing()
+    {
+        const QList<QByteArray> nals = splitNals(encodeOneKeyFrame());
+        QByteArray storage;
+        CMSampleBufferRef sample = makeSample(nals, 4, storage);
+        QVERIFY(sample);
+        storage.append('\1'); // a stray byte after the last unit
+        // The block buffer references \a storage: the sample now claims one byte more than any NAL unit covers.
+        CMBlockBufferRef block = nullptr;
+        CMBlockBufferCreateWithMemoryBlock(nullptr, storage.data(), size_t(storage.size()), kCFAllocatorNull, nullptr, 0, size_t(storage.size()), 0, &block);
+        CMSampleBufferRef bad = nullptr;
+        const size_t length = size_t(storage.size());
+        CMSampleBufferCreateReady(nullptr, block, CMSampleBufferGetFormatDescription(sample), 1, 0, nullptr, 1, &length, &bad);
+        QVERIFY(bad);
+        QVERIFY(VtEncoder::toAnnexB(bad, false, true).isEmpty());
+        CFRelease(bad);
+        CFRelease(block);
+        CFRelease(sample);
+    }
+
+    void onlyNotSyncTrueMarksADependentFrame()
+    {
+        const QList<QByteArray> nals = splitNals(encodeOneKeyFrame());
+        QByteArray storage;
+        CMSampleBufferRef sample = makeSample(nals, 4, storage);
+        QVERIFY(sample);
+        QVERIFY(VtEncoder::isKeyFrameSample(sample)); // no attachment: a sync sample
+        const CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, true);
+        const auto dictionary = const_cast<CFMutableDictionaryRef>(static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(attachments, 0)));
+        CFDictionarySetValue(dictionary, kCMSampleAttachmentKey_NotSync, kCFBooleanFalse);
+        QVERIFY(VtEncoder::isKeyFrameSample(sample));
+        CFDictionarySetValue(dictionary, kCMSampleAttachmentKey_NotSync, kCFBooleanTrue);
+        QVERIFY(!VtEncoder::isKeyFrameSample(sample));
+        CFRelease(sample);
     }
 
     void otherCodecsAreRefused()
