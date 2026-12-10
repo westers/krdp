@@ -40,6 +40,7 @@ Claude-Session: https://claude.ai/code/session_01EVEmbkaRiHew8xMyEm3DoM
 - The signing identity's private key never leaves the Mac, is never in a repository, an argument list, a log or this plan. Passwords for keychains are typed by Steve at a prompt, never passed on a command line.
 - Nothing logs key codes, characters typed, or clipboard text. A test (Task 14, 2b-ii) pins this for the input path.
 - The hand-loaded LaunchAgent for testing lives in `~/dev/farside-spike/m2/agent/`, not in `~/Library/LaunchAgents`. An installed service is plan 3.
+- **Build helper exception (Steve, 2026-12-09, "can you automate the builds from now on"):** while Steve runs `~/farside-build-helper.sh` in his Terminal, agents may request exactly the allow-listed actions `build|test|g1|reload|status` via `scripts/mac/farside-build-request.sh`. Agents still never type or see the keychain password, never run sudo, change trust settings, or run `launchctl`/`codesign`/`unlock-keychain` themselves. The helper bridges the gap that an ssh session cannot use the GUI-unlocked keychain (see its TRUST MODEL header).
 - **Steve-only steps.** A step marked **Steve** is run by Steve himself with the exact command given in the step. An agent never runs it and never substitutes another command. This covers everything that uses `sudo`; changes a trust setting or a keychain; unlocks a keychain; loads, unloads, kicks or kills a launchd job (`launchctl bootstrap|bootout|kickstart|kill`); starts the broker, or the worker in capture mode; answers a macOS permission prompt; captures the screen; posts input; locks the Mac; or installs a client build on any host. An agent may read state (`launchctl print`, `codesign -d`, `codesign --verify`, `security find-identity`, `security show-keychain-info`, `plutil -lint`) and may render files under `~/dev/farside-spike/m2/`. When the next step is a Steve step, the agent stops, names it, and waits. The list per task is under "Steve-needed steps" below.
 - **Patch scripts check before they write.** Every `patch_*.py` in this plan checks that each anchor text occurs exactly once before it changes anything, writes the files only after every check passed, and otherwise exits with `anchor found N times (need exactly 1) in <file>: <start of anchor>`, leaving the tree untouched. When a script stops, read the file and make the same edit by hand; never run a script a second time on a half-edited tree.
 - **A task that patches lines an earlier task edited is anchored on the earlier task's result** (Task 4's `patch_worker.py` anchors on the text Task 2 step 4 leaves behind).
@@ -98,7 +99,7 @@ NOT verified (nothing was run, linked or executed): any behaviour of ScreenCaptu
 
 ## Review Focus
 
-1. **A static screen is not a stalled screen.** A login or lock screen that does not change must not make the capture restart in a loop. (Task 2 test `aQuietButLivingStreamIsLeftAlone`; live G5. The assumption that ScreenCaptureKit delivers `Idle` samples as a heartbeat is unverified.)
+1. **A static screen is not a stalled screen.** A login or lock screen that does not change must not make the capture restart in a loop. (Task 2 test `aQuietButLivingStreamIsLeftAlone`; live G5. The Idle-sample heartbeat assumption was disproved by gate A: real ScreenCaptureKit sends one sample after open and then nothing on a static screen, so liveness is proven by successful snapshots.)
 2. **A client that connects to an unchanging screen still gets a picture.** Initial snapshot, and `resend()` on keyframe request, encoder reopen and codec change. (Task 2 `withoutAPictureASnapshotIsTaken`, `resendDeliversTheNewestPictureAgain`; Task 4 `aKeyframeRequestAsksTheSourceForAPictureAgain`.)
 3. **A refused or missing permission says what to do, not "cannot be captured".** Reason text reaches the client's screen. (Task 3 broker tests, Task 8 client test, live G7.)
 4. **Nonsense coordinates never reach the Mac.** NaN, infinity, huge or negative pixels are clamped or dropped; a key needs no screen. (Task 4 `pointerInputIsClampedToTheScreenAndNonsenseIsDropped`.)
@@ -163,7 +164,7 @@ Modified (2b-i):
 **D9. Wire stays 24.** The "permission missing" signal is an `Error` record whose payload starts with the new constant `ConsoleWorkerWire::PermissionMissingError` ("permission-missing"), exactly as `EncoderFailedError` works. A 2a broker would treat it as a plain failure, so there is no compatibility break. Alternative: bump to 25 for a dedicated record; not recommended, it touches both platforms and 2a's version tests for no gain.
  - **Approved by Steve 2026-12-09:** approved 2026-12-09 as written (wire stays 24).
 
-**D10. Stall semantics.** Recommendation: "no sign of life" means no ScreenCaptureKit sample at all (picture or Idle) for 5 s. A static screen is alive. If the live gate shows that Idle samples are not delivered, the fallback (documented in Task 6 as one line to change) is: ask for a snapshot every 5 s; a failing snapshot means restart.
+**D10. Stall semantics.** Recommendation: "no sign of life" means no ScreenCaptureKit sample and no successful snapshot for 5 s. A static screen is alive. **Gate A (2026-12-09) disproved the Idle-sample heartbeat:** real ScreenCaptureKit on a static screen delivers one sample after open and then nothing, so liveness on a quiet stream is proven by successful snapshots (one is taken after max(initialFrameMs, stallMs/3) of silence; a failing snapshot lets the stall clock run to a restart). This is what the code does.
 
 **D11. Sign the broker too.** Recommendation yes (see D1). Cost: one more codesign command. Benefit: one stable identity for macOS prompts, and `consolehost` can verify at startup that the worker it will admit is signed with a certificate (D1).
 
@@ -1021,7 +1022,7 @@ public:
     struct Events {
         /** A new picture. The image is valid only during the call: retain it to keep it. */
         std::function<void(CVPixelBufferRef image, const FrameSource::Geometry &geometry)> frame;
-        /** The stream is alive: called for every sample it delivers, a picture or "nothing changed". */
+        /** The stream is alive: called for every sample it delivers. Not a heartbeat on a static screen (gate A): snapshots prove liveness. */
         std::function<void()> alive;
         /** The stream ended or could not start. \a permissionDenied: macOS refused Screen Recording. */
         std::function<void(const QString &reason, bool permissionDenied)> stopped;
@@ -1080,8 +1081,9 @@ struct CaptureTiming {
  * changed (once it settles), or after it went silent; a first picture even when the screen never changes; the newest
  * picture again on request. No macOS API in here: a ScreenStream does the capturing, so all of this is tested with a fake.
  *
- * A stream that is quiet is not a stream that is dead: ScreenCaptureKit reports "nothing changed" samples for a static
- * screen, and each one counts as a sign of life. Only complete silence for Timing::stallMs restarts the stream.
+ * A stream that is quiet is not a stream that is dead. (Original text; gate A disproved the Idle-sample heartbeat: real
+ * ScreenCaptureKit delivers one sample after open and then nothing on a static screen, so liveness on a quiet stream is
+ * proven by successful snapshots. See D10 and server/mac/CaptureSupervisor.h for the shipped text.)
  */
 class CaptureSupervisor : public QObject
 {
@@ -2903,7 +2905,7 @@ private:
         const FrameSource::Geometry geometry = m_geometry;
         FarsideStreamOutput *output = [FarsideStreamOutput new];
         output.onSample = ^(CMSampleBufferRef sample, SCFrameStatus status) {
-            // Any sample, a picture or "nothing changed", shows that the stream is alive.
+            // Any sample shows that the stream is alive (a static screen sends none after the first: snapshots cover that).
             CVPixelBufferRef image = status == SCFrameStatusComplete ? CMSampleBufferGetImageBuffer(sample) : nullptr;
             bool schedule = false;
             {
@@ -3078,7 +3080,7 @@ The project's real flags include `-DQT_NO_KEYWORDS` and `-fno-exceptions`; the `
 
 - [ ] **Step 7: Commit** (`feat(mac): ScreenCaptureKit stream and source`).
 
-**Risks that only gate A can settle (also in "Gaps and risks"):** whether `Idle` samples arrive for a static screen (D10); whether capturing under the lock screen works from a LaunchAgent with the signed build; `SCStreamConfiguration` pixel size on a Retina display (native pixels are used, `makeGeometry` evens them); whether `CGPreflightScreenCaptureAccess` from a LaunchAgent gives the same answer as ScreenCaptureKit; whether ScreenCaptureKit delivers buffers of exactly the even-ized `configuration.width/height` (Task 5's `encode()` refuses any other size, so native odd-sized buffers would show as repeated "does not fit the encoder" lines and a worker that ends: look there first if G4 shows nothing).
+**Risks that only gate A can settle (also in "Gaps and risks"):** whether `Idle` samples arrive for a static screen (D10; settled by gate A: they do not, snapshots prove liveness); whether capturing under the lock screen works from a LaunchAgent with the signed build; `SCStreamConfiguration` pixel size on a Retina display (native pixels are used, `makeGeometry` evens them); whether `CGPreflightScreenCaptureAccess` from a LaunchAgent gives the same answer as ScreenCaptureKit; whether ScreenCaptureKit delivers buffers of exactly the even-ized `configuration.width/height` (Task 5's `encode()` refuses any other size, so native odd-sized buffers would show as repeated "does not fit the encoder" lines and a worker that ends: look there first if G4 shows nothing).
 
 ---
 
@@ -3364,7 +3366,7 @@ Written in full after gate A passes, with its findings. The tasks, in order:
 
 1. A self-signed certificate might need to be trusted for `codesign` or for TCC to accept it; the leaf-hash requirement might not validate without trust. Gate G1/G2 settles it; the fallback is a Steve-only trust command.
 2. `disable-library-validation` probably cannot go (E3); the root-owned bundle of plan 6 is the compensation.
-3. ScreenCaptureKit might not deliver `Idle` samples for a static screen (then D10's fallback: periodic snapshot).
+3. ScreenCaptureKit does not deliver `Idle` samples for a static screen (gate A confirmed; D10's snapshot fallback is what the code does).
 4. `CGPreflightScreenCaptureAccess` and `CGPreflightPostEventAccess` behaviour from a LaunchAgent, and whether "Accessibility" is what posting events really needs on macOS 27, is unverified.
 5. macOS re-asks for Screen Recording about monthly: an unattended Mac refuses connections with the permission message until someone clicks Allow.
 6. WinPR's `nativeScanCode` numbering and CGEvent scroll sign are unverified (2b-ii).

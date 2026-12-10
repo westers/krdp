@@ -634,7 +634,10 @@ private Q_SLOTS:
         RdpConnection client(&server, -1);
         host.addClient(&client);
         Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
-        QTRY_COMPARE_WITH_TIMEOUT(order, QStringList({QStringLiteral("session-end"), QStringLiteral("close")}), 3000); // the close waits 250 ms
+        QTRY_COMPARE_WITH_TIMEOUT(order, QStringList({QStringLiteral("session-end")}), 3000); // the record goes first
+        QTest::qWait(100); // the close waits 250 ms: well into the delay, the connection must still be open
+        QCOMPARE(order, QStringList({QStringLiteral("session-end")}));
+        QTRY_COMPARE_WITH_TIMEOUT(order, QStringList({QStringLiteral("session-end"), QStringLiteral("close")}), 3000);
         QCOMPARE(sessionEnd.value(QStringLiteral("reason")).toString(), QStringLiteral("unavailable"));
         QCOMPARE(sessionEnd.value(QStringLiteral("errorInfo")).toInteger(), qint64(ERRINFO_SERVER_DENIED_CONNECTION));
         QVERIFY(!sessionEnd.value(QStringLiteral("message")).toString().isEmpty());
@@ -698,9 +701,11 @@ private Q_SLOTS:
         RdpConnection own(&server, -1);
         host.addClient(&own);
         Q_EMIT own.stateChanged(RdpConnection::State::Streaming);
-        QTRY_VERIFY_WITH_TIMEOUT(!sessionEndOf(sent).isEmpty(), 150);
-        QVERIFY(refused.isEmpty()); // the close has not happened yet: it waits for the delay
-        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000);
+        QVERIFY(!sessionEndOf(sent).isEmpty()); // the record is sent synchronously
+        QTest::qWait(100); // the close waits 250 ms: the event loop runs, the connection must still be open
+        QVERIFY(refused.isEmpty());
+        QVERIFY(!sessionEndOf(sent).isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000); // and it closes after the delay
     }
 
     // A refusal remembered from a permission failure must not outlive it: a later plain failure is "cannot be captured".

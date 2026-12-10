@@ -16,8 +16,8 @@
 #   Request: a file <id>.req in the requests dir (dir 0700, file owned by this user, regular file,
 #   id = [A-Za-z0-9_-]+) whose whole content is ONE allow-listed action word:
 #       build   cmake --build in m2/build (signing identity "Farside Local Signing")
-#       test    Mac ctest with FARSIDE_TEST_CODESIGN_* set, TMPDIR=/tmp/fm2
-#       g1      build + ctest + signature evidence into /tmp/fm2/g1.txt (verdict G1 PASS/FAIL)
+#       test    Mac ctest with FARSIDE_TEST_CODESIGN_* set, TMPDIR=<m2>/tmp
+#       g1      build + ctest + signature evidence into <m2>/tmp/g1.txt (verdict G1 PASS/FAIL)
 #       reload  ~/fa unload, build, ~/fa load (worker bundle never replaced under a running worker)
 #       status  read-only snapshot
 #   Anything else is rejected (done status 99). Result: <id>.out (tail ~400 lines) and <id>.done
@@ -28,8 +28,13 @@
 #
 # TRUST MODEL
 #   Anything that can write into the requests dir as this user can have the allow-listed actions run
-#   and code signed with the identity. That is the same trust level as the unlocked keychain itself
-#   (any process of this user in the unlocked session can already sign). Stop = Ctrl-C / close Terminal.
+#   and code signed with the identity. This is MORE than an ssh session can do on its own: a Hal ssh
+#   session cannot use the keychain Steve unlocked in the GUI session (the unlock is per security
+#   session), and this helper deliberately bridges exactly that gap. Anyone able to run commands as
+#   this user over ssh can therefore trigger signing, run code via ctest, and (reload) launchctl
+#   bootstrap the worker, for as long as the helper runs. Steve authorised that on 2026-12-09
+#   ("can you automate the builds from now on"); agents may request only the allow-listed actions and
+#   never see the password. Stop = Ctrl-C / close Terminal.
 #
 # TEST MODE (no unlock, no real actions): FARSIDE_HELPER_DRYRUN=1, with optional
 #   FARSIDE_HELPER_ROOT=<scratch dir>, FARSIDE_HELPER_TIMEOUT=<s>, FARSIDE_HELPER_EXIT_AFTER=<n>,
@@ -75,12 +80,20 @@ trap 'cleanup' EXIT
 mkdir -p -m 700 $REQ $LOGDIR
 chmod 700 $REQ
 [[ $(stat -f %u $REQ) == $(id -u) ]] || { print "requests dir not owned by me" >&2; exit 1; }
-mkdir -p /tmp/fm2
+# private temp dir under $M2 (not /tmp): created 0700, must be ours, mode 0700, not a symlink
+TMPD=$M2/tmp
+if [[ -L $TMPD ]]; then print "$TMPD is a symlink; refusing" >&2; exit 1; fi
+mkdir -p -m 700 $TMPD
+if [[ -L $TMPD || ! -d $TMPD || $(stat -f %u $TMPD) != $(id -u) || $(stat -f %Lp $TMPD) != 700 ]]; then
+  print "$TMPD must be a real directory owned by me with mode 0700; refusing" >&2; exit 1
+fi
+# housekeeping: stale rejected-request leftovers
+find $REQ -maxdepth 1 -name '.rejected-*' -mtime +1 -exec rm -f -- {} + 2>/dev/null || true
 
 if [[ $DRYRUN != 1 ]]; then
   print "Unlocking signing keychain (type the keychain password when prompted)..."
   security unlock-keychain "$KC" || { print "unlock failed" >&2; exit 1; }
-  SCRATCH=$(mktemp -d /tmp/fm2/helper-sign.XXXXXX)
+  SCRATCH=$(mktemp -d $TMPD/helper-sign.XXXXXX)
   cp /usr/bin/true $SCRATCH/probe
   if codesign --force --sign "$ID" --keychain "$KC" $SCRATCH/probe >/dev/null 2>&1 \
      && codesign --verify --strict $SCRATCH/probe >/dev/null 2>&1; then
@@ -100,7 +113,7 @@ ensure_configured() {
 }
 do_build() { ensure_configured && cmake --build $BUILD; }
 do_test() {
-  FARSIDE_TEST_CODESIGN_IDENTITY="$ID" FARSIDE_TEST_CODESIGN_KEYCHAIN="$KC" TMPDIR=/tmp/fm2 \
+  FARSIDE_TEST_CODESIGN_IDENTITY="$ID" FARSIDE_TEST_CODESIGN_KEYCHAIN="$KC" TMPDIR=$TMPD \
     ctest --test-dir $BUILD -j1 --output-on-failure
 }
 do_g1() {
@@ -112,19 +125,19 @@ do_g1() {
     echo "== broker"; codesign -dv --verbose=4 "$B/farside-console-host" 2>&1
     echo "== verify worker"; codesign --verify --strict --verbose=2 "$B/farside-worker.app" 2>&1; echo "exit=$?"
     echo "== verify broker"; codesign --verify --strict --verbose=2 "$B/farside-console-host" 2>&1; echo "exit=$?"
-  } > /tmp/fm2/g1.txt || true
+  } > $TMPD/g1.txt || true
   req=$(codesign -d -r- "$B/farside-worker.app" 2>&1) || true
   codesign --verify --strict "$B/farside-worker.app" >/dev/null 2>&1 && v1=0 || v1=$?
   codesign --verify --strict "$B/farside-console-host" >/dev/null 2>&1 && v2=0 || v2=$?
   if [[ "$req" == *"certificate leaf"* && "$req" != *cdhash* && $v1 -eq 0 && $v2 -eq 0 ]]; then
-    echo "G1 PASS (evidence: /tmp/fm2/g1.txt)"; return 0
+    echo "G1 PASS (evidence: $TMPD/g1.txt)"; return 0
   fi
-  echo "G1 FAIL (see /tmp/fm2/g1.txt): leaf/cdhash/verify worker=$v1 broker=$v2"; return 1
+  echo "G1 FAIL (see $TMPD/g1.txt): leaf/cdhash/verify worker=$v1 broker=$v2"; return 1
 }
 do_reload() {
   local rc=0
   [[ -x $HOME/fa ]] || { echo "~/fa missing"; return 1; }
-  $HOME/fa unload || echo "(unload returned $?)"
+    $HOME/fa unload || echo "(unload returned $?)"
   do_build || rc=$?
   $HOME/fa load || { echo "load failed"; [[ $rc -eq 0 ]] && rc=1; }
   return $rc
@@ -139,7 +152,7 @@ do_status() {
 run_action() {  # $1 action; runs in a subshell (background), output to stdout
   if [[ $DRYRUN == 1 ]]; then
     echo "DRYRUN action=$1"
-    [[ $1 == build && ${FARSIDE_HELPER_DRYRUN_SLEEP:-0} -gt 0 ]] && sleep ${FARSIDE_HELPER_DRYRUN_SLEEP}
+    [[ ( $1 == build || $1 == reload ) && ${FARSIDE_HELPER_DRYRUN_SLEEP:-0} -gt 0 ]] && sleep ${FARSIDE_HELPER_DRYRUN_SLEEP}
     return 0
   fi
   case $1 in
@@ -195,7 +208,13 @@ handle() {  # $1 = path of a *.req entry
   done
   wait $CHILD 2>/dev/null && rc=0 || rc=$?
   CHILD=0
-  [[ $timedout == 1 ]] && { rc=124; print "TIMEOUT after ${TIMEOUT}s, action killed" >> $REQ/$id.full; }
+  if [[ $timedout == 1 ]]; then
+    rc=124; print "TIMEOUT after ${TIMEOUT}s, action killed" >> $REQ/$id.full
+    if [[ $action == reload ]]; then   # never leave the worker unloaded
+      if [[ $DRYRUN == 1 ]]; then echo "DRYRUN: would run ~/fa load after reload timeout" >> $REQ/$id.full
+      elif [[ -x $HOME/fa ]]; then ( $HOME/fa load ) >> $REQ/$id.full 2>&1 || echo "(fa load after timeout failed)" >> $REQ/$id.full; fi
+    fi
+  fi
   tail -n $TAIL $REQ/$id.full > $REQ/$id.out.tmp && mv -f $REQ/$id.out.tmp $REQ/$id.out
   rm -f -- $REQ/$id.full
   finish $id $rc
