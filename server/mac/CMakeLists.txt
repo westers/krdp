@@ -36,7 +36,7 @@ target_link_libraries(farside-console-host PRIVATE KRdpMacHost KRdpConsoleHost K
 # A plain executable (launchd runs it by path), not a .app bundle.
 set_target_properties(farside-console-host PROPERTIES MACOSX_BUNDLE OFF)
 
-target_sources(KRdpMacWorker PRIVATE VtEncoder.cpp TestPatternSource.cpp)
+target_sources(KRdpMacWorker PRIVATE VtEncoder.cpp TestPatternSource.cpp CaptureSupervisor.cpp)
 target_link_libraries(KRdpMacWorker PUBLIC KRdp "-framework CoreFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework VideoToolbox")
 
 target_sources(KRdpMacWorker PRIVATE MacWorker.cpp)

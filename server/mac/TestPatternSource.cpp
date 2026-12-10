@@ -42,7 +42,7 @@ void TestPatternSource::start(int frameRate, Frame frame, Failed failed)
 {
     m_frame = std::move(frame);
     if (!m_pool) {
-        if (failed) failed(QStringLiteral("cannot create pixel buffers"));
+        if (failed) failed({Failure::Kind::Fatal, QStringLiteral("cannot create pixel buffers")});
         return;
     }
     m_timer.start(1000 / qBound(1, frameRate, 60));

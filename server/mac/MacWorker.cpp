@@ -51,7 +51,7 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
     m_source->start(
         m_frameRate,
         [this](CVPixelBufferRef image, const FrameSource::Geometry &geometry) { capture(image, geometry); },
-        [](const QString &reason) { qWarning().noquote() << "Screen capture:" << reason; });
+        [](const FrameSource::Failure &failure) { qWarning().noquote() << "Screen capture:" << failure.reason; });
     return true;
 }
 
@@ -224,7 +224,7 @@ void MacWorker::applyConfig(const ConsoleWorkerWire::EncoderConfig &config)
         m_source->start(
             m_frameRate,
             [this](CVPixelBufferRef image, const FrameSource::Geometry &geometry) { capture(image, geometry); },
-            [](const QString &reason) { qWarning().noquote() << "Screen capture:" << reason; });
+            [](const FrameSource::Failure &failure) { qWarning().noquote() << "Screen capture:" << failure.reason; });
     }
 }
 
