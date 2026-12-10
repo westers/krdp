@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "MacSystem.h"
 
+#include "SessionLockState.h"
+
 #include <ApplicationServices/ApplicationServices.h>
 
 #include <QDebug>
@@ -74,13 +76,13 @@ public:
     std::optional<bool> isLocked() const override
     {
         CFDictionaryRef session = CGSessionCopyCurrentDictionary();
-        // The key exists only while locked; an unreadable dictionary counts as locked (the 2b-ii rule, shared with MacInputEnvironment).
+        // The key exists only while locked; an unreadable dictionary is unknown (none), not locked.
         const void *value = session ? CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked")) : nullptr;
         const bool keyPresent = value && CFGetTypeID(value) == CFBooleanGetTypeID();
-        // Same rule as lockedFromSessionValue() in MacInputEnvironment.h, not included: that header pulls in the whole wire and Qt Gui.
-        const bool locked = !session || (keyPresent && CFBooleanGetValue(static_cast<CFBooleanRef>(value)));
+        const std::optional<bool> locked =
+            lockStateFromSession(session != nullptr, keyPresent, keyPresent && CFBooleanGetValue(static_cast<CFBooleanRef>(value)));
         if (session) CFRelease(session);
-        if (locked) m_next = 0; // the next lock starts with the first method again
+        if (locked.value_or(false)) m_next = 0; // the next lock starts with the first method again
         return locked;
     }
 
