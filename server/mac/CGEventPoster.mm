@@ -79,14 +79,15 @@ private:
         finish(created, event.flags);
     }
 
-    // A character with no key of its own: one key event pair whose key code is ignored and whose text is the character.
+    // A character with no key of its own: one key event pair carrying the character as its text. The key code (0) is only a
+    // placeholder that some apps read instead of the text, so Command and Control are stripped: typed text is never a shortcut.
     void postText(const PlannedEvent &event)
     {
         const UniChar *characters = reinterpret_cast<const UniChar *>(event.text.utf16());
         for (const bool down : {true, false}) {
             CGEventRef created = CGEventCreateKeyboardEvent(m_source, 0, down);
             if (created) CGEventKeyboardSetUnicodeString(created, UniCharCount(event.text.size()), characters);
-            finish(created, event.flags);
+            finish(created, CGEventMapping::textFlags(event.flags));
         }
     }
 
@@ -119,7 +120,7 @@ private:
         @autoreleasepool {
             NSEvent *media = [NSEvent otherEventWithType:NSEventTypeSystemDefined
                                                 location:NSZeroPoint
-                                           modifierFlags:NSEventModifierFlags(quint64(CGEventMapping::mediaState(event.down)) | event.flags)
+                                           modifierFlags:NSEventModifierFlags(quint64(CGEventMapping::mediaState(event.down)) | CGEventMapping::mediaModifierFlags(event.flags))
                                                timestamp:0
                                             windowNumber:0
                                                  context:nil

@@ -48,6 +48,25 @@ private Q_SLOTS:
         QCOMPARE(CGEventMapping::mediaData1(0, false), qint64(0xB00)); // volume up, up
         QCOMPARE(CGEventMapping::mediaData1(16, true), qint64(0x100A00)); // play, down
     }
+
+    // Typed text must never act as a shortcut: the text event's key code is only a placeholder, so Command and Control must not ride along.
+    void aTextEventKeepsShiftOptionAndCapsButNotCommandOrControl()
+    {
+        const quint64 held = kCGEventFlagMaskCommand | kCGEventFlagMaskControl | kCGEventFlagMaskShift;
+        QCOMPARE(CGEventMapping::textFlags(held), quint64(kCGEventFlagMaskShift));
+        const quint64 more = held | kCGEventFlagMaskAlternate | kCGEventFlagMaskAlphaShift;
+        QCOMPARE(CGEventMapping::textFlags(more), quint64(kCGEventFlagMaskShift | kCGEventFlagMaskAlternate | kCGEventFlagMaskAlphaShift));
+        QCOMPARE(CGEventMapping::textFlags(0), quint64(0));
+    }
+
+    // Only the four modifier bits go into a media key event; Caps Lock and other bits stay out.
+    void aMediaKeyEventCarriesOnlyTheFourModifierBits()
+    {
+        const quint64 all = kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand;
+        QCOMPARE(CGEventMapping::mediaModifierFlags(all | kCGEventFlagMaskAlphaShift | kCGEventFlagMaskNumericPad), all);
+        QCOMPARE(CGEventMapping::mediaModifierFlags(kCGEventFlagMaskAlphaShift), quint64(0));
+        QCOMPARE(CGEventMapping::mediaModifierFlags(kCGEventFlagMaskShift), quint64(kCGEventFlagMaskShift));
+    }
 };
 
 QTEST_GUILESS_MAIN(MacCGEventMappingTest)

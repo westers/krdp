@@ -31,6 +31,17 @@ inline bool needsButtonNumber(quint8 button)
     return button >= 2;
 }
 
+/** The flags of a text event (a character with no key of its own): Command and Control are dropped so typed text never acts as a shortcut. */
+inline quint64 textFlags(quint64 flags)
+{
+    return flags & ~quint64(kCGEventFlagMaskCommand | kCGEventFlagMaskControl);
+}
+/** The modifier bits a media key event may carry: Shift, Control, Option and Command only (no Caps Lock or other bits). */
+inline quint64 mediaModifierFlags(quint64 flags)
+{
+    return flags & quint64(kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand);
+}
+
 // Media keys are system-defined events (NX_SUBTYPE_AUX_CONTROL_BUTTONS = 8), not key codes. data1 holds the NX_KEYTYPE_* in its
 // high half and the state in its low half; the same state value is also the event's modifier-flag word (Ruling R15).
 inline constexpr short MediaEventSubtype = 8;
