@@ -124,6 +124,8 @@ private:
     bool m_policySeen = false; // a policy arrived: the broker is paired and tells us who watches
     QTimer m_idleRetry; // single shot: capture gave up while nobody watches, try again quietly
     bool m_idleWaiting = false; // a Fatal was absorbed and no capture has started since
+    bool m_startedIdle = false; // the capture start in progress began while nobody watched (an idle retry)
+    bool m_viewerRetryUsed = false; // the one immediate retry for a viewer who arrived during an idle start is spent
     bool m_idleLogged = false; // the one log line of this idle period was written
     bool m_started = false;
     bool m_pointerRefusalLogged = false;

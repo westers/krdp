@@ -117,7 +117,8 @@ int main(int argc, char **argv)
         return 2;
     }
     const QString lockValue = parser.value(lockOption);
-    if (lockValue != QLatin1String("on") && lockValue != QLatin1String("off")) {
+    const std::optional<bool> lockOnDisconnect = KRdp::parseLockOnDisconnect(lockValue);
+    if (!lockOnDisconnect) {
         qCritical().noquote() << "Unknown --lock-on-disconnect" << lockValue << "(on or off)";
         return 2;
     }
@@ -153,7 +154,7 @@ int main(int argc, char **argv)
         worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
         if (KRdp::guardsRealScreen(sourceName)) { // only the worker with the real screen wakes or locks this Mac
             KRdp::SessionGuard::Options options;
-            options.lockOnDisconnect = lockValue == QLatin1String("on");
+            options.lockOnDisconnect = *lockOnDisconnect;
             worker->setSessionGuard(std::make_shared<KRdp::SessionGuard>(
                 KRdp::makeMacDisplayPower(), KRdp::makeMacScreenSession(),
                 std::make_unique<KRdp::FileSessionMarker>(QDir::homePath() + QStringLiteral("/Library/Application Support/Farside/session-open")),

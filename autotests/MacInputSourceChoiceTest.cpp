@@ -18,6 +18,15 @@ private Q_SLOTS:
         QVERIFY(!KRdp::usesRealInput(QString()));
     }
 
+    void lockOnDisconnectIsOnOrOffAndNothingElse()
+    {
+        QCOMPARE(KRdp::parseLockOnDisconnect(QStringLiteral("on")), std::optional<bool>(true));
+        QCOMPARE(KRdp::parseLockOnDisconnect(QStringLiteral("off")), std::optional<bool>(false));
+        for (const QString &bad : {QStringLiteral("maybe"), QStringLiteral("ON"), QStringLiteral("on "), QStringLiteral("true"), QStringLiteral(""), QString()}) {
+            QVERIFY2(!KRdp::parseLockOnDisconnect(bad).has_value(), qPrintable(bad));
+        }
+    }
+
     void onlyCaptureWakesAndLocksThisMac()
     {
         QVERIFY(KRdp::guardsRealScreen(QStringLiteral("capture")));

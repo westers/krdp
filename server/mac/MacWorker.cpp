@@ -90,6 +90,7 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
 
 void MacWorker::startSource()
 {
+    m_startedIdle = m_guard && m_policySeen && !m_displayPolicy.current().active;
     m_source->start(
         m_frameRate,
         [this](CVPixelBufferRef image, const FrameSource::Geometry &geometry) { capture(image, geometry); },
@@ -100,6 +101,14 @@ void MacWorker::sourceFailed(const FrameSource::Failure &failure)
 {
     if (m_finished) return;
     const bool idle = m_guard && m_policySeen && !m_displayPolicy.current().active;
+    if (failure.kind == FrameSource::Failure::Kind::Fatal && m_guard && m_policySeen && !idle && m_startedIdle && !m_viewerRetryUsed) {
+        // A viewer arrived while an idle retry was starting, and that start gave up while the display is still waking. Look for the
+        // screen again at once, once, through the normal supervisor path (Ruling R6); a second failure ends the worker as before.
+        m_viewerRetryUsed = true;
+        qInfo() << "Screen capture: a viewer arrived during an idle start that failed; trying again at once";
+        startSource();
+        return;
+    }
     if (failure.kind == FrameSource::Failure::Kind::Fatal && idle) {
         // Nobody watches and the screen cannot be captured now (a sleeping display). Ending would make launchd restart us every
         // second (2b-i, G8 and G10): wait quietly, and capture again when a viewer arrives or the timer fires (Ruling R6).
@@ -205,6 +214,7 @@ void MacWorker::capture(CVPixelBufferRef image, const FrameSource::Geometry &geo
     if (m_finished) return;
     m_idleLogged = false;
     m_idleWaiting = false;
+    m_viewerRetryUsed = false;
     m_idleRetry.stop();
     const bool changed = geometry != m_geometry;
     if (changed) {
@@ -275,6 +285,7 @@ void MacWorker::readBroker()
 void MacWorker::handle(const ConsoleWorkerWire::Record &record)
 {
     using ConsoleWorkerWire::Kind;
+    if (m_finished) return; // a record read while the worker is ending changes nothing (no wake, hold or marker)
     if (record.kind == Kind::Stop) {
         finish(0);
     } else if (record.kind == Kind::DisplayPolicy) {
@@ -368,6 +379,7 @@ void MacWorker::applyDisplayPolicy(const ConsoleWorkerWire::DisplayPolicy &polic
 {
     if (!m_displayPolicy.accept(policy)) return; // stale, repeated or contradictory: changes nothing
     m_policySeen = true;
+    if (!policy.active) m_viewerRetryUsed = false;
     qInfo() << "Display policy: viewer" << (policy.active ? "on" : "off") << "wake" << (policy.wakeEnabled ? "on" : "off") << "revision"
             << policy.revision;
     if (m_guard) m_guard->setViewerPolicy(policy.active, policy.wakeEnabled);

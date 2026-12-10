@@ -5,6 +5,8 @@
 #include <QLatin1StringView>
 #include <QString>
 
+#include <optional>
+
 namespace KRdp
 {
 /**
@@ -20,5 +22,13 @@ inline bool usesRealInput(const QString &sourceName)
 inline bool guardsRealScreen(const QString &sourceName)
 {
     return usesRealInput(sourceName);
+}
+
+/** The value of --lock-on-disconnect: true for "on", false for "off", nothing for anything else (the worker then exits 2). */
+inline std::optional<bool> parseLockOnDisconnect(const QString &value)
+{
+    if (value == QLatin1String("on")) return true;
+    if (value == QLatin1String("off")) return false;
+    return std::nullopt;
 }
 }

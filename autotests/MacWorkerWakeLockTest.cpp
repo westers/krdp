@@ -217,6 +217,67 @@ private Q_SLOTS:
         QCOMPARE(finished.first().first().toInt(), 1);
     }
 
+    void aViewerArrivingDuringAnIdleRetryStartIsRetriedOnceAtOnce()
+    {
+        Rig rig;
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        rig.policy(true, true);
+        QTRY_VERIFY(rig.guard->viewerActive());
+        rig.policy(false, false);
+        QTRY_VERIFY(!rig.guard->viewerActive());
+        rig.source->fail(FrameSource::Failure::Kind::Fatal);
+        const int failedAt = rig.source->starts;
+        QTRY_VERIFY_WITH_TIMEOUT(rig.source->starts > failedAt, 2000); // the idle retry start is now in progress
+        rig.policy(true, true); // the viewer arrives while it starts: nothing restarts it
+        QTRY_VERIFY(rig.guard->viewerActive());
+        const int inProgress = rig.source->starts;
+        rig.source->fail(FrameSource::Failure::Kind::Fatal); // that start gives up while the display is still waking
+        QCOMPARE(rig.source->starts, inProgress + 1); // looked for the screen again at once
+        QCOMPARE(finished.size(), 0);
+    }
+
+    void aSecondFailureWithAViewerStillEndsTheWorker()
+    {
+        Rig rig;
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        rig.policy(true, true);
+        QTRY_VERIFY(rig.guard->viewerActive());
+        rig.policy(false, false);
+        QTRY_VERIFY(!rig.guard->viewerActive());
+        rig.source->fail(FrameSource::Failure::Kind::Fatal);
+        const int failedAt = rig.source->starts;
+        QTRY_VERIFY_WITH_TIMEOUT(rig.source->starts > failedAt, 2000);
+        rig.policy(true, true);
+        QTRY_VERIFY(rig.guard->viewerActive());
+        rig.source->fail(FrameSource::Failure::Kind::Fatal); // the one immediate retry
+        rig.source->fail(FrameSource::Failure::Kind::Fatal); // and its own budget is spent too
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 4000);
+        QCOMPARE(finished.first().first().toInt(), 1);
+    }
+
+    void aPolicyAfterTheWorkerFinishedWakesAndHoldsNothing()
+    {
+        Rig rig;
+        rig.session->showsLockedAfterMs = 100;
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        rig.policy(true, true);
+        QTRY_VERIFY(rig.guard->viewerActive());
+        rig.power->calls.clear();
+        // A newer policy is read after finish() (during ending()) and must not reopen the session.
+        rig.broker.write(Wire::frame(Wire::Kind::Stop));
+        rig.broker.flush();
+        QTest::qWait(20);
+        QCOMPARE(finished.size(), 0); // finish() has run, the lock is still being confirmed
+        rig.broker.write(Wire::frame(Wire::DisplayPolicy{++rig.revision, true, true}));
+        rig.broker.flush();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+        QTest::qWait(150);
+        QVERIFY(!rig.power->calls.contains(QStringLiteral("wake")));
+        QVERIFY(!rig.power->calls.contains(QStringLiteral("hold")));
+        QVERIFY(!rig.guard->viewerActive());
+        QVERIFY(!rig.marker->content.has_value());
+    }
+
     void aMarkerFromTheLastSessionLocksAtStart()
     {
         QTemporaryDir directory;
