@@ -58,10 +58,14 @@ set_source_files_properties(CGEventPoster.mm MacInputEnvironment.mm PROPERTIES C
 target_link_libraries(KRdpMacInput PUBLIC KRdpMacWorker Qt6::Core
     "-framework AppKit" "-framework ApplicationServices" "-framework Carbon" "-framework CoreGraphics" "-framework Foundation")
 
+krdp_server_library(KRdpMacSystem MacDisplayPower.cpp MacScreenSession.cpp)
+target_link_libraries(KRdpMacSystem PUBLIC Qt6::Core
+    "-framework IOKit" "-framework ApplicationServices" "-framework CoreFoundation")
+
 add_executable(farside-worker MACOSX_BUNDLE workermain.cpp Step3Probe.cpp)
 target_link_libraries(farside-worker PRIVATE "-framework IOKit" "-framework ApplicationServices") # step 3 probe, Task 33 removes both lines' probe parts
 
-target_link_libraries(farside-worker PRIVATE KRdpMacCapture KRdpMacInput KRdpMacWorker KRdp Qt6::Core)
+target_link_libraries(farside-worker PRIVATE KRdpMacCapture KRdpMacInput KRdpMacSystem KRdpMacWorker KRdp Qt6::Core)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
 add_custom_command(TARGET farside-worker POST_BUILD
     COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.worker --options runtime

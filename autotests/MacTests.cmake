@@ -92,3 +92,4 @@ krdp_mac_test(MacWorkerInputTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::Gui 
 # macOS wake and lock (plan 3).
 krdp_mac_test(MacFileSessionMarkerTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/FileSessionMarker.cpp)
 krdp_mac_test(MacSessionGuardTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/SessionGuard.cpp)
+krdp_mac_test(MacSystemTest LINK KRdpMacSystem)
