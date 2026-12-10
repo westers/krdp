@@ -15,6 +15,19 @@ enum class PermissionKind {
     Accessibility, ///< "Accessibility": the control and the posting of input events
 };
 
+/** kAXErrorAPIDisabled (ApplicationServices/AXError.h), repeated so the decision below builds and tests without macOS headers. */
+constexpr int AxErrorApiDisabled = -25211;
+
+/**
+ * Live Accessibility trust from the result of an AX call. AXIsProcessTrusted() and CGPreflightPostEventAccess() keep
+ * answering "true" in a running process after the grant is revoked, but a real AX call then fails with
+ * kAXErrorAPIDisabled. Any other result (success, kAXErrorNoValue, ...) means the call was allowed.
+ */
+inline bool accessibilityFromAxError(int axError)
+{
+    return axError != AxErrorApiDisabled;
+}
+
 /** The name System Settings shows. */
 QString permissionName(PermissionKind kind);
 

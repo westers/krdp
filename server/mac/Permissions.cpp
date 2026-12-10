@@ -5,6 +5,9 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
 
+#include <QDateTime>
+#include <QDebug>
+
 namespace KRdp
 {
 QString permissionName(PermissionKind kind)
@@ -37,12 +40,33 @@ std::optional<PermissionKind> PermissionState::firstMissing() const
 
 namespace
 {
+/** Asks the system for the focused application: fails with kAXErrorAPIDisabled once Accessibility is revoked. */
+bool liveAccessibilityWorks()
+{
+    AXUIElementRef system = AXUIElementCreateSystemWide();
+    CFTypeRef value = nullptr;
+    const AXError error = AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute, &value);
+    if (value) CFRelease(value);
+    CFRelease(system);
+    return accessibilityFromAxError(static_cast<int>(error));
+}
+
 class SystemPermissions final : public Permissions
 {
 public:
     PermissionState check() const override
     {
-        return {CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() && CGPreflightPostEventAccess()};
+        const bool screen = CGPreflightScreenCaptureAccess();
+        const bool ax = AXIsProcessTrusted();
+        const bool postEvent = CGPreflightPostEventAccess();
+        const bool axLive = liveAccessibilityWorks();
+        static qint64 lastLog = 0;
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        if (now - lastLog >= 10) {
+            lastLog = now;
+            qInfo().noquote() << QStringLiteral("Permissions: screen=%1 ax=%2 postEvent=%3 axLive=%4").arg(screen).arg(ax).arg(postEvent).arg(axLive);
+        }
+        return {screen, ax && postEvent && axLive};
     }
 
     void request(PermissionKind kind) override
