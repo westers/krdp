@@ -62,8 +62,7 @@ krdp_server_library(KRdpMacSystem MacDisplayPower.cpp MacScreenSession.cpp)
 target_link_libraries(KRdpMacSystem PUBLIC Qt6::Core
     "-framework IOKit" "-framework ApplicationServices" "-framework CoreFoundation")
 
-add_executable(farside-worker MACOSX_BUNDLE workermain.cpp Step3Probe.cpp)
-target_link_libraries(farside-worker PRIVATE "-framework IOKit" "-framework ApplicationServices") # step 3 probe, Task 33 removes both lines' probe parts
+add_executable(farside-worker MACOSX_BUNDLE workermain.cpp)
 
 target_link_libraries(farside-worker PRIVATE KRdpMacCapture KRdpMacInput KRdpMacSystem KRdpMacWorker KRdp Qt6::Core)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
