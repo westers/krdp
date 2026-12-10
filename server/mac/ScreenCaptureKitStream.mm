@@ -6,6 +6,8 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QObject>
+#include <QSet>
+#include <QString>
 
 #include <memory>
 #include <type_traits>
@@ -16,6 +18,7 @@
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
+#include "CaptureErrorClass.h"
 #include "OwnerGate.h"
 
 /** Receives ScreenCaptureKit's samples on its own queue and forwards plain values to blocks. */
@@ -49,8 +52,25 @@ namespace
 {
 bool isPermissionError(NSError *error)
 {
-    // -3801: the user declined; a stream that fails to start while Screen Recording is off is the same thing.
-    return (error.code == SCStreamErrorUserDeclined && [error.domain isEqualToString:SCStreamErrorDomain]) || !CGPreflightScreenCaptureAccess();
+    // Only SCStream's own "user declined" error is permission-denied (it stops the supervisor for good). The preflight is read
+    // for the log only: it can disagree with ScreenCaptureKit under a LaunchAgent (see CaptureErrorClass.h).
+    const bool preflight = CGPreflightScreenCaptureAccess();
+    const QString domain = QString::fromNSString(error.domain);
+    const CaptureErrorClass result = classifyCaptureError(domain, error.code, preflight);
+    static QMutex seenMutex;
+    static QSet<QString> seen;
+    const QString key = QStringLiteral("%1/%2/%3/%4").arg(domain).arg(qlonglong(error.code)).arg(preflight).arg(QLatin1String(result.branch));
+    bool first = false;
+    {
+        QMutexLocker lock(&seenMutex);
+        first = !seen.contains(key);
+        seen.insert(key);
+    }
+    if (first) {
+        qInfo().noquote() << "Capture error classified:" << (result.kind == CaptureErrorClass::Kind::PermissionDenied ? "permission-denied" : "transient")
+                          << "branch" << result.branch << "domain" << domain << "code" << qlonglong(error.code) << "preflight" << preflight;
+    }
+    return result.kind == CaptureErrorClass::Kind::PermissionDenied;
 }
 
 QString describe(NSError *error)

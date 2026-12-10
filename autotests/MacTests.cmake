@@ -66,6 +66,7 @@ krdp_mac_test(MacConsoleSeatTest LINK KRdpMacHost)
 krdp_mac_test(MacVtEncoderTest LINK KRdpMacWorker)
 
 krdp_mac_test(MacCaptureSupervisorTest LINK KRdpMacWorker Qt6::Gui)
+krdp_mac_test(MacCaptureErrorClassTest)
 
 krdp_mac_test(MacPermissionsTest LINK KRdpMacWorker)
 
