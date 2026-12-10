@@ -2,21 +2,39 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "MacInputEnvironment.h"
 
+#import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h> // TISCopyCurrentKeyboardLayoutInputSource, IsSecureEventInputEnabled
+#import <Foundation/Foundation.h>
+
 namespace KRdp
 {
 namespace
 {
-// Task 15 only needs the library to link; Task 16 reads the real state.
-class UnknownEnvironment final : public InputEnvironment
+class MacInputEnvironment final : public InputEnvironment
 {
 public:
-    InputContext context() const override { return InputContext{true, false}; } // the safe answer: locked, not U.S.
-    bool secureInputEnabled() const override { return false; }
+    // The Text Input Sources calls belong on the main thread; the worker's input arrives on its main thread (the socket's
+    // slot), as the spike's unlock probe did explicitly with dispatch_sync.
+    InputContext context() const override
+    {
+        InputContext result;
+        NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+        result.locked = [session[@"CGSSessionScreenIsLocked"] boolValue]; // nil (no session) reads as NO
+        result.usLayout = false; // an unknown layout counts as not U.S.: the safe answer at the lock screen
+        if (TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource()) {
+            NSString *identifier = (__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyInputSourceID);
+            if (identifier) result.usLayout = isUsLayoutId(QString::fromUtf8(identifier.UTF8String));
+            CFRelease(source);
+        }
+        return result;
+    }
+
+    bool secureInputEnabled() const override { return IsSecureEventInputEnabled(); }
 };
 }
 
 std::shared_ptr<const InputEnvironment> makeMacInputEnvironment()
 {
-    return std::make_shared<UnknownEnvironment>();
+    return std::make_shared<MacInputEnvironment>();
 }
 }

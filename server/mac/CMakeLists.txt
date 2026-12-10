@@ -60,7 +60,7 @@ target_link_libraries(KRdpMacInput PUBLIC KRdpMacWorker Qt6::Core
 
 add_executable(farside-worker MACOSX_BUNDLE workermain.cpp)
 
-target_link_libraries(farside-worker PRIVATE KRdpMacCapture KRdpMacWorker KRdp Qt6::Core)
+target_link_libraries(farside-worker PRIVATE KRdpMacCapture KRdpMacInput KRdpMacWorker KRdp Qt6::Core)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
 add_custom_command(TARGET farside-worker POST_BUILD
     COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.worker --options runtime

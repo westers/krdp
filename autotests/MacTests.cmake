@@ -84,3 +84,4 @@ krdp_mac_test(MacKeyCodesSdkTest LINK "-framework Carbon" "-framework Applicatio
 krdp_mac_test(MacInputPlannerTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/MacKeymap.cpp ${CMAKE_SOURCE_DIR}/server/mac/InputPlanner.cpp LINK Qt6::Gui)
 krdp_mac_test(MacPlannedInputSinkTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/MacKeymap.cpp ${CMAKE_SOURCE_DIR}/server/mac/InputPlanner.cpp ${CMAKE_SOURCE_DIR}/server/mac/PlannedInputSink.cpp LINK Qt6::Gui)
 krdp_mac_test(MacCGEventMappingTest LINK "-framework CoreGraphics")
+krdp_mac_test(MacInputEnvironmentTest LINK KRdpMacInput)

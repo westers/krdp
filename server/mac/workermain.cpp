@@ -18,15 +18,18 @@
 #include <unistd.h>
 
 #include "BrokerLink.h"
+#include "CGEventPoster.h"
 #include "EncoderSupport.h"
+#include "MacInputEnvironment.h"
 #include "MacWorker.h"
 #include "Permissions.h"
+#include "PlannedInputSink.h"
 #include "ScreenCaptureKitSource.h"
 #include "TestPatternSource.h"
 
 namespace
 {
-/** Input arrives with the screen capture work: this build only counts it. */
+/** The test-pattern worker never posts input: it only counts it (Ruling R2 of plan 2b-ii). */
 class LoggingInput final : public KRdp::InputSink
 {
 public:
@@ -109,6 +112,12 @@ int main(int argc, char **argv)
         if (useCapture) return std::make_unique<KRdp::ScreenCaptureKitSource>();
         return std::make_unique<KRdp::TestPatternSource>();
     };
+    // Real input only with real capture: a test-pattern worker (the tests, old scripts) never moves this Mac's pointer.
+    const auto makeInput = [useCapture]() -> std::unique_ptr<KRdp::InputSink> {
+        if (!useCapture) return std::make_unique<LoggingInput>();
+        qInfo() << "Input: events are posted to this Mac through CGEvent";
+        return std::make_unique<KRdp::PlannedInputSink>(KRdp::makeCGEventPoster(), KRdp::makeMacInputEnvironment());
+    };
     const auto attempt = [&] {
         QString error;
         const int fd = KRdp::BrokerLink::connectToBroker(parser.value(directoryOption), 0, &error);
@@ -118,7 +127,7 @@ int main(int argc, char **argv)
             return;
         }
         retry.stop();
-        worker = std::make_unique<KRdp::MacWorker>(makeSource(), std::make_unique<LoggingInput>(),
+        worker = std::make_unique<KRdp::MacWorker>(makeSource(), makeInput(),
                                                    KRdp::ConsoleWorkerWire::EncoderCaps{probe.encoders, false, probe.renderNode});
         worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
         QObject::connect(worker.get(), &KRdp::MacWorker::finished, &application, [&application](int code) {
