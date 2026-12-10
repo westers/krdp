@@ -3,6 +3,7 @@
 #include "InputPlanner.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "EvdevCodes.h"
 
@@ -40,6 +41,21 @@ PlannedEvent keyEvent(quint16 code, bool down, quint64 flags, quint8 pauseAfterM
     event.pauseAfterMs = pauseAfterMs;
     return event;
 }
+
+constexpr int MaxWheelUnits = 2400; // 20 notches in one record: more is a broken or hostile client
+
+/** The Mac's number for a pointer button: 0 left, 1 right, 2 middle, 3 back, 4 forward. */
+std::optional<quint8> macButton(Qt::MouseButton button)
+{
+    switch (button) {
+    case Qt::LeftButton: return 0;
+    case Qt::RightButton: return 1;
+    case Qt::MiddleButton: return 2;
+    case Qt::BackButton: return 3;
+    case Qt::ForwardButton: return 4;
+    default: return std::nullopt;
+    }
+}
 }
 
 InputPlanner::InputPlanner() = default;
@@ -51,15 +67,15 @@ InputPlanner::InputPlanner(const InputPlannerOptions &options)
 
 Plan InputPlanner::plan(const ConsoleWorkerWire::Input &input, const QPointF &position, qint64 nowMs, const InputContext &context)
 {
-    Q_UNUSED(position)
-    Q_UNUSED(nowMs)
     switch (input.type) {
     case Type::Key:
         return input.nativeScanCode != 0 ? planKey(input, context) : planText(input, context);
     case Type::Mouse:
+        return planMouse(input, position, nowMs);
     case Type::Wheel:
+        return planWheel(input, position);
     case Type::RelativePointer:
-        break; // pointer input is planned from the next task on; relative pointer is never supported (Ruling R3)
+        break; // the Mac does not advertise relative pointer input (Ruling R3)
     }
     return refuse(Refusal::UnsupportedInput);
 }
@@ -149,9 +165,101 @@ Plan InputPlanner::planText(const ConsoleWorkerWire::Input &input, const InputCo
     return planOf({event});
 }
 
+PlannedEvent InputPlanner::pointerMove(const QPointF &position)
+{
+    PlannedEvent event;
+    event.flags = heldFlags();
+    event.point = position;
+    event.delta = m_positionKnown ? position - m_position : QPointF();
+    if (m_buttons.isEmpty()) {
+        event.kind = PlannedEvent::Kind::MouseMove;
+    } else {
+        event.kind = PlannedEvent::Kind::MouseDrag;
+        event.button = m_buttons.last().button;
+    }
+    m_position = position;
+    m_positionKnown = true;
+    return event;
+}
+
+int InputPlanner::nextClickState(quint8 button, const QPointF &position, qint64 nowMs)
+{
+    const QPointF away = position - m_lastClickPoint;
+    const bool again = m_lastClickCount > 0 && button == m_lastClickButton && nowMs - m_lastClickMs <= m_options.doubleClickMs
+        && std::hypot(away.x(), away.y()) <= m_options.doubleClickDistance;
+    const int count = again ? m_lastClickCount % 3 + 1 : 1; // 1, 2, 3, then 1 again
+    m_lastClickButton = button;
+    m_lastClickPoint = position;
+    m_lastClickMs = nowMs;
+    m_lastClickCount = count;
+    return count;
+}
+
+Plan InputPlanner::planMouse(const ConsoleWorkerWire::Input &input, const QPointF &position, qint64 nowMs)
+{
+    if (!std::isfinite(position.x()) || !std::isfinite(position.y())) return refuse(Refusal::UnsupportedInput);
+    if (input.eventType == QEvent::MouseMove) return planOf({pointerMove(position)});
+    if (input.eventType != QEvent::MouseButtonPress && input.eventType != QEvent::MouseButtonRelease) return refuse(Refusal::UnsupportedInput);
+    const auto button = macButton(input.button);
+    if (!button) return refuse(Refusal::UnsupportedInput);
+    const bool down = input.eventType == QEvent::MouseButtonPress;
+    const auto held = std::find_if(m_buttons.begin(), m_buttons.end(), [&](const HeldButton &candidate) { return candidate.button == *button; });
+    if (down == (held != m_buttons.end())) return {}; // a press of a button that is down, or a release of one that is not
+
+    QList<PlannedEvent> events;
+    if (!m_positionKnown || position != m_position) events.append(pointerMove(position)); // a drag while the button is still held at a release
+    PlannedEvent event;
+    event.kind = PlannedEvent::Kind::MouseButton;
+    event.flags = heldFlags();
+    event.point = position;
+    event.button = *button;
+    event.down = down;
+    if (down) {
+        event.clickState = nextClickState(*button, position, nowMs);
+        m_buttons.append({*button, event.clickState});
+    } else {
+        event.clickState = held->clickState;
+        m_buttons.erase(held);
+    }
+    events.append(event);
+    return planOf(events);
+}
+
+Plan InputPlanner::planWheel(const ConsoleWorkerWire::Input &input, const QPointF &position)
+{
+    if (input.eventType != QEvent::Wheel) return refuse(Refusal::UnsupportedInput);
+    // The wire says positive y is down and positive x is right; CGEvent says the opposite for both (Ruling R8).
+    // Multiply before dividing: 120 units are exactly pixelsPerNotch pixels, with no rounding error from 1/3.
+    m_scrollRemainderX -= double(qBound(-MaxWheelUnits, input.angleDelta.x(), MaxWheelUnits)) * m_options.pixelsPerNotch / 120.0;
+    m_scrollRemainderY -= double(qBound(-MaxWheelUnits, input.angleDelta.y(), MaxWheelUnits)) * m_options.pixelsPerNotch / 120.0;
+    const int x = int(std::trunc(m_scrollRemainderX));
+    const int y = int(std::trunc(m_scrollRemainderY));
+    m_scrollRemainderX -= x;
+    m_scrollRemainderY -= y;
+    if (x == 0 && y == 0) return {};
+    PlannedEvent event;
+    event.kind = PlannedEvent::Kind::Scroll;
+    event.flags = heldFlags();
+    event.point = position;
+    event.scrollX = x;
+    event.scrollY = y;
+    return planOf({event});
+}
+
 QList<PlannedEvent> InputPlanner::releaseAll()
 {
     QList<PlannedEvent> events;
+    // Buttons first: a modifier that is still held must not turn a button release into a modified one at the end.
+    while (!m_buttons.isEmpty()) {
+        const HeldButton held = m_buttons.takeLast();
+        PlannedEvent event;
+        event.kind = PlannedEvent::Kind::MouseButton;
+        event.flags = heldFlags();
+        event.point = m_position;
+        event.button = held.button;
+        event.clickState = held.clickState;
+        events.append(event);
+    }
     while (!m_keys.isEmpty()) {
         const HeldKey held = m_keys.takeLast();
         events.append(eventFor(held, false)); // flags after the removal: a released modifier drops its bit
@@ -162,6 +270,6 @@ QList<PlannedEvent> InputPlanner::releaseAll()
 
 bool InputPlanner::holdsAnything() const
 {
-    return !m_keys.isEmpty();
+    return !m_keys.isEmpty() || !m_buttons.isEmpty();
 }
 }

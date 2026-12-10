@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Steve Westers
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include <QTest>
+#include <climits>
+#include <limits>
 
 #include "InputPlanner.h"
 
@@ -45,6 +47,37 @@ Plan press(InputPlanner &planner, quint32 evdev, const InputContext &context = U
 Plan release(InputPlanner &planner, quint32 evdev, const InputContext &context = Unlocked)
 {
     return planner.plan(key(evdev, false), QPointF(), 0, context);
+}
+
+Wire::Input mouse(QEvent::Type type, Qt::MouseButton button = Qt::NoButton)
+{
+    Wire::Input input;
+    input.type = Wire::Input::Type::Mouse;
+    input.eventType = type;
+    input.button = button;
+    return input;
+}
+
+Wire::Input wheel(int x, int y)
+{
+    Wire::Input input;
+    input.type = Wire::Input::Type::Wheel;
+    input.eventType = QEvent::Wheel;
+    input.angleDelta = QPoint(x, y);
+    return input;
+}
+
+Plan move(InputPlanner &planner, double x, double y, qint64 now = 0)
+{
+    return planner.plan(mouse(QEvent::MouseMove), QPointF(x, y), now, Unlocked);
+}
+Plan buttonDown(InputPlanner &planner, Qt::MouseButton button, double x, double y, qint64 now = 0)
+{
+    return planner.plan(mouse(QEvent::MouseButtonPress, button), QPointF(x, y), now, Unlocked);
+}
+Plan buttonUp(InputPlanner &planner, Qt::MouseButton button, double x, double y, qint64 now = 0)
+{
+    return planner.plan(mouse(QEvent::MouseButtonRelease, button), QPointF(x, y), now, Unlocked);
 }
 }
 
@@ -370,6 +403,212 @@ private Q_SLOTS:
         const Plan plan = planner.plan(input, QPointF(1, 1), 0, Unlocked);
         QVERIFY(plan.events.isEmpty());
         QVERIFY(plan.refusal == Refusal::UnsupportedInput);
+    }
+
+    void aMoveWithNoButtonIsAMouseMoveWithItsDelta()
+    {
+        InputPlanner planner;
+        const Plan first = move(planner, 100, 50);
+        QCOMPARE(first.events.size(), 1);
+        QVERIFY(first.events[0].kind == PlannedEvent::Kind::MouseMove);
+        QCOMPARE(first.events[0].point, QPointF(100, 50));
+        QCOMPARE(first.events[0].delta, QPointF(0, 0)); // nothing to measure against yet
+        const Plan second = move(planner, 103, 48);
+        QCOMPARE(second.events[0].delta, QPointF(3, -2));
+        QVERIFY(second.refusal == Refusal::None);
+    }
+
+    void aPressAtANewPlaceMovesThereFirstAndAMoveWithTheButtonHeldIsADrag()
+    {
+        InputPlanner planner;
+        const Plan down = buttonDown(planner, Qt::LeftButton, 10, 10);
+        QCOMPARE(down.events.size(), 2);
+        QVERIFY(down.events[0].kind == PlannedEvent::Kind::MouseMove); // the pointer is not there yet
+        QCOMPARE(down.events[0].point, QPointF(10, 10));
+        QVERIFY(down.events[1].kind == PlannedEvent::Kind::MouseButton);
+        QVERIFY(down.events[1].down);
+        QCOMPARE(down.events[1].button, quint8(0));
+        QCOMPARE(down.events[1].clickState, 1);
+        QCOMPARE(down.events[1].point, QPointF(10, 10));
+        const Plan drag = move(planner, 20, 30);
+        QVERIFY(drag.events[0].kind == PlannedEvent::Kind::MouseDrag);
+        QCOMPARE(drag.events[0].button, quint8(0));
+        QCOMPARE(drag.events[0].delta, QPointF(10, 20));
+        // The release is at the last position: no extra move.
+        const Plan up = buttonUp(planner, Qt::LeftButton, 20, 30);
+        QCOMPARE(up.events.size(), 1);
+        QVERIFY(up.events[0].kind == PlannedEvent::Kind::MouseButton);
+        QVERIFY(!up.events[0].down);
+        // Afterwards moves are plain moves again.
+        QVERIFY(move(planner, 21, 31).events[0].kind == PlannedEvent::Kind::MouseMove);
+        // A press where the pointer already is needs no move.
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 21, 31).events.size(), 1);
+    }
+
+    void aReleaseAwayFromTheLastMoveDragsThereFirst()
+    {
+        InputPlanner planner;
+        buttonDown(planner, Qt::LeftButton, 10, 10);
+        const Plan up = buttonUp(planner, Qt::LeftButton, 40, 40);
+        QCOMPARE(up.events.size(), 2);
+        QVERIFY(up.events[0].kind == PlannedEvent::Kind::MouseDrag);
+        QCOMPARE(up.events[0].point, QPointF(40, 40));
+        QVERIFY(up.events[1].kind == PlannedEvent::Kind::MouseButton);
+        QVERIFY(!up.events[1].down);
+    }
+
+    void everyButtonTheMacKnowsHasItsNumber()
+    {
+        InputPlanner planner;
+        const struct {
+            Qt::MouseButton qt;
+            quint8 number;
+        } rows[] = {{Qt::LeftButton, 0}, {Qt::RightButton, 1}, {Qt::MiddleButton, 2}, {Qt::BackButton, 3}, {Qt::ForwardButton, 4}};
+        for (const auto &row : rows) {
+            const Plan down = buttonDown(planner, row.qt, 5, 5);
+            QCOMPARE(down.events.last().button, row.number);
+            QVERIFY(buttonUp(planner, row.qt, 5, 5).events.last().button == row.number);
+        }
+        const Plan other = buttonDown(planner, Qt::ExtraButton5, 5, 5);
+        QVERIFY(other.events.isEmpty());
+        QVERIFY(other.refusal == Refusal::UnsupportedInput);
+        QVERIFY(buttonDown(planner, Qt::NoButton, 5, 5).refusal == Refusal::UnsupportedInput);
+        // Moving with a right button held drags the right button.
+        buttonDown(planner, Qt::RightButton, 5, 5);
+        QCOMPARE(move(planner, 9, 9).events[0].button, quint8(1));
+    }
+
+    void clicksInARowCountUpToThreeThenStartOver()
+    {
+        InputPlanner planner;
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 100, 100, 0).events.last().clickState, 1);
+        buttonUp(planner, Qt::LeftButton, 100, 100, 50);
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 101, 100, 300).events.last().clickState, 2); // within 500 ms and 4 points
+        buttonUp(planner, Qt::LeftButton, 101, 100, 350);
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 100, 101, 550).events.last().clickState, 3);
+        buttonUp(planner, Qt::LeftButton, 100, 101, 600);
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 100, 100, 800).events.last().clickState, 1); // a fourth click starts over
+        buttonUp(planner, Qt::LeftButton, 100, 100, 850);
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 100, 100, 1400).events.last().clickState, 1); // 600 ms later: too slow
+        buttonUp(planner, Qt::LeftButton, 100, 100, 1450);
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 140, 100, 1500).events.last().clickState, 1); // too far
+        buttonUp(planner, Qt::LeftButton, 140, 100, 1550);
+        QCOMPARE(buttonDown(planner, Qt::RightButton, 140, 100, 1600).events.last().clickState, 1); // another button
+    }
+
+    void theReleaseKeepsTheClickStateOfItsPress()
+    {
+        InputPlanner planner;
+        buttonDown(planner, Qt::LeftButton, 100, 100, 0);
+        buttonUp(planner, Qt::LeftButton, 100, 100, 10);
+        buttonDown(planner, Qt::LeftButton, 100, 100, 100);
+        QCOMPARE(buttonUp(planner, Qt::LeftButton, 100, 100, 110).events.last().clickState, 2);
+    }
+
+    void aDuplicatePressAndAStrayReleaseAreSilent()
+    {
+        InputPlanner planner;
+        const Plan stray = buttonUp(planner, Qt::LeftButton, 5, 5);
+        QVERIFY(stray.events.isEmpty());
+        QVERIFY(stray.refusal == Refusal::None);
+        buttonDown(planner, Qt::LeftButton, 5, 5);
+        const Plan duplicate = buttonDown(planner, Qt::LeftButton, 5, 5);
+        QVERIFY(duplicate.events.isEmpty());
+        QVERIFY(duplicate.refusal == Refusal::None);
+        QCOMPARE(buttonUp(planner, Qt::LeftButton, 5, 5).events.size(), 1);
+        QVERIFY(!planner.holdsAnything());
+    }
+
+    void pointerEventsCarryTheModifiersThatAreHeld()
+    {
+        InputPlanner planner;
+        press(planner, 125); // Windows key: Command
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 5, 5).events.last().flags, Flag::Command);
+        QCOMPARE(move(planner, 6, 6).events[0].flags, Flag::Command);
+        QCOMPARE(buttonUp(planner, Qt::LeftButton, 6, 6).events.last().flags, Flag::Command);
+        release(planner, 125);
+        QCOMPARE(move(planner, 7, 7).events[0].flags, quint64(0));
+    }
+
+    void wheelPixelsAreScaledAndTheSignIsFlippedForTheMac()
+    {
+        InputPlanner planner;
+        const Plan down = planner.plan(wheel(0, 120), QPointF(50, 60), 0, Unlocked); // the client scrolled down one notch
+        QCOMPARE(down.events.size(), 1);
+        QVERIFY(down.events[0].kind == PlannedEvent::Kind::Scroll);
+        QCOMPARE(down.events[0].scrollY, -40); // CGEvent: negative scrolls the content up, which is what scrolling down does
+        QCOMPARE(down.events[0].scrollX, 0);
+        QCOMPARE(down.events[0].point, QPointF(50, 60));
+        QCOMPARE(planner.plan(wheel(0, -240), QPointF(), 0, Unlocked).events[0].scrollY, 80);
+        QCOMPARE(planner.plan(wheel(120, 0), QPointF(), 0, Unlocked).events[0].scrollX, -40); // right
+        QCOMPARE(planner.plan(wheel(-120, 0), QPointF(), 0, Unlocked).events[0].scrollX, 40);
+        const Plan both = planner.plan(wheel(120, 120), QPointF(), 0, Unlocked);
+        QCOMPARE(both.events[0].scrollX, -40);
+        QCOMPARE(both.events[0].scrollY, -40);
+    }
+
+    void smallWheelStepsAccumulateInsteadOfBeingLost()
+    {
+        InputPlannerOptions options;
+        options.pixelsPerNotch = 60.0; // one wire unit is exactly half a pixel
+        InputPlanner planner(options);
+        QVERIFY(planner.plan(wheel(0, 1), QPointF(), 0, Unlocked).events.isEmpty());
+        const Plan second = planner.plan(wheel(0, 1), QPointF(), 0, Unlocked);
+        QCOMPARE(second.events.size(), 1);
+        QCOMPARE(second.events[0].scrollY, -1);
+        QVERIFY(planner.plan(wheel(0, 1), QPointF(), 0, Unlocked).events.isEmpty()); // the remainder starts again at half
+    }
+
+    void wheelEventsCarryHeldModifiers()
+    {
+        InputPlanner planner;
+        press(planner, 29); // Ctrl: zoom in many apps
+        QCOMPARE(planner.plan(wheel(0, 120), QPointF(), 0, Unlocked).events[0].flags, Flag::Control);
+    }
+
+    void nonsenseWheelIsClampedAndANonFinitePositionIsRefused()
+    {
+        InputPlanner planner;
+        const Plan huge = planner.plan(wheel(INT_MIN, INT_MAX), QPointF(), 0, Unlocked);
+        QCOMPARE(huge.events[0].scrollY, -800); // at most 20 notches of 40 pixels in one record
+        QCOMPARE(huge.events[0].scrollX, 800);
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        for (const QPointF &where : {QPointF(nan, 1), QPointF(1, inf), QPointF(-inf, nan)}) {
+            const Plan plan = planner.plan(mouse(QEvent::MouseMove), where, 0, Unlocked);
+            QVERIFY(plan.events.isEmpty());
+            QVERIFY(plan.refusal == Refusal::UnsupportedInput);
+        }
+        // Nothing was remembered from the refused ones: the next move has no delta.
+        QCOMPARE(move(planner, 5, 5).events[0].delta, QPointF(0, 0));
+        // A mouse input with an event type that is none of move, press or release.
+        QVERIFY(planner.plan(mouse(QEvent::MouseButtonDblClick, Qt::LeftButton), QPointF(1, 1), 0, Unlocked).refusal == Refusal::UnsupportedInput);
+        Wire::Input notAWheel = wheel(0, 120);
+        notAWheel.eventType = QEvent::MouseMove;
+        QVERIFY(planner.plan(notAWheel, QPointF(), 0, Unlocked).refusal == Refusal::UnsupportedInput);
+    }
+
+    void releaseAllReleasesButtonsBeforeKeys()
+    {
+        InputPlanner planner;
+        press(planner, 125); // Command
+        buttonDown(planner, Qt::LeftButton, 30, 40);
+        buttonDown(planner, Qt::RightButton, 30, 40);
+        QVERIFY(planner.holdsAnything());
+        const QList<PlannedEvent> released = planner.releaseAll();
+        QCOMPARE(released.size(), 3);
+        QVERIFY(released[0].kind == PlannedEvent::Kind::MouseButton); // newest button first
+        QCOMPARE(released[0].button, quint8(1));
+        QCOMPARE(released[0].flags, Flag::Command); // still modified: the key is released after the buttons
+        QCOMPARE(released[0].point, QPointF(30, 40));
+        QVERIFY(!released[0].down);
+        QCOMPARE(released[1].button, quint8(0));
+        QVERIFY(released[2].kind == PlannedEvent::Kind::Key);
+        QCOMPARE(released[2].keyCode, quint16(Key::Command));
+        QVERIFY(!planner.holdsAnything());
+        QVERIFY(planner.releaseAll().isEmpty());
+        // A new press after the release is a fresh press.
+        QCOMPARE(buttonDown(planner, Qt::LeftButton, 30, 40, 5000).events.last().clickState, 1);
     }
 };
 

@@ -96,6 +96,10 @@ private:
 
     Plan planKey(const ConsoleWorkerWire::Input &input, const InputContext &context);
     Plan planText(const ConsoleWorkerWire::Input &input, const InputContext &context);
+    Plan planMouse(const ConsoleWorkerWire::Input &input, const QPointF &position, qint64 nowMs);
+    Plan planWheel(const ConsoleWorkerWire::Input &input, const QPointF &position);
+    PlannedEvent pointerMove(const QPointF &position);
+    int nextClickState(quint8 button, const QPointF &position, qint64 nowMs);
     QList<PlannedEvent> tap(const MacKeymap::UsCharacter &character) const;
     quint64 heldFlags() const;
     PlannedEvent eventFor(const HeldKey &key, bool down) const; ///< the event of a held key (ordinary or system key), flags as held right now
@@ -104,5 +108,18 @@ private:
     QList<HeldKey> m_keys; ///< in press order
     bool m_capsOn = false; ///< capsLockAsFlag: the flag state
     bool m_capsDown = false; ///< capsLockAsFlag: the key is down (a repeat must not toggle again)
+    struct HeldButton {
+        quint8 button;
+        int clickState;
+    };
+    QList<HeldButton> m_buttons; ///< in press order
+    QPointF m_position; ///< the last pointer position posted
+    bool m_positionKnown = false;
+    qint64 m_lastClickMs = 0;
+    QPointF m_lastClickPoint;
+    quint8 m_lastClickButton = 0;
+    int m_lastClickCount = 0; ///< 0: no click yet
+    double m_scrollRemainderX = 0; ///< pixels not yet posted
+    double m_scrollRemainderY = 0;
 };
 }
