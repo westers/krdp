@@ -26,6 +26,21 @@ namespace KRdp
 static QVector<VideoMonitor> oneMonitor() { return {{QRect(0, 0, 1366, 768), true}}; }
 
 
+// Captures log lines for one scope, forwards to the previous handler and restores it on any exit.
+struct LogCapture {
+    static inline QStringList *lines = nullptr;
+    static inline QtMessageHandler previous = nullptr;
+    explicit LogCapture(QStringList &out)
+    {
+        lines = &out;
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
+            if (lines) lines->append(message);
+            if (previous) previous(type, context, message);
+        });
+    }
+    ~LogCapture() { qInstallMessageHandler(previous); lines = nullptr; previous = nullptr; }
+};
+
 class ConsoleHostControllerTest : public QObject
 {
     Q_OBJECT
@@ -277,20 +292,35 @@ private Q_SLOTS:
     // Task 7 (a): taking control with no resize pending must not log a resize refusal.
     void connectingAndTakingControlLogsNoResizeRefusal()
     {
-        static QStringList *captured = nullptr;
         QStringList lines;
-        captured = &lines;
-        const auto previous = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &message) {
-            if (captured) captured->append(message);
-        });
         {
+            LogCapture capture(lines);
             MappedHarness h("[General]\n", {}, true, 2000, 2); // admits the client and syncs control state
             QVERIFY(h.host.m_control.ownsControl(h.client->id));
         }
-        qInstallMessageHandler(previous);
-        captured = nullptr;
         const auto hit = lines.filter(QStringLiteral("console control changed during resize"));
         QVERIFY2(hit.isEmpty(), qPrintable(hit.join(u'|')));
+    }
+
+    // Task 7 fix round 1: with a resize pending, a control change still finishes it and the client gets the refusal.
+    void controlChangeDuringPendingResizeStillRepliesToTheClient()
+    {
+        DeskHarness h;
+        auto &host = h.base.host;
+        const auto controller = h.base.client->id;
+        QVERIFY(host.m_control.ownsControl(controller));
+        host.m_pendingResize = ConsoleHostController::PendingResize{controller, u"fit-9"_s, 77, host.m_controlGeneration};
+        host.m_resizeDeadline.start();
+        QVERIFY(host.m_control.release(controller));
+        QVERIFY(host.m_control.acquire(h.viewer->id));
+        host.syncControlState();
+        QVERIFY(!host.m_pendingResize);
+        QVERIFY(!host.m_resizeDeadline.isActive());
+        const auto replies = h.of(&h.base.connection, u"console-resize"_s);
+        QCOMPARE(replies.size(), 1);
+        QCOMPARE(replies.first().value(u"id"_s).toString(), u"fit-9"_s);
+        QCOMPARE(replies.first().value(u"ok"_s).toBool(true), false);
+        QCOMPARE(replies.first().value(u"message"_s).toString(), u"console control changed during resize"_s);
     }
 
     // Task 7 (b): a host without topology refuses console-resize at once.
