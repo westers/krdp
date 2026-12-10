@@ -43,6 +43,11 @@ public:
     /** Consecutive lost pictures that make the worker reopen its encoder, and again before it gives up. */
     static constexpr int MaxLostPictures = 5;
 
+    /** While a session runs, macOS is asked this often whether Accessibility is still allowed (Decision D5, Ruling R21). */
+    static constexpr int PermissionRecheckMs = 3000;
+    /** Tests only: a shorter recheck interval. Before start(). */
+    void setPermissionRecheckInterval(int milliseconds) { m_permissionTimer.setInterval(milliseconds); }
+
     /** Takes over \a socketDescriptor and greets the broker as \a uid's desktop. False when it cannot be used. */
     bool start(qintptr socketDescriptor, quint32 uid);
 
@@ -70,6 +75,8 @@ private:
     void startSource();
     void sourceFailed(const FrameSource::Failure &failure);
     void denyPermissions(const QByteArray &tokens);
+    /** Ends the session as a missing permission at connect time does, when Accessibility has been switched off since. */
+    void recheckPermissions();
     /** Asks the source for a picture on the next turn of the event loop (never from inside capture()). */
     void requestPicture();
     void finish(int exitCode);
@@ -82,6 +89,7 @@ private:
     ConsoleWorkerWire::Deframer m_deframer;
     ConsoleWorkerOutbox m_outbox;
     QTimer m_heartbeat;
+    QTimer m_permissionTimer;
     QElapsedTimer m_clock;
     std::unique_ptr<VtEncoder> m_encoder;
     quint64 m_encoderEpoch = 0; // frames of a closed encoder are dropped

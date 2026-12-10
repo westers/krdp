@@ -30,6 +30,8 @@ MacWorker::MacWorker(std::unique_ptr<FrameSource> source, std::unique_ptr<InputS
 {
     m_heartbeat.setInterval(ConsoleWorkerWire::HeartbeatIntervalMs);
     connect(&m_heartbeat, &QTimer::timeout, this, [this] { m_outbox.heartbeat(); });
+    m_permissionTimer.setInterval(PermissionRecheckMs);
+    connect(&m_permissionTimer, &QTimer::timeout, this, [this] { recheckPermissions(); });
     connect(&m_socket, &QLocalSocket::readyRead, this, &MacWorker::readBroker);
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] { finish(1); });
 }
@@ -72,6 +74,7 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
     ConsoleWorkerWire::CursorShape hidden;
     hidden.type = ConsoleWorkerWire::CursorShape::Type::Hidden;
     m_outbox.cursor(hidden);
+    if (m_permissions) m_permissionTimer.start(); // a permission switched off later ends the session (Task 16b)
     startSource();
     return true;
 }
@@ -100,6 +103,16 @@ void MacWorker::denyPermissions(const QByteArray &tokens)
 {
     send(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, QByteArray(ConsoleWorkerWire::PermissionMissingError.data()) + ": " + tokens));
     finish(1);
+}
+
+void MacWorker::recheckPermissions()
+{
+    if (m_finished || !m_permissions) return;
+    if (m_permissions->check().accessibility) return;
+    // Events posted without Accessibility are discarded silently: the person at the client would type into nothing. End the
+    // session on the path of a permission that was missing at connect time (2b-i); no new record, no new wording.
+    qWarning().noquote() << "macOS no longer allows this worker:" << permissionName(PermissionKind::Accessibility);
+    denyPermissions(PermissionState{true, false}.missingTokens());
 }
 
 void MacWorker::requestPicture()
@@ -322,6 +335,7 @@ void MacWorker::finish(int exitCode)
     if (m_finished) return;
     m_finished = true;
     m_heartbeat.stop();
+    m_permissionTimer.stop();
     m_source->stop();
     m_encoder->close();
     m_input->releaseAll();
