@@ -113,12 +113,12 @@ void CaptureSupervisor::alive(quint64 generation)
     m_failures = 0;
     m_delayMs = m_timing.restartMinMs;
     m_lastReported.clear(); // a reason that comes back after a recovery is worth reporting again
+    armQuiet(); // "nothing changed" samples are signs of life too
 }
 
 void CaptureSupervisor::gotFrame(CVPixelBufferRef image, const FrameSource::Geometry &geometry, bool fromSnapshot)
 {
     m_gotFrame = true;
-    m_initialTimer.stop();
     if (fromSnapshot) {
         // A readable screen is not a dead one: a snapshot resets the silence clock (ScreenCaptureKit sends no sample at
         // all for a static screen). It is no proof that the stream lives, so the failure count and the restart pause stay.
@@ -131,13 +131,32 @@ void CaptureSupervisor::gotFrame(CVPixelBufferRef image, const FrameSource::Geom
         m_streamFrame = true;
         alive(m_generation);
     }
+    if (fromSnapshot && m_streamFrame && m_last) {
+        // The stream's own pictures carry the cursor and the snapshot's may not: once the stream has delivered one, the
+        // snapshot is only the proof of life and the newest stream picture goes out again.
+        armQuiet();
+        resend();
+        return;
+    }
+    armQuiet();
     keep(image, geometry);
     if (m_frame) m_frame(image, geometry);
 }
 
+void CaptureSupervisor::armQuiet()
+{
+    // Next snapshot when nothing (stream sample or snapshot) came for the quiet time; the first one comes after initialFrameMs.
+    if (m_running && m_stream) m_initialTimer.start(m_gotFrame || m_streamSeen ? quietMs() : m_timing.initialFrameMs);
+}
+
+int CaptureSupervisor::quietMs() const
+{
+    return std::max(m_timing.initialFrameMs, m_timing.stallMs / 3);
+}
+
 void CaptureSupervisor::takeSnapshot(quint64 generation)
 {
-    if (!m_running || !m_stream || generation != m_generation || m_streamFrame) return;
+    if (!m_running || !m_stream || generation != m_generation) return;
     m_stream->snapshot([this, generation](CVPixelBufferRef image, const FrameSource::Geometry &geometry) {
         if (generation != m_generation || !m_running) return;
         if (!image) {
@@ -145,8 +164,6 @@ void CaptureSupervisor::takeSnapshot(quint64 generation)
             return;
         }
         gotFrame(image, geometry, true);
-        // A static screen makes the stream say nothing: keep taking snapshots (well inside the stall time) until it speaks.
-        if (m_running && generation == m_generation && !m_streamSeen) m_initialTimer.start(std::max(m_timing.initialFrameMs, m_timing.stallMs / 3));
     });
 }
 

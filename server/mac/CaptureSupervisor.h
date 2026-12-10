@@ -30,8 +30,10 @@ struct CaptureTiming {
  *
  * A stream that is quiet is not a stream that is dead. A "nothing changed" sample counts as a sign of life, but real
  * ScreenCaptureKit sends nothing at all for a static screen; so a successful snapshot also restarts the silence clock
- * (it proves the screen is readable) while it leaves the failure count alone. Snapshots go on while the stream is
- * silent. Restart after Timing::stallMs only when the stream is silent and the snapshots fail too.
+ * (it proves the screen is readable) while it leaves the failure count alone. A snapshot is taken whenever neither the
+ * stream nor a snapshot was heard for max(initialFrameMs, stallMs/3), whether or not the stream ever sent a picture.
+ * Restart after Timing::stallMs only when the stream is silent and the snapshots fail too. Snapshots may lack the
+ * cursor, so once the stream delivered a picture a snapshot only proves life and the newest stream picture is resent.
  */
 class CaptureSupervisor : public QObject
 {
@@ -60,6 +62,8 @@ private:
     void alive(quint64 generation);
     void gotFrame(CVPixelBufferRef image, const FrameSource::Geometry &geometry, bool fromSnapshot = false);
     void takeSnapshot(quint64 generation);
+    void armQuiet();
+    int quietMs() const;
     void checkStall();
     void scheduleRestart(const QString &reason);
     void report(FrameSource::Failure::Kind kind, const QString &reason);

@@ -232,17 +232,42 @@ private Q_SLOTS:
         QCOMPARE(rig.streams.size(), 1); // the snapshots keep the silent stream from being restarted
     }
 
-    void snapshotsStopOnceTheStreamDeliversAPicture()
+    void aStreamThatSentOnePictureAndWentSilentKeepsBeingSnapshotted()
     {
-        CaptureSupervisor::Timing timing = fast();
-        timing.stallMs = 5000; // no stall restart (a new stream) while this test counts snapshots
+        CaptureSupervisor::Timing timing = fast(); // quiet time 60 ms, stall 200 ms
+        timing.stallMs = 600;
+        timing.initialFrameMs = 60;
         Rig rig(timing);
         rig.start();
-        QTRY_VERIFY_WITH_TIMEOUT(rig.last().snapshots >= 1, 1000);
-        rig.sendFrame(rig.last());
-        const int snapshots = rig.last().snapshots;
-        QTest::qWait(400); // 6 x the initial-picture time
-        QCOMPARE(rig.last().snapshots, snapshots);
+        rig.sendFrame(rig.last(), 7); // the one sample of an untouched desktop
+        QTest::qWait(1800); // three stall intervals of silence
+        QVERIFY(rig.last().snapshots >= 3);
+        QCOMPARE(rig.streams.size(), 1);
+        QVERIFY(!rig.streams.first()->stopped);
+        QVERIFY(rig.failures.isEmpty());
+        QVERIFY(rig.frames >= 3);
+    }
+
+    void onceTheStreamSentAPictureASnapshotIsNotForwardedButTheStreamPictureIs()
+    {
+        CaptureSupervisor::Timing timing = fast();
+        timing.stallMs = 600;
+        Rig rig(timing);
+        rig.start();
+        rig.sendFrame(rig.last(), 7);
+        QTRY_VERIFY_WITH_TIMEOUT(rig.last().snapshots >= 2, 1500);
+        QTRY_VERIFY_WITH_TIMEOUT(rig.frames >= 3, 1500);
+        for (const int tag : rig.tags) QCOMPARE(tag, 7); // never the snapshot's picture (tag 0)
+    }
+
+    void aSilentStreamWhoseSnapshotsFailAfterOnePictureIsRestarted()
+    {
+        Rig rig(fast()); // stall 200 ms
+        rig.start();
+        rig.sendFrame(rig.last(), 7);
+        rig.last().snapshotWorks = false;
+        QTRY_COMPARE_WITH_TIMEOUT(rig.streams.size(), 2, 2000);
+        QVERIFY(rig.streams.first()->stopped);
     }
 
     void aFailedSnapshotIsTriedAgain()
