@@ -84,7 +84,9 @@ private Q_SLOTS:
         QString error;
         QVERIFY(!PeerCodeCheck::staticMatches(otherName, reference, &error));
         QVERIFY(!error.isEmpty());
+        error.clear();
         QVERIFY(!PeerCodeCheck::staticMatches(adHoc, reference, &error));
+        QVERIFY(!error.isEmpty());
     }
 };
 

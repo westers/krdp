@@ -2,8 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Steve Westers
 # SPDX-License-Identifier: BSD-2-Clause
 # Makes the code-signing identity "Farside Local Signing" in its own keychain. RUN BY STEVE AT THE MAC, in a terminal:
-# it asks for the keychain password twice (typed at the prompt, never on a command line). Nothing here is passed in an
-# argument list that another user could read; the temporary key file is deleted at the end.
+# it asks for the keychain password at these prompts (typed at the prompt, never on a command line): create-keychain
+# twice (new + confirm), unlock-keychain once, set-key-partition-list once.
+# The KEYCHAIN password is never in an argument list. The random one-time PKCS#12 password DOES appear briefly in the
+# argv of `security import -P`; it is random, short-lived and protects only a temporary file in a 0700 directory that is
+# deleted at the end.
 set -euo pipefail
 
 NAME="Farside Local Signing"
@@ -18,7 +21,7 @@ fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/farside-sign.XXXXXX")
 chmod 700 "$WORK"
-cleanup() { [ -d "${WORK:?}" ] && rm -rf "${WORK:?}"; }
+cleanup() { if [ -d "${WORK:?}" ]; then rm -rf "${WORK:?}"; fi; }
 trap cleanup EXIT
 
 cat >"$WORK/openssl.cnf" <<CNF
@@ -38,9 +41,8 @@ CNF
 # `security import` fails with "MAC verification failed" on an empty one. It is random, lives only in this shell's
 # environment for the openssl calls (never in their arguments), and protects only the temporary file deleted at exit.
 P12PW=$(/usr/bin/openssl rand -hex 16)
-export P12PW
 /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -config "$WORK/openssl.cnf" -keyout "$WORK/key.pem" -out "$WORK/cert.pem"
-/usr/bin/openssl pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -name "$NAME" -out "$WORK/identity.p12" -passout env:P12PW
+P12PW="$P12PW" /usr/bin/openssl pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -name "$NAME" -out "$WORK/identity.p12" -passout env:P12PW
 
 echo "Choose a password for the new keychain (you type it twice):"
 security create-keychain "$KEYCHAIN"

@@ -68,7 +68,6 @@ bool matches(const Peer &peer, const QString &referencePath, bool requireHardene
     Ref<SecStaticCodeRef> reference;
     Ref<SecRequirementRef> requirement;
     if (!requirementOf(referencePath, reference, requirement, error)) return false;
-    OSStatus status = errSecSuccess;
 
     Ref<CFDataRef> token{CFDataCreate(nullptr, reinterpret_cast<const UInt8 *>(peer.auditToken.constData()), peer.auditToken.size())};
     const void *keys[] = {kSecGuestAttributeAudit};
@@ -76,7 +75,7 @@ bool matches(const Peer &peer, const QString &referencePath, bool requireHardene
     Ref<CFDictionaryRef> attributes{
         CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks)};
     Ref<SecCodeRef> code;
-    status = SecCodeCopyGuestWithAttributes(nullptr, attributes.value, kSecCSDefaultFlags, &code.value);
+    OSStatus status = SecCodeCopyGuestWithAttributes(nullptr, attributes.value, kSecCSDefaultFlags, &code.value);
     if (status != errSecSuccess) return fail(error, QStringLiteral("cannot identify the connecting process"), status);
     status = SecCodeCheckValidity(code.value, kSecCSDefaultFlags, requirement.value);
     if (status != errSecSuccess) return fail(error, QStringLiteral("the connecting program is not the paired worker"), status);
@@ -102,7 +101,7 @@ QString designatedRequirement(const QString &path, QString *error)
     Ref<CFStringRef> text;
     const OSStatus status = SecRequirementCopyString(requirement.value, kSecCSDefaultFlags, &text.value);
     if (status != errSecSuccess || !text.value) {
-        fail(error, QStringLiteral("cannot print the requirement of %1").arg(path), status);
+        fail(error, QStringLiteral("cannot print the requirement of %1").arg(path), status != errSecSuccess ? status : errSecCSReqFailed);
         return {};
     }
     return QString::fromCFString(text.value);
