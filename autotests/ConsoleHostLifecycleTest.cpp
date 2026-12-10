@@ -90,6 +90,15 @@ QByteArray foreignVersionHello(int delta = 11)
 }
 }
 
+// The session-end record among the records a host handed to its connections, or an empty object.
+QJsonObject sessionEndOf(const QList<QJsonObject> &records)
+{
+    for (const QJsonObject &record : records) {
+        if (record.value(QStringLiteral("type")).toString() == QStringLiteral("session-end")) return record;
+    }
+    return {};
+}
+
 class ConsoleHostLifecycleTest : public QObject
 {
     Q_OBJECT
@@ -572,6 +581,83 @@ private Q_SLOTS:
         Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
         QTRY_COMPARE(refused.size(), 1);
         QCOMPARE(refused.first(), quint32(ERRINFO_SERVER_DENIED_CONNECTION));
+    }
+
+    // 2b: a worker that reports a missing permission gets the waiting client refused with that reason, not "cannot be captured".
+    void aMissingPermissionRefusesTheClientWithItsReason()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setWorkerReadyLimit(60000); // the ready deadline must not be what refuses this client
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        QList<QJsonObject> sent;
+        host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+        host.setSeatSessions({user(QStringLiteral("3"), Me)});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        Q_EMIT host.m_endpoint.permissionMissing(QStringLiteral("screen-recording"));
+        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000);
+        QCOMPARE(refused.first(), quint32(ERRINFO_SERVER_DENIED_CONNECTION));
+        const QJsonObject end = sessionEndOf(sent);
+        QCOMPARE(end.value(QStringLiteral("reason")).toString(), QStringLiteral("permission-missing"));
+        const QString text = end.value(QStringLiteral("message")).toString();
+        QVERIFY2(text.contains(QStringLiteral("Screen & System Audio Recording")), qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("System Settings")), qPrintable(text));
+    }
+
+    // 2b: every refusal sends session-end{reason, message} before the ERRINFO close, so the client can show the reason.
+    void aRefusalSendsSessionEndBeforeTheClose()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setWorkerReadyLimit(50); // no worker becomes ready: the deadline refuses the client
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QStringList order;
+        QJsonObject sessionEnd;
+        host.setRefuse([&order](RdpConnection *, quint32) { order << QStringLiteral("close"); });
+        host.m_recordSent = [&](RdpConnection *, const QJsonObject &record) {
+            if (record.value(QStringLiteral("type")).toString() == QStringLiteral("session-end")) {
+                sessionEnd = record;
+                order << QStringLiteral("session-end");
+            }
+        };
+        host.setSeatSessions({user(QStringLiteral("3"), Me)});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE_WITH_TIMEOUT(order, QStringList({QStringLiteral("session-end"), QStringLiteral("close")}), 3000); // the close waits 250 ms
+        QCOMPARE(sessionEnd.value(QStringLiteral("reason")).toString(), QStringLiteral("unavailable"));
+        QCOMPARE(sessionEnd.value(QStringLiteral("errorInfo")).toInteger(), qint64(ERRINFO_SERVER_DENIED_CONNECTION));
+        QVERIFY(!sessionEnd.value(QStringLiteral("message")).toString().isEmpty());
+    }
+
+    // 2b: the owner-only refusal (ERRINFO 0x9, which a client reads as "wrong password") carries its own reason too.
+    void aNotOwnerRefusalCarriesItsReasonToo()
+    {
+        Server server;
+        ConsoleHostController host(&server, {}, {});
+        host.setOwnerOnly(true);
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return 1001; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        QList<QJsonObject> sent;
+        host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+        RdpConnection nobodySignedIn(&server, -1);
+        host.addClient(&nobodySignedIn);
+        Q_EMIT nobodySignedIn.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000);
+        QCOMPARE(refused.first(), quint32(ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES));
+        const QJsonObject end = sessionEndOf(sent);
+        QCOMPARE(end.value(QStringLiteral("reason")).toString(), QStringLiteral("not-owner"));
+        QCOMPARE(end.value(QStringLiteral("errorInfo")).toInteger(), qint64(ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES));
+        QVERIFY(!end.value(QStringLiteral("message")).toString().isEmpty());
     }
 
     void theNextClientGetsTheWholeReadyLimit()

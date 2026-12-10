@@ -262,6 +262,9 @@ private:
     QString refusalMessage(bool seatChanged) const;
     void armReadyDeadline();
     void workerReadyDeadlineElapsed();
+    void workerPermissionMissing(const QString &detail);
+    void refuseWaitingClients(const QString &message, const QString &code);
+    void sendRefusalRecord(RdpConnection *connection, const QJsonObject &record);
     void setWorkerActive(bool active);
     void removeClient(RdpConnection *connection, ConsoleControl::Id id = 0);
     void addClient(RdpConnection *connection);
@@ -371,6 +374,8 @@ private:
     bool m_ownerOnly = false;
     HostFeatures m_features;
     QTimer m_readyDeadline;
+    QString m_workerRefusal;     // why the waiting clients are refused instead of "cannot be captured" (a worker-reported permission)
+    QString m_workerRefusalCode;
     /** OPT-058: whether camera/microphone can start (a ready logged-in desktop); the last state pushed. */
     bool deviceSessionAvailable() const;
     void publishDeviceAvailability();

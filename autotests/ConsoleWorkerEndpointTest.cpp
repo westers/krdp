@@ -29,6 +29,7 @@ private Q_SLOTS:
     void clipboardIdsAreEndpointWideAndForgottenWithTheWorker();
     void clipboardRecordBeforeReadyFailsTheWorker();
     void encoderFailureIsReportedBeforeTheWorkerIsDropped();
+    void aMissingPermissionIsReportedBeforeTheWorkerIsDropped();
     void aWorkerThatSendsInputIsRejected();
     void clipboardImagesCrossWithTheirKindAndLimits();
     void clipboardHtmlCrossesWithItsKindAndLimits();
@@ -642,6 +643,25 @@ void ConsoleWorkerEndpointTest::encoderFailureIsReportedBeforeTheWorkerIsDropped
         if (tagged) QCOMPARE(reasons, QStringList{QStringLiteral("av1 encoder stopped")});
         QVERIFY(!w.endpoint.ready());
     }
+}
+
+// 2b: an Error record tagged permission-missing says what macOS refused, before the worker is dropped.
+void ConsoleWorkerEndpointTest::aMissingPermissionIsReportedBeforeTheWorkerIsDropped()
+{
+    ClipboardWorker w;
+    w.start(true);
+    QVERIFY(w.ok);
+    QStringList order;
+    QStringList details;
+    connect(&w.endpoint, &ConsoleWorkerEndpoint::permissionMissing, this, [&](const QString &detail) { order << QStringLiteral("permission"); details << detail; });
+    connect(&w.endpoint, &ConsoleWorkerEndpoint::encoderFailed, this, [&](const QString &) { order << QStringLiteral("encoder"); });
+    connect(&w.endpoint, &ConsoleWorkerEndpoint::protocolError, this, [&](const QString &) { order << QStringLiteral("error"); });
+    w.worker.write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, QByteArrayLiteral("permission-missing: screen-recording,accessibility")));
+    w.worker.flush();
+    QTRY_VERIFY(order.contains(QStringLiteral("error")));
+    QCOMPARE(order, QStringList({QStringLiteral("permission"), QStringLiteral("error")}));
+    QCOMPARE(details, QStringList{QStringLiteral("screen-recording,accessibility")});
+    QVERIFY(!w.endpoint.ready());
 }
 
 // OPT-084 (wire 24): the worker never sends Input (only receives it); one that does is a protocol error, not an ignored record.

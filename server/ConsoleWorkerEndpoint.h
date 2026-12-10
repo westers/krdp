@@ -236,6 +236,8 @@ Q_SIGNALS:
      * emitted just before protocolError(), so the owner can tell the client why (KRDPCTL `session-end`, reason `encoder-failed`).
      */
     void encoderFailed(const QString &reason);
+    /** The worker is missing an operating-system permission (an Error record tagged ConsoleWorkerWire::PermissionMissingError): emitted just before protocolError(). */
+    void permissionMissing(const QString &detail);
     void protocolError(const QString &message);
     /** The worker speaks another paired wire version; always followed by protocolError. */
     void versionMismatch(quint16 workerVersion);

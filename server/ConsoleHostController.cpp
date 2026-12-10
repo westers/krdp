@@ -667,6 +667,7 @@ ConsoleHostController::ConsoleHostController(Server *server, WorkerLauncher laun
             sendRecord(client->connection, LayoutControl::sessionEndRecord(u"encoder-failed"_s, 0, u"The video encoder failed and could not be restarted."_s));
         }
     });
+    connect(&m_endpoint, &ConsoleWorkerEndpoint::permissionMissing, this, &ConsoleHostController::workerPermissionMissing);
     connect(&m_endpoint, &ConsoleWorkerEndpoint::protocolError, this, [this](const QString &message) {
         qWarning().noquote() << "Console worker protocol error:" << message;
         setWorkerActive(false);
@@ -865,6 +866,29 @@ void ConsoleHostController::workerReadyDeadlineElapsed()
     if (m_inputEnabled) {
         return;
     }
+    if (!m_workerRefusal.isEmpty()) {
+        refuseWaitingClients(m_workerRefusal, m_workerRefusalCode);
+    } else {
+        refuseWaitingClients(u"the screen of this computer cannot be captured right now"_s, u"unavailable"_s);
+    }
+}
+
+void ConsoleHostController::workerPermissionMissing(const QString &detail)
+{
+    QStringList names;
+    for (const QString &token : detail.split(u',', Qt::SkipEmptyParts)) {
+        const QString trimmed = token.trimmed();
+        if (trimmed == u"screen-recording") names << u"Screen & System Audio Recording"_s;
+        else if (trimmed == u"accessibility") names << u"Accessibility"_s;
+    }
+    if (names.isEmpty()) names << u"the permissions it needs"_s;
+    m_workerRefusalCode = u"permission-missing"_s;
+    m_workerRefusal = u"this computer has not given Farside permission for %1: open System Settings > Privacy & Security and switch Farside Worker on"_s.arg(names.join(u" and "_s));
+    refuseWaitingClients(m_workerRefusal, m_workerRefusalCode);
+}
+
+void ConsoleHostController::refuseWaitingClients(const QString &message, const QString &code)
+{
     QList<ConsoleControl::Id> waiting;
     for (const auto &client : m_clients) {
         if (m_control.admitted(client->id)) {
@@ -872,8 +896,16 @@ void ConsoleHostController::workerReadyDeadlineElapsed()
         }
     }
     for (const auto id : waiting) {
-        evictClient(id, u"the screen of this computer cannot be captured right now"_s, ERRINFO_SERVER_DENIED_CONNECTION, u"unavailable"_s);
+        evictClient(id, message, ERRINFO_SERVER_DENIED_CONNECTION, code);
     }
+}
+
+/** A refusal's reason for an own client. The same guard as the requestError record (a stock client has no control channel and
+ *  must not make sendControlRecord warn on every refusal); the test seam sees the record either way, and is empty on a real host. */
+void ConsoleHostController::sendRefusalRecord(RdpConnection *connection, const QJsonObject &record)
+{
+    if (m_recordSent) m_recordSent(connection, record);
+    if (connection->hasControlChannel()) connection->sendControlRecord(record);
 }
 
 void ConsoleHostController::evictClient(ConsoleControl::Id id, const QString &message, quint32 errorInfo, const QString &code)
@@ -889,12 +921,13 @@ void ConsoleHostController::evictClient(ConsoleControl::Id id, const QString &me
             // Own client only: a readable reason in its UI. Never required.
             connection->sendControlRecord(BrokerControlRecords::requestError(u"console"_s, code, message));
         }
-        // The standard path every RDP client understands: disconnect with an
-        // ERRINFO reason. Queued: Server deletes the
-        // connection when it closes; never inside its own emission or our loops.
-        QMetaObject::invokeMethod(this, [this, connection, errorInfo] {
+        // 2b (D6): the reason the client keeps and shows (it ignores requestError without a request). Sent before the close.
+        sendRefusalRecord(connection, LayoutControl::sessionEndRecord(code, errorInfo, message));
+        // The standard path every RDP client understands: disconnect with an ERRINFO reason. Queued and 250 ms late so the
+        // session-end record is flushed first (the close ends the connection); never inside its own emission or our loops.
+        QTimer::singleShot(250, this, [this, connection, errorInfo] {
             if (connection && m_refuse) m_refuse(connection, errorInfo);
-        }, Qt::QueuedConnection);
+        });
     }
     removeClient(connection.data(), id);
 }
@@ -1044,6 +1077,8 @@ void ConsoleHostController::setWorkerActive(bool active)
     m_inputEnabled = active;
     if (active) {
         m_readyDeadline.stop();
+        m_workerRefusal.clear();
+        m_workerRefusalCode.clear();
     } else {
         armReadyDeadline();
     }

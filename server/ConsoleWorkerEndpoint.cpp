@@ -667,6 +667,12 @@ bool ConsoleWorkerEndpoint::processRecords()
                 Q_EMIT encoderFailed(detail.trimmed());
                 if (!m_worker) return false; // a listener closed or replaced the worker
             }
+            if (reason.startsWith(ConsoleWorkerWire::PermissionMissingError)) {
+                QString detail = reason.mid(ConsoleWorkerWire::PermissionMissingError.size());
+                if (detail.startsWith(QLatin1Char(':'))) detail.remove(0, 1);
+                Q_EMIT permissionMissing(detail.trimmed());
+                if (!m_worker) return false;
+            }
             const QString context = m_ready ? QStringLiteral("worker capture failed")
                                            : QStringLiteral("worker failed before confirming capture");
             fail(reason.isEmpty() ? context : QStringLiteral("%1: %2").arg(context, reason));

@@ -105,6 +105,10 @@ namespace KRdp::ConsoleWorkerWire
 constexpr quint16 ProtocolVersion = 24;
 /// Prefix of an Error record's payload when the capture session ended because its encoder kept failing (the rest is the encoder's own reason).
 inline constexpr QLatin1StringView EncoderFailedError{"encoder-failed"};
+/// Prefix of an Error record's payload when the worker lacks a permission of its operating system (macOS Screen Recording or
+/// Accessibility). The rest is ": " and a comma-separated list of what is missing ("screen-recording,accessibility"). The wire
+/// version does not change: a broker that does not know the prefix treats the record as any other worker failure.
+inline constexpr QLatin1StringView PermissionMissingError{"permission-missing"};
 constexpr quint32 MaxRecordBytes = 64 * 1024 * 1024;
 constexpr int MaxFrameDimension = 16384;
 /// The console launcher passes the per-launch broker socket path here, not in argv (AUD-C-9).
