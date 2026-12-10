@@ -67,7 +67,7 @@ void SessionGuard::applyWake(bool enabled)
         else qWarning() << "Display wake: macOS refused to keep the display awake";
     }
     m_rewakeLogged = false;
-    m_rewake.start();
+    if (!m_rewake.isActive()) m_rewake.start(); // restarting would starve the re-wake of a policy repeated often
 }
 
 void SessionGuard::rewake()

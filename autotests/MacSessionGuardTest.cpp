@@ -83,6 +83,18 @@ private Q_SLOTS:
         QCOMPARE(rig.power->calls.count(u"wake"_s), wakes); // an awake display is left alone
     }
 
+    void aPolicyRepeatedFasterThanTheRewakeDoesNotStarveIt()
+    {
+        Rig rig; // rewakeMs 40
+        rig.guard->setViewerPolicy(true, true);
+        rig.power->asleep = true;
+        for (int i = 0; i < 20; ++i) { // the same policy every 10 ms for 200 ms
+            QTest::qWait(10);
+            rig.guard->setViewerPolicy(true, true);
+        }
+        QVERIFY(rig.power->calls.count(u"wake"_s) >= 2);
+    }
+
     void noWakeCallsAfterTheViewerLeft()
     {
         Rig rig;
