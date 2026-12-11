@@ -3,6 +3,7 @@
 #include <QTest>
 
 #include "LoginWindowProbeGuard.h"
+#include "LoginWindowProbeKeys.h"
 
 using namespace KRdp;
 
@@ -52,6 +53,63 @@ private Q_SLOTS:
         QFETCH(uint, owner);
         QFETCH(bool, expected);
         QCOMPARE(mayPostAtLoginWindow(user, uid, statOk, owner), expected);
+    }
+    void variantNamesAreExactlyTheFiveCurrentOnes()
+    {
+        int count = 0;
+        const char *const *variants = loginWindowTypeVariants(&count);
+        QStringList names;
+        for (int i = 0; i < count; ++i) names << QLatin1String(variants[i]);
+        QCOMPARE(names, (QStringList{QStringLiteral("null"), QStringLiteral("combined"), QStringLiteral("pid"), QStringLiteral("iohid"), QStringLiteral("vhid")}));
+        for (const QString &name : names) QVERIFY(isLoginWindowTypeVariant(name));
+        for (const char *dropped : {"hid", "private", "session", "", "NULL", "vhid ", "type"}) QVERIFY2(!isLoginWindowTypeVariant(QLatin1String(dropped)), dropped);
+    }
+
+    void aBootReportIsEightBytesWithTheKeyInByteTwo_data()
+    {
+        QTest::addColumn<quint8>("usage");
+        QTest::newRow("f") << UsbUsage::F;
+        QTest::newRow("s") << UsbUsage::S;
+        QTest::newRow("d") << UsbUsage::D;
+        QTest::newRow("delete") << UsbUsage::Delete;
+    }
+    void aBootReportIsEightBytesWithTheKeyInByteTwo()
+    {
+        QFETCH(quint8, usage);
+        const QByteArray report = bootKeyboardReport(usage);
+        QCOMPARE(report.size(), 8);
+        QCOMPARE(quint8(report[0]), quint8(0)); // no modifier, ever
+        QCOMPARE(quint8(report[1]), quint8(0));
+        QCOMPARE(quint8(report[2]), usage);
+        for (int i = 3; i < 8; ++i) QCOMPARE(quint8(report[i]), quint8(0));
+    }
+
+    void theReleaseReportIsAllZero()
+    {
+        QCOMPARE(bootKeyboardReleaseReport(), QByteArray(8, '\0'));
+    }
+
+    void theUsagesAreTheLettersAndDeleteOnly()
+    {
+        QCOMPARE(UsbUsage::F, quint8(0x09));
+        QCOMPARE(UsbUsage::S, quint8(0x16));
+        QCOMPARE(UsbUsage::D, quint8(0x07));
+        QCOMPARE(UsbUsage::Delete, quint8(0x2A));
+        // Never Enter (0x28), Escape (0x29), Tab (0x2B), Return (0x58 keypad Enter) or a modifier (0xE0..0xE7).
+        for (quint8 usage : {UsbUsage::F, UsbUsage::S, UsbUsage::D, UsbUsage::Delete}) {
+            QVERIFY(usage != 0x28 && usage != 0x29 && usage != 0x2B && usage != 0x58);
+            QVERIFY(usage < 0xE0);
+        }
+    }
+
+    void theDescriptorIsAWellFormedBootKeyboard()
+    {
+        const QByteArray descriptor = bootKeyboardReportDescriptor();
+        QVERIFY(descriptor.startsWith(QByteArray::fromHex("05010906A101")));
+        QVERIFY(descriptor.endsWith(QByteArray::fromHex("C0")));
+        QCOMPARE(descriptor.count(char(0xA1)), 1); // one collection ...
+        QCOMPARE(descriptor.count(char(0xC0)), 1); // ... one end
+        QVERIFY(descriptor.contains(QByteArray::fromHex("750195088102950175088101"))); // 8 modifier bits, then the reserved byte
     }
 };
 
