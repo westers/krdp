@@ -10,9 +10,14 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
 #include <security/pam_appl.h>
+#include <signal.h>
+#include <spawn.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -44,12 +49,18 @@ namespace KRdp
 namespace
 {
 const QString LogDirectory = QStringLiteral("/var/log/farside-lwprobe");
-constexpr int MaxCaptureFiles = 5;
+constexpr int MaxCaptureFiles = 16; // four type variants x three captures
+constexpr int DefaultStartDelaySeconds = 10;
+constexpr int ChildTimeoutSeconds = 45;
+
+/** Set only in a type-child process: every line it logs then carries "variant=<v>", and its capture files name it. */
+QString g_variant;
 
 /** One line: "ISO-time name key=value ...", flushed at once (launchd sends stdout to the log file). */
 void say(const char *name, const QString &keyValues)
 {
-    const QByteArray line = QDateTime::currentDateTime().toString(Qt::ISODateWithMs).toUtf8() + ' ' + name + ' ' + keyValues.toUtf8() + '\n';
+    const QString tagged = g_variant.isEmpty() ? keyValues : QStringLiteral("variant=%1 ").arg(g_variant) + keyValues;
+    const QByteArray line = QDateTime::currentDateTime().toString(Qt::ISODateWithMs).toUtf8() + ' ' + name + ' ' + tagged.toUtf8() + '\n';
     std::fwrite(line.constData(), 1, size_t(line.size()), stdout);
     std::fflush(stdout);
 }
@@ -245,7 +256,7 @@ void trimCaptureFiles(const QDir &directory)
     }
 }
 
-Shot convertAndSave(CVPixelBufferRef image, bool save)
+Shot convertAndSave(CVPixelBufferRef image, bool save, const QString &label)
 {
     Shot shot;
     if (CVPixelBufferGetPlaneCount(image) != 2) {
@@ -280,7 +291,10 @@ Shot convertAndSave(CVPixelBufferRef image, bool save)
     if (save) {
         const QDir directory(LogDirectory);
         trimCaptureFiles(directory);
-        const QString path = directory.filePath(QStringLiteral("capture-%1.png").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMddTHHmmss.zzz"))));
+        const QString time = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMddTHHmmss.zzz"));
+        const QString name = g_variant.isEmpty() ? QStringLiteral("capture-%1-%2.png").arg(time, label)
+                                                 : QStringLiteral("capture-%1-%2-%3.png").arg(time, g_variant, label);
+        const QString path = directory.filePath(name);
         if (picture.save(path, "PNG")) {
             QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
             shot.path = path;
@@ -303,7 +317,7 @@ Shot captureOnce(const QString &label)
         [&](CVPixelBufferRef image, const FrameSource::Geometry &) {
             if (finished) return;
             finished = true;
-            shot = convertAndSave(image, true);
+            shot = convertAndSave(image, true, label);
             loop.quit();
         },
         [&](const FrameSource::Failure &failure) {
@@ -380,29 +394,233 @@ int runSleepWake(const QStringList &rest)
 }
 
 // ---- type --------------------------------------------------------------------------------------------------------------
+//
+// `type [delaySeconds]` is a PARENT: until its delay ends it makes no CoreGraphics, Carbon, Qt GUI or ScreenCaptureKit call (a
+// process that touches the window server before the login session is on the console gets a dead event source, and the first
+// CGEventCreate then deadlocks inside SkyLight). It then runs one watched CHILD per event path, `type-child <variant>`.
 
-void post(EventPoster &poster, const PlannedEvent &event, const char *what)
+const char *const TypeVariants[] = {"hid", "null", "private", "session"};
+
+bool isTypeVariant(const QString &name)
 {
-    poster.post(event); // the poster returns nothing: macOS discards the event silently without Accessibility
+    for (const char *variant : TypeVariants) {
+        if (name == QLatin1String(variant)) return true;
+    }
+    return false;
+}
+
+/** Clamped 0..120; \a rest[0] when it is a number, else the default. */
+int startDelaySeconds(const QStringList &rest)
+{
+    bool ok = false;
+    const int value = rest.value(0).toInt(&ok);
+    return std::clamp(ok ? value : DefaultStartDelaySeconds, 0, 120);
+}
+
+/** Absolute path of this executable (plain dyld call, no Qt application needed). */
+QString selfPath()
+{
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    QByteArray buffer(int(size), '\0');
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0) return {};
+    return QString::fromLocal8Bit(buffer.constData());
+}
+
+/** Spawns `<self> --lw-probe type-child <variant>`, waits at most ChildTimeoutSeconds, kills it when it hangs. Returns the exit code, -1 hung. */
+int runWatchedChild(const QString &self, const char *variant)
+{
+    const QByteArray exe = self.toLocal8Bit();
+    char *args[] = {const_cast<char *>(exe.constData()), const_cast<char *>("--lw-probe"), const_cast<char *>("type-child"), const_cast<char *>(variant), nullptr};
+    pid_t pid = 0;
+    say("type", QStringLiteral("variant=%1 spawning child").arg(QLatin1String(variant)));
+    const int spawned = ::posix_spawn(&pid, exe.constData(), nullptr, nullptr, args, *_NSGetEnviron());
+    if (spawned != 0) {
+        say("type", QStringLiteral("variant=%1 result=spawn-failed errno=%2").arg(QLatin1String(variant)).arg(spawned));
+        return 1;
+    }
+    int status = 0;
+    for (int waited = 0; waited < ChildTimeoutSeconds * 10; ++waited) {
+        const pid_t done = ::waitpid(pid, &status, WNOHANG);
+        if (done == pid) {
+            if (WIFEXITED(status)) {
+                say("type", QStringLiteral("variant=%1 result=exit rc=%2").arg(QLatin1String(variant)).arg(WEXITSTATUS(status)));
+                return WEXITSTATUS(status);
+            }
+            say("type", QStringLiteral("variant=%1 result=signal sig=%2").arg(QLatin1String(variant)).arg(WTERMSIG(status)));
+            return 1;
+        }
+        if (done < 0 && errno != EINTR) {
+            say("type", QStringLiteral("variant=%1 result=wait-failed errno=%2").arg(QLatin1String(variant)).arg(errno));
+            return 1;
+        }
+        ::usleep(100 * 1000);
+    }
+    say("type", QStringLiteral("variant=%1 result=hung killed=1").arg(QLatin1String(variant)));
+    ::kill(pid, SIGKILL);
+    for (int reaped = 0; reaped < 50 && ::waitpid(pid, &status, WNOHANG) == 0; ++reaped) ::usleep(100 * 1000);
+    return -1;
+}
+
+/** The parent. Called after the first guard; calls nothing from CoreGraphics/Carbon/Qt GUI/ScreenCaptureKit. */
+int runTypeParent(const QStringList &rest)
+{
+    const int delay = startDelaySeconds(rest);
+    say("type", QStringLiteral("parent waiting %1 s before any window-server call").arg(delay));
+    if (delay > 0) ::sleep(uint(delay));
+    if (!postingAllowed("after-delay")) {
+        say("type", QStringLiteral("refused: a user is signed in"));
+        return 3;
+    }
+    const QString self = selfPath();
+    if (self.isEmpty()) {
+        say("type", QStringLiteral("cannot find the executable path"));
+        return 1;
+    }
+    bool anyOk = false;
+    bool first = true;
+    for (const char *variant : TypeVariants) {
+        if (!first) ::sleep(3);
+        first = false;
+        if (!postingAllowed("before-child")) {
+            say("type", QStringLiteral("aborted: a user signed in"));
+            return 3;
+        }
+        if (runWatchedChild(self, variant) == 0) anyOk = true;
+    }
+    return anyOk ? 0 : 1;
+}
+
+/** One way of posting: pointer move and key down/up. Logs a stage line before the first potentially blocking step. */
+class Sender
+{
+public:
+    virtual ~Sender() = default;
+    virtual void move(double x, double y) = 0;
+    virtual void key(quint16 code, bool down) = 0;
+};
+
+/** The product poster, unchanged (HID system state source, HID event tap). */
+class ProductSender : public Sender
+{
+public:
+    ProductSender()
+    {
+        say("type", QStringLiteral("stage=poster-create"));
+        m_poster = makeCGEventPoster();
+    }
+    void move(double x, double y) override
+    {
+        PlannedEvent event;
+        event.kind = PlannedEvent::Kind::MouseMove;
+        event.point = QPointF(x, y);
+        event.delta = QPointF(x - m_lastX, y - m_lastY);
+        m_lastX = x;
+        m_lastY = y;
+        event.pauseAfterMs = 0;
+        stage();
+        m_poster->post(event);
+    }
+    void key(quint16 code, bool down) override
+    {
+        PlannedEvent event;
+        event.kind = PlannedEvent::Kind::Key;
+        event.keyCode = code;
+        event.down = down;
+        event.pauseAfterMs = 0;
+        stage();
+        m_poster->post(event);
+    }
+    void setOrigin(double x, double y) { m_lastX = x; m_lastY = y; }
+
+private:
+    void stage()
+    {
+        if (m_first) say("type", QStringLiteral("stage=first-post (poster create+post are one call)"));
+        m_first = false;
+    }
+    std::unique_ptr<EventPoster> m_poster;
+    bool m_first = true;
+    double m_lastX = 0, m_lastY = 0;
+};
+
+/** Direct CoreGraphics calls with the given source (nullptr allowed) and tap. */
+class DirectSender : public Sender
+{
+public:
+    DirectSender(bool privateSource, CGEventTapLocation tap)
+        : m_tap(tap)
+    {
+        if (privateSource) {
+            say("type", QStringLiteral("stage=source-create"));
+            m_source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+            say("type", QStringLiteral("stage=source-created source=%1").arg(m_source ? 1 : 0));
+        }
+    }
+    ~DirectSender() override
+    {
+        if (m_source) CFRelease(m_source);
+    }
+    void move(double x, double y) override
+    {
+        const bool first = m_first;
+        m_first = false;
+        if (first) say("type", QStringLiteral("stage=first-event-create"));
+        CGEventRef event = CGEventCreateMouseEvent(m_source, kCGEventMouseMoved, CGPointMake(x, y), kCGMouseButtonLeft);
+        if (first) say("type", QStringLiteral("stage=first-event-created event=%1").arg(event ? 1 : 0));
+        send(event, first);
+    }
+    void key(quint16 code, bool down) override
+    {
+        const bool first = m_first;
+        m_first = false;
+        if (first) say("type", QStringLiteral("stage=first-event-create"));
+        CGEventRef event = CGEventCreateKeyboardEvent(m_source, CGKeyCode(code), down);
+        if (first) say("type", QStringLiteral("stage=first-event-created event=%1").arg(event ? 1 : 0));
+        send(event, first);
+    }
+
+private:
+    void send(CGEventRef event, bool first)
+    {
+        if (!event) return;
+        if (first) say("type", QStringLiteral("stage=first-post"));
+        CGEventPost(m_tap, event);
+        if (first) say("type", QStringLiteral("stage=first-posted"));
+        CFRelease(event);
+    }
+    CGEventSourceRef m_source = nullptr;
+    CGEventTapLocation m_tap;
+    bool m_first = true;
+};
+
+void post(Sender &sender, const char *what, quint16 code, bool down)
+{
+    sender.key(code, down);
     say("type", QStringLiteral("posted %1 secure-input=%2").arg(QLatin1String(what)).arg(IsSecureEventInputEnabled() ? 1 : 0));
+    QThread::msleep(80);
 }
 
-PlannedEvent keyEvent(quint16 code, bool down)
+void postMove(Sender &sender, const char *what, double x, double y)
 {
-    PlannedEvent event;
-    event.kind = PlannedEvent::Kind::Key;
-    event.keyCode = code;
-    event.down = down;
-    event.pauseAfterMs = 80;
-    return event;
+    sender.move(x, y);
+    say("type", QStringLiteral("posted %1 secure-input=%2").arg(QLatin1String(what)).arg(IsSecureEventInputEnabled() ? 1 : 0));
+    QThread::msleep(80);
 }
 
-int runType()
+/** The child: the old runType, with the event path chosen by \a variant (g_variant is already set). */
+int runTypeChild(const QString &variant)
 {
     // The caller already checked the guard; checked again here so this function cannot be reached without it.
     if (!postingAllowed("type-start")) {
         say("type", QStringLiteral("refused: a user is signed in"));
         return 3;
+    }
+    if (CFDictionaryRef session = CGSessionCopyCurrentDictionary()) {
+        say("type", QStringLiteral("session OnConsole=%1 LoginDone=%2").arg(sessionValue(session, kCGSessionOnConsoleKey), sessionValue(session, kCGSessionLoginDoneKey)));
+        CFRelease(session);
+    } else {
+        say("type", QStringLiteral("session=null"));
     }
     say("type", QStringLiteral("secure-input-before=%1").arg(IsSecureEventInputEnabled() ? 1 : 0));
     const Shot first = captureOnce(QStringLiteral("before"));
@@ -411,19 +629,19 @@ int runType()
         say("type", QStringLiteral("aborted: a user signed in"));
         return 3;
     }
-    const std::unique_ptr<EventPoster> poster = makeCGEventPoster();
+    std::unique_ptr<Sender> sender;
+    if (variant == QLatin1String("hid")) sender = std::make_unique<ProductSender>();
+    else if (variant == QLatin1String("null")) sender = std::make_unique<DirectSender>(false, kCGHIDEventTap);
+    else if (variant == QLatin1String("private")) sender = std::make_unique<DirectSender>(true, kCGHIDEventTap);
+    else sender = std::make_unique<DirectSender>(false, kCGSessionEventTap);
+    say("type", QStringLiteral("stage=pointer-query"));
     CGEventRef here = CGEventCreate(nullptr);
-    const CGPoint start = CGEventGetLocation(here);
-    CFRelease(here);
-    PlannedEvent move;
-    move.kind = PlannedEvent::Kind::MouseMove;
-    move.point = QPointF(start.x + 5, start.y + 5);
-    move.delta = QPointF(5, 5);
-    move.pauseAfterMs = 80;
-    post(*poster, move, "pointer +5,+5");
-    move.point = QPointF(start.x, start.y);
-    move.delta = QPointF(-5, -5);
-    post(*poster, move, "pointer back");
+    const CGPoint start = here ? CGEventGetLocation(here) : CGPointMake(0, 0);
+    if (here) CFRelease(here);
+    say("type", QStringLiteral("stage=pointer-queried at=%1,%2").arg(start.x).arg(start.y));
+    if (auto *product = dynamic_cast<ProductSender *>(sender.get())) product->setOrigin(start.x, start.y);
+    postMove(*sender, "pointer +5,+5", start.x + 5, start.y + 5);
+    postMove(*sender, "pointer back", start.x, start.y);
     // The only letters ever typed. Never Return or Enter.
     const struct {
         quint16 code;
@@ -434,24 +652,24 @@ int runType()
         {MacKeymap::Key::ANSI_D, "d"}, // kVK_ANSI_D
     };
     for (const auto &letter : letters) {
-        post(*poster, keyEvent(letter.code, true), letter.letter);
-        post(*poster, keyEvent(letter.code, false), letter.letter);
+        post(*sender, letter.letter, letter.code, true);
+        post(*sender, letter.letter, letter.code, false);
     }
     QThread::msleep(300);
-    const Shot typed = captureOnce(QStringLiteral("after-fsd"));
-    logDifference(QStringLiteral("before-vs-after-fsd"), first, typed);
+    const Shot typed = captureOnce(QStringLiteral("typed"));
+    logDifference(QStringLiteral("before-vs-typed"), first, typed);
     if (!postingAllowed("before-deletes")) {
         say("type", QStringLiteral("aborted: a user signed in"));
         return 3;
     }
     for (int i = 0; i < 3; ++i) {
-        post(*poster, keyEvent(MacKeymap::Key::Delete, true), "Delete"); // kVK_Delete
-        post(*poster, keyEvent(MacKeymap::Key::Delete, false), "Delete");
+        post(*sender, "Delete", MacKeymap::Key::Delete, true); // kVK_Delete
+        post(*sender, "Delete", MacKeymap::Key::Delete, false);
     }
     QThread::msleep(300);
-    const Shot cleared = captureOnce(QStringLiteral("after-delete"));
-    logDifference(QStringLiteral("after-fsd-vs-after-delete"), typed, cleared);
-    logDifference(QStringLiteral("before-vs-after-delete"), first, cleared);
+    const Shot cleared = captureOnce(QStringLiteral("deleted"));
+    logDifference(QStringLiteral("typed-vs-deleted"), typed, cleared);
+    logDifference(QStringLiteral("before-vs-deleted"), first, cleared);
     say("type", QStringLiteral("secure-input-after=%1").arg(IsSecureEventInputEnabled() ? 1 : 0));
     return 0;
 }
@@ -559,17 +777,32 @@ int runLoginWindowProbe(const QByteArray &name, const QStringList &rest)
     ::setrlimit(RLIMIT_CORE, &noCore);
     if (!qEnvironmentVariableIsSet("QT_ENABLE_REGEXP_JIT"))
         qputenv("QT_ENABLE_REGEXP_JIT", "0"); // the hardened runtime forbids the PCRE2 JIT (SIGTRAP at the login window)
-    static const QByteArrayList names = {"env", "displays", "capture", "sleepwake", "type", "encode", "pam"};
+    // "type-child" is spawned only by the "type" parent; the install script does not accept it.
+    static const QByteArrayList names = {"env", "displays", "capture", "sleepwake", "type", "type-child", "encode", "pam"};
     if (!names.contains(name)) {
         say("usage", QStringLiteral("--lw-probe env|displays|capture|sleepwake|type|encode|pam [seconds | account]"));
         return 2;
     }
     // First thing a posting probe does: nothing exists yet (no application, no capture, no event source) when it refuses.
-    if (name == "type") {
+    // The guard uses SCDynamicStore and stat() only: no CoreGraphics, Carbon or Qt GUI call.
+    if (name == "type" || name == "type-child") {
         if (!postingAllowed("dispatch")) {
             say("type", QStringLiteral("refused: a user is signed in"));
             return 3;
         }
+    }
+    if (name == "type") return runTypeParent(rest); // no application, no window-server call before its delay ends
+    if (name == "type-child") {
+        if (!isTypeVariant(rest.value(0))) {
+            say("type", QStringLiteral("usage: --lw-probe type-child hid|null|private|session"));
+            return 2;
+        }
+        g_variant = rest.value(0);
+    }
+    if (name == "capture") {
+        const int delay = startDelaySeconds(rest);
+        say("capture", QStringLiteral("waiting %1 s before any window-server call").arg(delay));
+        if (delay > 0) ::sleep(uint(delay));
     }
     static int argc = 1;
     static char program[] = "farside-worker";
@@ -579,7 +812,7 @@ int runLoginWindowProbe(const QByteArray &name, const QStringList &rest)
     if (name == "displays") return runDisplays(rest);
     if (name == "capture") return runCapture();
     if (name == "sleepwake") return runSleepWake(rest);
-    if (name == "type") return runType();
+    if (name == "type-child") return runTypeChild(g_variant);
     if (name == "encode") return runEncode();
     return runPam(rest);
 }

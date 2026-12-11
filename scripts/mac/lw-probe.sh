@@ -11,7 +11,8 @@
 # Test hook: LWPROBE_TEST_ROOT=<dir> (non-root only; ignored with a warning as root) prefixes every path install/uninstall write,
 # skips root-only steps (chown, launchctl) and the root check, so the test can run both against a temp dir.
 # shellcheck disable=SC2015  # the A && B || C chains below mean "any step failed: report"
-# Probe names: env displays capture sleepwake type encode.   Exit codes: 1 not root or already installed, 2 bad usage/value.
+# Probe names: env displays capture sleepwake type encode (type-child is spawned by type itself and is NOT installable).
+# `type [delaySeconds]` and `capture [delaySeconds]` wait that long (default 10) before any window-server call.   Exit codes: 1 not root or already installed, 2 bad usage/value.
 set -uo pipefail
 
 LABEL="io.github.westers.farside.lwprobe"

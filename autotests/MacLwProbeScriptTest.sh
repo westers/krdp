@@ -60,10 +60,21 @@ has "$scratch/esc.plist" "<string>a&amp;b&lt;c&gt;</string>"
 if "$script" render "$bin" env --source capture >/dev/null 2>&1; then fail "--source was accepted"; fi
 ok
 
+# type takes a numeric start delay; type-child is spawned only by the type parent and is not installable.
+"$script" render "$bin" type 10 >"$scratch/type10.plist" || fail "render type 10 failed"
+lint "$scratch/type10.plist" || fail "render type 10 is not a valid plist"
+has "$scratch/type10.plist" "<string>type</string>"
+has "$scratch/type10.plist" "<string>10</string>"
+lacks "$scratch/type10.plist" "type-child"
+
 # 3. refusals: bad name rc 2, path with a space rc 2, relative path, missing binary, quote in path.
 set +e
 "$script" render "$bin" bogus >/dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] || fail "bad name rc=$rc, want 2"; ok
+"$script" render "$bin" type-child hid >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "type-child rc=$rc, want 2"; ok
+"$script" install "$bin" type-child >/dev/null 2>&1; rc=$?
+[ "$rc" != 0 ] || fail "type-child was installable"; ok
 "$script" render "$bin" >/dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] || fail "missing name rc=$rc, want 2"; ok
 sp="$scratch/with space/bin"
