@@ -11,6 +11,8 @@
 #include <SystemConfiguration/SystemConfiguration.h>
 
 #include <security/pam_appl.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -77,6 +79,7 @@ struct ConsoleUser {
     QString name;
     uint uid = 0;
     uint gid = 0;
+    bool storeReturnedNull = true;
 };
 
 ConsoleUser consoleUser()
@@ -85,12 +88,35 @@ ConsoleUser consoleUser()
     uid_t uid = 0;
     gid_t gid = 0;
     if (CFStringRef name = SCDynamicStoreCopyConsoleUser(nullptr, &uid, &gid)) {
+        result.storeReturnedNull = false;
         result.name = fromCf(name);
         CFRelease(name);
     }
     result.uid = uid;
     result.gid = gid;
     return result;
+}
+
+/** The owner of /dev/console (root at the login window, the user once one is signed in); ok=false when stat failed. */
+bool consoleDeviceOwner(uint *owner)
+{
+    struct stat info{};
+    if (::stat("/dev/console", &info) != 0) return false;
+    *owner = uint(info.st_uid);
+    return true;
+}
+
+/** The posting guard with both signals; logs one line with every input (what the real login window reports). */
+bool postingAllowed(const char *where)
+{
+    const ConsoleUser console = consoleUser();
+    uint owner = 0;
+    const bool statOk = consoleDeviceOwner(&owner);
+    const bool allowed = mayPostAtLoginWindow(console.name, console.uid, statOk, owner);
+    say("guard", QStringLiteral("at=%1 console-user=%2 console-uid=%3 store-null=%4 dev-console-stat-ok=%5 dev-console-owner=%6 allowed=%7")
+                     .arg(QLatin1String(where), console.name.isEmpty() ? QStringLiteral("(empty)") : console.name).arg(console.uid)
+                     .arg(console.storeReturnedNull ? 1 : 0).arg(statOk ? 1 : 0).arg(owner).arg(allowed ? 1 : 0));
+    return allowed;
 }
 
 QString managerName()
@@ -129,6 +155,9 @@ int runEnv(const QStringList &rest)
         say("env", QStringLiteral("uid=%1 euid=%2 HOME=%3 homePath=%4 console-user=%5 console-uid=%6 console-gid=%7")
                        .arg(::getuid()).arg(::geteuid()).arg(text(::getenv("HOME")), QDir::homePath(), console.name.isEmpty() ? QStringLiteral("(empty)") : console.name)
                        .arg(console.uid).arg(console.gid));
+        uint deviceOwner = 0;
+        const bool deviceOk = consoleDeviceOwner(&deviceOwner);
+        say("env", QStringLiteral("store-null=%1 dev-console-stat-ok=%2 dev-console-owner=%3").arg(console.storeReturnedNull ? 1 : 0).arg(deviceOk ? 1 : 0).arg(deviceOwner));
         CFDictionaryRef session = CGSessionCopyCurrentDictionary();
         if (!session) {
             say("env", QStringLiteral("session=null"));
@@ -366,13 +395,17 @@ PlannedEvent keyEvent(quint16 code, bool down)
 int runType()
 {
     // The caller already checked the guard; checked again here so this function cannot be reached without it.
-    const ConsoleUser console = consoleUser();
-    if (!consoleIsLoginWindow(console.name, console.uid)) {
+    if (!postingAllowed("type-start")) {
         say("type", QStringLiteral("refused: a user is signed in"));
         return 3;
     }
     say("type", QStringLiteral("secure-input-before=%1").arg(IsSecureEventInputEnabled() ? 1 : 0));
     const Shot first = captureOnce(QStringLiteral("before"));
+    // The captures took seconds: ask again right before the first post.
+    if (!postingAllowed("before-letters")) {
+        say("type", QStringLiteral("aborted: a user signed in"));
+        return 3;
+    }
     const std::unique_ptr<EventPoster> poster = makeCGEventPoster();
     CGEventRef here = CGEventCreate(nullptr);
     const CGPoint start = CGEventGetLocation(here);
@@ -402,6 +435,10 @@ int runType()
     QThread::msleep(300);
     const Shot typed = captureOnce(QStringLiteral("after-fsd"));
     logDifference(QStringLiteral("before-vs-after-fsd"), first, typed);
+    if (!postingAllowed("before-deletes")) {
+        say("type", QStringLiteral("aborted: a user signed in"));
+        return 3;
+    }
     for (int i = 0; i < 3; ++i) {
         post(*poster, keyEvent(MacKeymap::Key::Delete, true), "Delete"); // kVK_Delete
         post(*poster, keyEvent(MacKeymap::Key::Delete, false), "Delete");
@@ -425,10 +462,10 @@ bool encodeWith(VideoCodec codec, const char *label)
     qint64 bytes = 0;
     QString error;
     if (!encoder.open({QSize(1920, 1080), 30, 80, codec}, [&](const QByteArray &annexB, bool) { ++outputs; bytes += annexB.size(); }, &error)) {
-        say("encode", QStringLiteral("codec=%1 opened=0 hardware=0 error=%2").arg(QLatin1String(label), error));
+        say("encode", QStringLiteral("codec=%1 opened=0 hardware=unknown error=%2").arg(QLatin1String(label), error));
         return false;
     }
-    say("encode", QStringLiteral("codec=%1 opened=1 hardware=1 (the encoder requires hardware)").arg(QLatin1String(label)));
+    say("encode", QStringLiteral("codec=%1 opened=1 hardware=unknown (VtEncoder requires hardware; the session is private)").arg(QLatin1String(label)));
     TestPatternSource source(QSize(1920, 1080));
     int sent = 0;
     bool finished = false;
@@ -450,7 +487,7 @@ bool encodeWith(VideoCodec codec, const char *label)
     source.stop();
     encoder.flush();
     const double seconds = std::max(0.001, double(timer.elapsed()) / 1000.0);
-    say("encode", QStringLiteral("codec=%1 frames-in=%2 outputs=%3 bytes=%4 fps=%5").arg(QLatin1String(label)).arg(sent).arg(outputs).arg(bytes).arg(double(sent) / seconds, 0, 'f', 1));
+    say("encode", QStringLiteral("codec=%1 frames-in=%2 outputs=%3 bytes=%4 fps=%5 frames=test-pattern").arg(QLatin1String(label)).arg(sent).arg(outputs).arg(bytes).arg(double(sent) / seconds, 0, 'f', 1));
     encoder.close();
     return sent >= 30 && outputs > 0;
 }
@@ -513,6 +550,8 @@ int runPam(const QStringList &rest)
 
 int runLoginWindowProbe(const QByteArray &name, const QStringList &rest)
 {
+    const rlimit noCore{0, 0}; // a crash in pam or capture must not write a core
+    ::setrlimit(RLIMIT_CORE, &noCore);
     static const QByteArrayList names = {"env", "displays", "capture", "sleepwake", "type", "encode", "pam"};
     if (!names.contains(name)) {
         say("usage", QStringLiteral("--lw-probe env|displays|capture|sleepwake|type|encode|pam [seconds | account]"));
@@ -520,8 +559,7 @@ int runLoginWindowProbe(const QByteArray &name, const QStringList &rest)
     }
     // First thing a posting probe does: nothing exists yet (no application, no capture, no event source) when it refuses.
     if (name == "type") {
-        const ConsoleUser console = consoleUser();
-        if (!consoleIsLoginWindow(console.name, console.uid)) {
+        if (!postingAllowed("dispatch")) {
             say("type", QStringLiteral("refused: a user is signed in"));
             return 3;
         }
