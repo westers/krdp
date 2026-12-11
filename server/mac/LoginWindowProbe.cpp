@@ -9,22 +9,17 @@
 #include <Carbon/Carbon.h> // TISCopyCurrentKeyboardLayoutInputSource, IsSecureEventInputEnabled
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <IOKit/IOKitLib.h>
-#include <IOKit/hid/IOHIDDeviceKeys.h>
-#include <IOKit/hid/IOHIDUsageTables.h>
 #include <IOKit/hidsystem/IOHIDLib.h>
-#include <IOKit/hidsystem/IOHIDUserDevice.h>
 #include <IOKit/hidsystem/IOLLEvent.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 
 #include <crt_externs.h>
 #include <mach-o/dyld.h>
-#include <mach/mach_time.h>
 #include <security/pam_appl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -41,7 +36,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <memory>
 
 #include "LoginWindowProbeGuard.h"
@@ -58,7 +52,7 @@ namespace KRdp
 namespace
 {
 const QString LogDirectory = QStringLiteral("/var/log/farside-lwprobe");
-constexpr int MaxCaptureFiles = 24; // five type variants x three captures, with room for a stray capture run
+constexpr int MaxCaptureFiles = 12; // three type variants x three captures, with room for a stray capture run
 constexpr int DefaultStartDelaySeconds = 10;
 constexpr int ChildTimeoutSeconds = 45;
 
@@ -407,7 +401,7 @@ int runSleepWake(const QStringList &rest)
 // `type [delaySeconds]` is a PARENT: until its delay ends it makes no CoreGraphics, Carbon, Qt GUI or ScreenCaptureKit call (a
 // process that touches the window server before the login session is on the console gets a dead event source, and the first
 // CGEventCreate then deadlocks inside SkyLight). It then runs one watched CHILD per event path, `type-child <variant>`.
-// Variants (LoginWindowProbeKeys.h): null, combined, pid (CoreGraphics) and iohid, vhid (IOKit, no CoreGraphics event).
+// Variants (LoginWindowProbeKeys.h): iohid (relative pointer), iohid-abs (absolute pointer), null (CoreGraphics control, last).
 
 /** Clamped 0..120; \a rest[0] when it is a number, else the default. */
 int startDelaySeconds(const QStringList &rest)
@@ -505,7 +499,6 @@ public:
     virtual ~Sender() = default;
     /** False (with \a reason) when this path cannot be set up here: the variant is then skipped, logged as unavailable. */
     virtual bool ready(QString *reason) = 0;
-    virtual bool postsPointer() const { return true; }
     virtual void move(double, double) {}
     /** Where the pointer is before the first step (relative devices need it). */
     virtual void setPointerOrigin(double, double) {}
@@ -517,75 +510,27 @@ protected:
     QString m_result = QStringLiteral("n/a");
 };
 
-/** Direct CoreGraphics calls: \a mode null (NULL source), combined (CombinedSessionState source) or pid (NULL source, CGEventPostToPid). */
+/** Direct CoreGraphics calls with a NULL source and the HID tap (the control variant). */
 class DirectSender : public Sender
 {
 public:
-    enum class Mode { Null, Combined, Pid };
-    explicit DirectSender(Mode mode)
-        : m_mode(mode)
-    {
-    }
-    ~DirectSender() override
-    {
-        if (m_source) CFRelease(m_source);
-    }
-    bool ready(QString *reason) override
-    {
-        if (m_mode == Mode::Combined) {
-            say("type", QStringLiteral("stage=source-create kind=combined-session-state"));
-            m_source = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
-            say("type", QStringLiteral("stage=source-created source=%1").arg(m_source ? 1 : 0));
-            if (!m_source) {
-                *reason = QStringLiteral("CGEventSourceCreate(kCGEventSourceStateCombinedSessionState) returned NULL");
-                return false;
-            }
-        } else if (m_mode == Mode::Pid) {
-            const ConsoleUser console = consoleUser();
-            m_pid = loginWindowPid(console.uid);
-            if (m_pid <= 0) {
-                *reason = QStringLiteral("no process named loginwindow owned by uid %1 (the console owner)").arg(console.uid);
-                return false;
-            }
-            say("type", QStringLiteral("target-pid=%1 (loginwindow, uid %2)").arg(m_pid).arg(console.uid));
-        }
-        return true;
-    }
+    bool ready(QString *) override { return true; }
     void move(double x, double y) override
     {
         const bool first = beginEvent();
-        CGEventRef event = CGEventCreateMouseEvent(m_source, kCGEventMouseMoved, CGPointMake(x, y), kCGMouseButtonLeft);
+        CGEventRef event = CGEventCreateMouseEvent(nullptr, kCGEventMouseMoved, CGPointMake(x, y), kCGMouseButtonLeft);
         if (first) say("type", QStringLiteral("stage=first-event-created event=%1").arg(event ? 1 : 0));
         send(event, first);
     }
     void key(quint16 code, bool down) override
     {
         const bool first = beginEvent();
-        CGEventRef event = CGEventCreateKeyboardEvent(m_source, CGKeyCode(code), down);
+        CGEventRef event = CGEventCreateKeyboardEvent(nullptr, CGKeyCode(code), down);
         if (first) say("type", QStringLiteral("stage=first-event-created event=%1").arg(event ? 1 : 0));
         send(event, first);
     }
 
 private:
-    /** The pid of the process named "loginwindow" that belongs to the console owner (root at the login window); every candidate is logged. */
-    static pid_t loginWindowPid(uint consoleUid)
-    {
-        int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
-        size_t size = 0;
-        if (::sysctl(mib, 3, nullptr, &size, nullptr, 0) != 0) return -1;
-        QByteArray buffer(int(size + 64 * sizeof(kinfo_proc)), '\0');
-        size = size_t(buffer.size());
-        if (::sysctl(mib, 3, buffer.data(), &size, nullptr, 0) != 0) return -1;
-        const auto *procs = reinterpret_cast<const kinfo_proc *>(buffer.constData());
-        pid_t found = -1;
-        for (size_t i = 0; i < size / sizeof(kinfo_proc); ++i) {
-            if (std::strcmp(procs[i].kp_proc.p_comm, "loginwindow") != 0) continue;
-            const uint uid = procs[i].kp_eproc.e_ucred.cr_uid;
-            say("type", QStringLiteral("loginwindow-candidate pid=%1 uid=%2 chosen=%3").arg(procs[i].kp_proc.p_pid).arg(uid).arg(found < 0 && uid == consoleUid ? 1 : 0));
-            if (found < 0 && uid == consoleUid) found = procs[i].kp_proc.p_pid;
-        }
-        return found;
-    }
     bool beginEvent()
     {
         const bool first = m_first;
@@ -597,27 +542,33 @@ private:
     {
         if (!event) return;
         if (first) say("type", QStringLiteral("stage=first-post"));
-        if (m_mode == Mode::Pid) CGEventPostToPid(m_pid, event);
-        else CGEventPost(kCGHIDEventTap, event);
+        CGEventPost(kCGHIDEventTap, event);
         if (first) say("type", QStringLiteral("stage=first-posted"));
         CFRelease(event);
     }
-    Mode m_mode;
-    CGEventSourceRef m_source = nullptr;
-    pid_t m_pid = -1;
     bool m_first = true;
 };
 
 // IOHIDPostEvent is deprecated since macOS 11 (the probe wants to know whether it still works at the login window).
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-/** IOHIDPostEvent through an IOHIDSystem connection of type kIOHIDParamConnectType. No pointer step. */
+/**
+ * IOHIDPostEvent through an IOHIDSystem connection of type kIOHIDParamConnectType (1: confirmed by the live open at the login
+ * window). Keys: NX_KEYDOWN/NX_KEYUP. Pointer, checked against IOHIDLib.h and IOLLEvent.h (NX_MOUSEMOVED 5, NXEventData.mouseMove
+ * {dx, dy}, kIOHIDSetCursorPosition 2, kIOHIDSetRelativeCursorPosition 4):
+ *  - Relative: NX_MOUSEMOVED with dx/dy in the event data, location = the current position, options 0.
+ *  - Absolute: NX_MOUSEMOVED with dx = dy = 0, location = the wanted position, options kIOHIDSetCursorPosition.
+ * Never a button event.
+ */
 class IohidSender : public Sender
 {
 public:
-    // IOHIDPostEvent, IOLLEvent.h (NX_KEYDOWN 10, NX_KEYUP 11, NXEventData.key) and the IOHIDSystem class name are in the SDK; the
-    // connect type constant (kIOHIDParamConnectType, 1 in IOHIDShared.h of earlier SDKs) is not, so it is declared here.
+    enum class Pointer { Relative, Absolute };
     static constexpr uint32_t ParamConnectType = 1;
+    explicit IohidSender(Pointer pointer)
+        : m_pointer(pointer)
+    {
+    }
     ~IohidSender() override
     {
         if (m_connect != IO_OBJECT_NULL) IOServiceClose(m_connect);
@@ -641,7 +592,30 @@ public:
         }
         return true;
     }
-    bool postsPointer() const override { return false; }
+    void setPointerOrigin(double x, double y) override
+    {
+        m_lastX = x;
+        m_lastY = y;
+    }
+    void move(double x, double y) override
+    {
+        NXEventData data{};
+        IOGPoint where{SInt16(m_lastX), SInt16(m_lastY)};
+        IOOptionBits options = 0;
+        if (m_pointer == Pointer::Relative) {
+            data.mouseMove.dx = SInt32(x - m_lastX);
+            data.mouseMove.dy = SInt32(y - m_lastY);
+        } else {
+            where = IOGPoint{SInt16(x), SInt16(y)};
+            options = kIOHIDSetCursorPosition;
+        }
+        m_lastX = x;
+        m_lastY = y;
+        const kern_return_t status = IOHIDPostEvent(m_connect, NX_MOUSEMOVED, where, &data, kNXEventDataVersion, 0, options);
+        m_result = QStringLiteral("IOHIDPostEvent(NX_MOUSEMOVED %1 dx=%2 dy=%3 loc=%4,%5 options=%6)=%7")
+                       .arg(m_pointer == Pointer::Relative ? QStringLiteral("relative") : QStringLiteral("absolute")).arg(data.mouseMove.dx).arg(data.mouseMove.dy)
+                       .arg(where.x).arg(where.y).arg(options).arg(hex(quint32(status)));
+    }
     void key(quint16 code, bool down) override
     {
         NXEventData data{};
@@ -657,139 +631,12 @@ public:
     }
 
 private:
+    Pointer m_pointer;
     io_connect_t m_connect = IO_OBJECT_NULL;
-    bool m_first = true;
-};
-#pragma clang diagnostic pop
-
-/** Two virtual USB devices (IOHIDUserDevice): a boot keyboard and a relative 3-button mouse. Reports go out through
- *  IOHIDUserDeviceHandleReportWithTimeStamp. The mouse never sends a button. */
-class VhidSender : public Sender
-{
-public:
-    ~VhidSender() override
-    {
-        destroy(m_keyboard, m_keyboardCancelled, "keyboard");
-        destroy(m_mouse, m_mouseCancelled, "mouse");
-    }
-    bool ready(QString *reason) override
-    {
-        m_keyboard = create(bootKeyboardReportDescriptor(), kHIDUsage_GD_Keyboard, CFSTR("Farside probe keyboard"), 0x5678, "keyboard", m_keyboardCancelled, reason);
-        if (!m_keyboard) return false;
-        // The keyboard is the important part: a mouse that cannot be created only skips the pointer step.
-        QString mouseReason;
-        m_mouse = create(mouseReportDescriptor(), kHIDUsage_GD_Mouse, CFSTR("Farside probe mouse"), 0x5679, "mouse", m_mouseCancelled, &mouseReason);
-        if (!m_mouse) say("type", QStringLiteral("vhid mouse=unavailable reason=%1").arg(mouseReason));
-        say("type", QStringLiteral("stage=vhid-activated waiting 1500 ms before the first report"));
-        QThread::msleep(1500);
-        return true;
-    }
-    bool postsPointer() const override { return m_mouse != nullptr; }
-    void setPointerOrigin(double x, double y) override
-    {
-        m_lastX = x;
-        m_lastY = y;
-    }
-    /** Relative: the delta from the last position goes out as one mouse report (clamped to +-127; the probe only moves +-5). */
-    void move(double x, double y) override
-    {
-        if (!m_mouse) return;
-        const int dx = std::clamp(int(x - m_lastX), -127, 127), dy = std::clamp(int(y - m_lastY), -127, 127);
-        m_lastX += dx;
-        m_lastY += dy;
-        const QByteArray report = mouseReport(qint8(dx), qint8(dy));
-        const IOReturn status = send(m_mouse, report);
-        m_result = QStringLiteral("IOHIDUserDeviceHandleReportWithTimeStamp(mouse)=%1 dx=%2 dy=%3").arg(hex(quint32(status))).arg(dx).arg(dy);
-        say("type", QStringLiteral("mouse-report rc=%1").arg(hex(quint32(status))));
-        if (status != kIOReturnSuccess) {
-            say("type", QStringLiteral("vhid mouse=unavailable reason=report failed %1; no more mouse reports").arg(hex(quint32(status))));
-            destroy(m_mouse, m_mouseCancelled, "mouse"); // m_mouse is null from here: the keyboard goes on
-        }
-    }
-    void key(quint16 code, bool down) override
-    {
-        const quint8 usage = usageFor(code);
-        if (usage == 0) { // never any other key
-            m_result = QStringLiteral("refused-unknown-key");
-            return;
-        }
-        if (m_first) say("type", QStringLiteral("stage=first-post"));
-        const IOReturn status = send(m_keyboard, down ? bootKeyboardReport(usage) : bootKeyboardReleaseReport());
-        if (m_first) say("type", QStringLiteral("stage=first-posted"));
-        m_first = false;
-        m_result = QStringLiteral("IOHIDUserDeviceHandleReportWithTimeStamp=%1 usage=0x%2").arg(hex(quint32(status))).arg(usage, 2, 16, QLatin1Char('0'));
-    }
-
-private:
-    IOHIDUserDeviceRef create(const QByteArray &descriptor, int usage, CFStringRef product, int productId, const char *label, __strong dispatch_semaphore_t &cancelled, QString *reason)
-    {
-        CFMutableDictionaryRef properties = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        CFDataRef descriptorData = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(descriptor.constData()), descriptor.size());
-        CFDictionarySetValue(properties, CFSTR(kIOHIDReportDescriptorKey), descriptorData);
-        CFRelease(descriptorData);
-        setNumber(properties, CFSTR(kIOHIDVendorIDKey), 0x1234);
-        setNumber(properties, CFSTR(kIOHIDProductIDKey), productId);
-        setNumber(properties, CFSTR(kIOHIDPrimaryUsagePageKey), kHIDPage_GenericDesktop);
-        setNumber(properties, CFSTR(kIOHIDPrimaryUsageKey), usage);
-        CFDictionarySetValue(properties, CFSTR(kIOHIDProductKey), product);
-        CFDictionarySetValue(properties, CFSTR(kIOHIDTransportKey), CFSTR("USB"));
-        say("type", QStringLiteral("stage=vhid-create device=%1 descriptor-bytes=%2").arg(QLatin1String(label)).arg(descriptor.size()));
-        IOHIDUserDeviceRef device = IOHIDUserDeviceCreateWithProperties(kCFAllocatorDefault, properties, 0);
-        CFRelease(properties);
-        say("type", QStringLiteral("stage=vhid-created device=%1 created=%2").arg(QLatin1String(label)).arg(device ? 1 : 0));
-        if (!device) {
-            *reason = QStringLiteral("IOHIDUserDeviceCreateWithProperties(%1) returned NULL (no entitlement or no permission)").arg(QLatin1String(label));
-            return nullptr;
-        }
-        m_queue = m_queue ? m_queue : dispatch_queue_create("farside.lwprobe.vhid", DISPATCH_QUEUE_SERIAL);
-        IOHIDUserDeviceSetDispatchQueue(device, m_queue);
-        // The cancel handler is set before Activate (the framework wants it before activation), so Cancel completes it.
-        cancelled = dispatch_semaphore_create(0);
-        dispatch_semaphore_t signal = cancelled;
-        IOHIDUserDeviceSetCancelHandler(device, ^{
-            dispatch_semaphore_signal(signal);
-        });
-        IOHIDUserDeviceActivate(device);
-        return device;
-    }
-    static void destroy(IOHIDUserDeviceRef &device, dispatch_semaphore_t cancelled, const char *label)
-    {
-        if (!device) return;
-        IOHIDUserDeviceCancel(device);
-        const bool done = dispatch_semaphore_wait(cancelled, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0;
-        say("type", QStringLiteral("stage=vhid-destroyed device=%1 cancel-handler=%2").arg(QLatin1String(label)).arg(done ? 1 : 0));
-        CFRelease(device);
-        device = nullptr;
-    }
-    static IOReturn send(IOHIDUserDeviceRef device, const QByteArray &report)
-    {
-        return IOHIDUserDeviceHandleReportWithTimeStamp(device, mach_absolute_time(), reinterpret_cast<const uint8_t *>(report.constData()), report.size());
-    }
-    static void setNumber(CFMutableDictionaryRef dictionary, CFStringRef key, int value)
-    {
-        CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value);
-        CFDictionarySetValue(dictionary, key, number);
-        CFRelease(number);
-    }
-    /** USB usage of the only keys the probe types; 0 for anything else. */
-    static quint8 usageFor(quint16 code)
-    {
-        switch (code) {
-        case MacKeymap::Key::ANSI_F: return UsbUsage::F;
-        case MacKeymap::Key::ANSI_S: return UsbUsage::S;
-        case MacKeymap::Key::ANSI_D: return UsbUsage::D;
-        case MacKeymap::Key::Delete: return UsbUsage::Delete;
-        default: return 0;
-        }
-    }
-    IOHIDUserDeviceRef m_keyboard = nullptr;
-    IOHIDUserDeviceRef m_mouse = nullptr;
-    dispatch_queue_t m_queue = nullptr;
-    dispatch_semaphore_t m_keyboardCancelled = nullptr;
-    dispatch_semaphore_t m_mouseCancelled = nullptr;
     double m_lastX = 0, m_lastY = 0;
     bool m_first = true;
 };
+#pragma clang diagnostic pop
 
 void post(Sender &sender, const char *what, quint16 code, bool down)
 {
@@ -835,11 +682,9 @@ int runTypeChild(const QString &variant)
         return 3;
     }
     std::unique_ptr<Sender> sender;
-    if (variant == QLatin1String("null")) sender = std::make_unique<DirectSender>(DirectSender::Mode::Null);
-    else if (variant == QLatin1String("combined")) sender = std::make_unique<DirectSender>(DirectSender::Mode::Combined);
-    else if (variant == QLatin1String("pid")) sender = std::make_unique<DirectSender>(DirectSender::Mode::Pid);
-    else if (variant == QLatin1String("iohid")) sender = std::make_unique<IohidSender>();
-    else if (variant == QLatin1String("vhid")) sender = std::make_unique<VhidSender>();
+    if (variant == QLatin1String("null")) sender = std::make_unique<DirectSender>();
+    else if (variant == QLatin1String("iohid")) sender = std::make_unique<IohidSender>(IohidSender::Pointer::Relative);
+    else if (variant == QLatin1String("iohid-abs")) sender = std::make_unique<IohidSender>(IohidSender::Pointer::Absolute);
     else {
         say("type", QStringLiteral("refused: unknown variant %1").arg(variant));
         return 2;
@@ -854,18 +699,15 @@ int runTypeChild(const QString &variant)
         say("type", QStringLiteral("aborted: a user signed in"));
         return 3;
     }
-    if (sender->postsPointer()) {
-        say("type", QStringLiteral("stage=pointer-query"));
-        const CGPoint start = pointerLocation();
-        say("type", QStringLiteral("stage=pointer-queried at=%1,%2").arg(start.x).arg(start.y));
-        sender->setPointerOrigin(start.x, start.y);
-        postMove(*sender, "pointer +5,+5", start.x + 5, start.y + 5);
-        const CGPoint after = pointerLocation();
-        say("type", QStringLiteral("pointer-after-step at=%1,%2 moved=%3").arg(after.x).arg(after.y).arg(after.x != start.x || after.y != start.y ? 1 : 0));
-        postMove(*sender, "pointer back", start.x, start.y);
-    } else {
-        say("type", QStringLiteral("pointer-step skipped (no pointer device for this variant)"));
-    }
+    say("type", QStringLiteral("stage=pointer-query"));
+    const CGPoint start = pointerLocation();
+    say("type", QStringLiteral("stage=pointer-queried at=%1,%2").arg(start.x).arg(start.y));
+    sender->setPointerOrigin(start.x, start.y);
+    postMove(*sender, "pointer +5,+5", start.x + 5, start.y + 5);
+    QThread::msleep(300); // the read-back waits for the system to apply the move
+    const CGPoint after = pointerLocation();
+    say("type", QStringLiteral("pointer-after-step at=%1,%2 moved=%3").arg(after.x).arg(after.y).arg(after.x != start.x || after.y != start.y ? 1 : 0));
+    postMove(*sender, "pointer back", start.x, start.y);
     // The only letters ever typed. Never Return or Enter.
     const struct {
         quint16 code;
@@ -1018,7 +860,7 @@ int runLoginWindowProbe(const QByteArray &name, const QStringList &rest)
     if (name == "type") return runTypeParent(rest); // no application, no window-server call before its delay ends
     if (name == "type-child") {
         if (!isLoginWindowTypeVariant(rest.value(0))) {
-            say("type", QStringLiteral("usage: --lw-probe type-child null|combined|pid|iohid|vhid"));
+            say("type", QStringLiteral("usage: --lw-probe type-child iohid|iohid-abs|null"));
             return 2;
         }
         g_variant = rest.value(0);
