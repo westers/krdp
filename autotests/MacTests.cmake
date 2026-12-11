@@ -94,4 +94,5 @@ krdp_mac_test(MacWorkerWakeLockTest LINK KRdpMacWorker KRdpWorkerEndpoint Qt6::G
 krdp_mac_test(MacFileSessionMarkerTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/FileSessionMarker.cpp)
 krdp_mac_test(MacSessionGuardTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/SessionGuard.cpp)
 krdp_mac_test(MacSessionLockStateTest)
+krdp_mac_test(MacLoginWindowProbeGuardTest)
 krdp_mac_test(MacSystemTest LINK KRdpMacSystem)

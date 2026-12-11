@@ -22,6 +22,7 @@
 #include "CGEventPoster.h"
 #include "EncoderSupport.h"
 #include "InputSourceChoice.h"
+#include "LoginWindowProbe.h"
 #include "MacInputEnvironment.h"
 #include "MacWorker.h"
 #include "Permissions.h"
@@ -82,6 +83,11 @@ int main(int argc, char **argv)
 {
     // The Accessibility probe child (a fresh process reads the live grant): before anything else, no application, no display.
     if (KRdp::wantsAccessibilityProbe(argc, argv)) return KRdp::runAccessibilityProbe();
+    if (KRdp::wantsLoginWindowProbe(argc, argv)) { // throwaway (login-window plan A), removed at the end of plan B
+        QStringList rest;
+        for (int i = 3; i < argc; ++i) rest << QString::fromLocal8Bit(argv[i]);
+        return KRdp::runLoginWindowProbe(argv[2], rest);
+    }
     // The worker's memory holds the screen: no core files.
     ::signal(SIGPIPE, SIG_IGN); // a vanished broker is a write error, not a signal death
     const rlimit noCore{0, 0};
