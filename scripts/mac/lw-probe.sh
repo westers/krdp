@@ -5,8 +5,11 @@
 # runs `farside-worker --lw-probe <name> [args]` there. It never starts the product path (no --source), loads nothing itself.
 #   render <build-bin-dir> <name> [args]   prints the plist; no root, nothing written (safe for an agent)
 #   status                                 lists the plist, the log folder and what launchd knows (safe for an agent)
-#   install <build-bin-dir> <name> [args]  STEVE, sudo: writes the plist; the job loads at the next login window
-#   uninstall                              STEVE, sudo: boots the job out and removes the plist (logs stay)
+#   install <build-bin-dir> <name> [args]  STEVE, sudo: copies farside-worker.app to a root-owned folder and writes the plist;
+#                                          the job loads at the next login window and runs the COPY, never the build folder
+#   uninstall                              STEVE, sudo: boots the job out, removes the plist and the copy (logs stay)
+# Test hook: LWPROBE_TEST_ROOT=<dir> (non-root only; ignored with a warning as root) prefixes every path install/uninstall write,
+# skips root-only steps (chown, launchctl) and the root check, so the test can run both against a temp dir.
 # shellcheck disable=SC2015  # the A && B || C chains below mean "any step failed: report"
 # Probe names: env displays capture sleepwake type encode.   Exit codes: 1 not root or already installed, 2 bad usage/value.
 set -uo pipefail
@@ -14,13 +17,21 @@ set -uo pipefail
 LABEL="io.github.westers.farside.lwprobe"
 PLIST="/Library/LaunchAgents/$LABEL.plist"
 LOGDIR="/var/log/farside-lwprobe"
+COPYDIR="/Library/Application Support/Farside/lwprobe"      # fixed constant: root-owned copy of the worker bundle
 NAMES="env displays capture sleepwake type encode"
 WORKER_REL="farside-worker.app/Contents/MacOS/farside-worker"
+
+COPYBIN="$COPYDIR/$WORKER_REL"
+PREFIX="" TESTMODE=0
+if [ -n "${LWPROBE_TEST_ROOT:-}" ]; then
+    if [ "$(id -u)" = 0 ]; then echo "lw-probe: ignoring LWPROBE_TEST_ROOT as root" >&2
+    else PREFIX="${LWPROBE_TEST_ROOT%/}" TESTMODE=1; fi
+fi
 
 die() { echo "lw-probe: $*" >&2; exit "${2:-2}"; }
 xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
-need_root() { [ "$(id -u)" = 0 ] || die "run with sudo" 1; }
+need_root() { [ "$TESTMODE" = 1 ] || [ "$(id -u)" = 0 ] || die "run with sudo" 1; }
 
 # check_args <build-bin-dir> <name> [args...]: sets BIN and NAME, dies with 2 on anything unusual.
 check_args() {
@@ -48,7 +59,7 @@ render() { # <bin> <name> [args]
     <key>LimitLoadToSessionType</key><string>LoginWindow</string>
     <key>ProgramArguments</key>
     <array>
-        <string>$(xml_escape "$1/$WORKER_REL")</string>
+        <string>$(xml_escape "$COPYBIN")</string>
         <string>--lw-probe</string>
         <string>$2</string>
 PL
@@ -69,7 +80,13 @@ PL
 PL
 }
 
-lint() { if [ "$(uname -s)" = Darwin ] && command -v plutil >/dev/null 2>&1; then plutil -lint "$1" >/dev/null; fi; }
+# On macOS a missing plutil is an error, not a silent pass.
+lint() {
+    [ "$(uname -s)" = Darwin ] || return 0
+    command -v plutil >/dev/null 2>&1 || { echo "lw-probe: plutil not found; cannot validate the plist" >&2; return 1; }
+    plutil -lint "$1" >/dev/null
+}
+as_root() { [ "$TESTMODE" = 1 ] || "$@"; }   # chown and friends: only a real root run does them
 
 CMD="${1:-}"
 [ $# -eq 0 ] || shift
@@ -81,25 +98,46 @@ case "$CMD" in
     install)
         need_root
         check_args "$@"
-        [ ! -e "$PLIST" ] || die "$PLIST already exists: run '$0 uninstall' first" 1
-        mkdir -p "$LOGDIR" && chmod 755 "$LOGDIR" && chown root:wheel "$LOGDIR" || die "cannot create $LOGDIR" 1
-        tmp="$PLIST.new.$$"
+        plist="$PREFIX$PLIST" logdir="$PREFIX$LOGDIR" copydir="$PREFIX$COPYDIR"
+        [ ! -e "$plist" ] || die "$plist already exists: run '$0 uninstall' first" 1
+        [ ! -e "$copydir" ] || die "$copydir already exists: run '$0 uninstall' first" 1
+        tmp="$plist.new.$$"
+        mkdir -p "$(dirname "$plist")" "$logdir" || die "cannot create folders" 1
         render "$@" >"$tmp" || { rm -f -- "${tmp:?}"; die "cannot write $tmp" 1; }
-        if ! lint "$tmp"; then rm -f -- "${tmp:?}"; die "the plist failed plutil -lint; nothing installed" 1; fi
-        chown root:wheel "$tmp" && chmod 644 "$tmp" && mv -- "$tmp" "$PLIST" || { rm -f -- "${tmp:?}"; die "cannot install $PLIST" 1; }
-        echo "installed $PLIST (probe '$NAME', log $LOGDIR/$NAME.log)"
+        if ! lint "$tmp"; then rm -f -- "${tmp:?}"; die "the plist failed validation; nothing installed" 1; fi
+        mkdir -p "$copydir" || die "cannot create $copydir" 1
+        if ! cp -R "$BIN/farside-worker.app" "$copydir/farside-worker.app"; then
+            rm -rf -- "${copydir:?}"; rm -f -- "${tmp:?}"; die "cannot copy the worker bundle; nothing installed" 1
+        fi
+        # Root owns the copy and nobody else can write it, so a user process cannot swap the code root will run.
+        if ! { as_root chown -R root:wheel "$copydir" && chmod -R go-w "$copydir" && chmod 755 "$copydir" \
+               && as_root chown root:wheel "$logdir" && chmod 755 "$logdir" \
+               && as_root chown root:wheel "$tmp" && chmod 644 "$tmp" && mv -- "$tmp" "$plist"; }; then
+            rm -rf -- "${copydir:?}"; rm -f -- "${tmp:?}"; die "cannot secure the install; nothing installed" 1
+        fi
+        echo "installed $plist (probe '$NAME', copy $copydir, log $logdir/$NAME.log)"
         echo "installed; log out (or reboot) and wait 60 s at the login window, then sign in again"
         ;;
     uninstall)
         need_root
-        launchctl bootout "loginwindow/$LABEL" >/dev/null 2>&1 || true
-        if [ -e "$PLIST" ]; then rm -- "${PLIST:?}"; echo "removed $PLIST"; else echo "no $PLIST (nothing to remove)"; fi
-        echo "logs stay in $LOGDIR"
+        plist="$PREFIX$PLIST" copydir="$PREFIX$COPYDIR"
+        [ "$TESTMODE" = 1 ] || launchctl bootout "loginwindow/$LABEL" >/dev/null 2>&1 || true
+        [ ! -e "$plist" ] || rm -- "${plist:?}"
+        [ ! -e "$copydir" ] || rm -rf -- "${copydir:?}"
+        left=0
+        if [ -e "$plist" ]; then echo "STILL PRESENT: $plist"; left=1; else echo "plist gone: $plist"; fi
+        if [ -e "$copydir" ]; then echo "STILL PRESENT: $copydir"; left=1; else echo "copy gone: $copydir"; fi
+        if [ "$TESTMODE" = 0 ] && command -v launchctl >/dev/null 2>&1 && launchctl print "loginwindow/$LABEL" >/dev/null 2>&1; then
+            echo "STILL LOADED: loginwindow/$LABEL (it goes away at the next login window)"
+        else echo "no loginwindow/$LABEL job"; fi
+        echo "logs stay in $PREFIX$LOGDIR"
+        exit "$left"
         ;;
     status)
-        if [ -e "$PLIST" ]; then ls -l "$PLIST"; else echo "no plist at $PLIST"; fi
-        if [ -d "$LOGDIR" ]; then ls -l "$LOGDIR"; else echo "no log folder $LOGDIR"; fi
-        if command -v launchctl >/dev/null 2>&1 && launchctl print "loginwindow/$LABEL" 2>/dev/null; then :; else echo "launchd: no loginwindow/$LABEL job"; fi
+        if [ -e "$PREFIX$PLIST" ]; then ls -l "$PREFIX$PLIST"; else echo "no plist at $PREFIX$PLIST"; fi
+        if [ -e "$PREFIX$COPYDIR" ]; then ls -ld "$PREFIX$COPYDIR"; else echo "no copy folder $PREFIX$COPYDIR"; fi
+        if [ -d "$PREFIX$LOGDIR" ]; then ls -l "$PREFIX$LOGDIR"; else echo "no log folder $PREFIX$LOGDIR"; fi
+        if [ "$TESTMODE" = 0 ] && command -v launchctl >/dev/null 2>&1 && launchctl print "loginwindow/$LABEL" 2>/dev/null; then :; else echo "launchd: no loginwindow/$LABEL job"; fi
         ;;
     *) die "usage: $0 render|install <build-bin-dir> <probe-name> [args] | uninstall | status" ;;
 esac
