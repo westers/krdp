@@ -507,6 +507,8 @@ public:
     virtual bool ready(QString *reason) = 0;
     virtual bool postsPointer() const { return true; }
     virtual void move(double, double) {}
+    /** Where the pointer is before the first step (relative devices need it). */
+    virtual void setPointerOrigin(double, double) {}
     virtual void key(quint16 code, bool down) = 0;
     /** The return code of the last post as text ("n/a" for calls that return nothing); logged on every "posted" line. */
     QString lastResult() const { return m_result; }
@@ -660,51 +662,42 @@ private:
 };
 #pragma clang diagnostic pop
 
-/** A virtual USB boot keyboard (IOHIDUserDevice); reports go out through IOHIDUserDeviceHandleReportWithTimeStamp. No pointer step. */
+/** Two virtual USB devices (IOHIDUserDevice): a boot keyboard and a relative 3-button mouse. Reports go out through
+ *  IOHIDUserDeviceHandleReportWithTimeStamp. The mouse never sends a button. */
 class VhidSender : public Sender
 {
 public:
     ~VhidSender() override
     {
-        if (!m_device) return;
-        dispatch_semaphore_t cancelled = dispatch_semaphore_create(0);
-        IOHIDUserDeviceSetCancelHandler(m_device, ^{
-            dispatch_semaphore_signal(cancelled);
-        });
-        IOHIDUserDeviceCancel(m_device);
-        const bool done = dispatch_semaphore_wait(cancelled, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0;
-        say("type", QStringLiteral("stage=vhid-destroyed cancel-handler=%1").arg(done ? 1 : 0));
-        CFRelease(m_device);
+        destroy(m_keyboard, "keyboard");
+        destroy(m_mouse, "mouse");
     }
     bool ready(QString *reason) override
     {
-        const QByteArray descriptor = bootKeyboardReportDescriptor();
-        CFMutableDictionaryRef properties = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        CFDataRef descriptorData = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(descriptor.constData()), descriptor.size());
-        CFDictionarySetValue(properties, CFSTR(kIOHIDReportDescriptorKey), descriptorData);
-        CFRelease(descriptorData);
-        setNumber(properties, CFSTR(kIOHIDVendorIDKey), 0x1234);
-        setNumber(properties, CFSTR(kIOHIDProductIDKey), 0x5678);
-        setNumber(properties, CFSTR(kIOHIDPrimaryUsagePageKey), kHIDPage_GenericDesktop);
-        setNumber(properties, CFSTR(kIOHIDPrimaryUsageKey), kHIDUsage_GD_Keyboard);
-        CFDictionarySetValue(properties, CFSTR(kIOHIDProductKey), CFSTR("Farside probe keyboard"));
-        CFDictionarySetValue(properties, CFSTR(kIOHIDTransportKey), CFSTR("USB"));
-        say("type", QStringLiteral("stage=vhid-create descriptor-bytes=%1").arg(descriptor.size()));
-        m_device = IOHIDUserDeviceCreateWithProperties(kCFAllocatorDefault, properties, 0);
-        CFRelease(properties);
-        say("type", QStringLiteral("stage=vhid-created device=%1").arg(m_device ? 1 : 0));
-        if (!m_device) {
-            *reason = QStringLiteral("IOHIDUserDeviceCreateWithProperties returned NULL (no entitlement or no permission)");
-            return false;
-        }
-        m_queue = dispatch_queue_create("farside.lwprobe.vhid", DISPATCH_QUEUE_SERIAL);
-        IOHIDUserDeviceSetDispatchQueue(m_device, m_queue);
-        IOHIDUserDeviceActivate(m_device);
+        m_keyboard = create(bootKeyboardReportDescriptor(), kHIDUsage_GD_Keyboard, CFSTR("Farside probe keyboard"), 0x5678, "keyboard", reason);
+        if (!m_keyboard) return false;
+        m_mouse = create(mouseReportDescriptor(), kHIDUsage_GD_Mouse, CFSTR("Farside probe mouse"), 0x5679, "mouse", reason);
+        if (!m_mouse) return false;
         say("type", QStringLiteral("stage=vhid-activated waiting 1500 ms before the first report"));
         QThread::msleep(1500);
         return true;
     }
-    bool postsPointer() const override { return false; }
+    void setPointerOrigin(double x, double y) override
+    {
+        m_lastX = x;
+        m_lastY = y;
+    }
+    /** Relative: the delta from the last position goes out as one mouse report (clamped to +-127; the probe only moves +-5). */
+    void move(double x, double y) override
+    {
+        const int dx = std::clamp(int(x - m_lastX), -127, 127), dy = std::clamp(int(y - m_lastY), -127, 127);
+        m_lastX += dx;
+        m_lastY += dy;
+        const QByteArray report = mouseReport(qint8(dx), qint8(dy));
+        const IOReturn status = send(m_mouse, report);
+        m_result = QStringLiteral("IOHIDUserDeviceHandleReportWithTimeStamp(mouse)=%1 dx=%2 dy=%3").arg(hex(quint32(status))).arg(dx).arg(dy);
+        say("type", QStringLiteral("mouse-report rc=%1").arg(hex(quint32(status))));
+    }
     void key(quint16 code, bool down) override
     {
         const quint8 usage = usageFor(code);
@@ -712,15 +705,56 @@ public:
             m_result = QStringLiteral("refused-unknown-key");
             return;
         }
-        const QByteArray report = down ? bootKeyboardReport(usage) : bootKeyboardReleaseReport();
         if (m_first) say("type", QStringLiteral("stage=first-post"));
-        const IOReturn status = IOHIDUserDeviceHandleReportWithTimeStamp(m_device, mach_absolute_time(), reinterpret_cast<const uint8_t *>(report.constData()), report.size());
+        const IOReturn status = send(m_keyboard, down ? bootKeyboardReport(usage) : bootKeyboardReleaseReport());
         if (m_first) say("type", QStringLiteral("stage=first-posted"));
         m_first = false;
         m_result = QStringLiteral("IOHIDUserDeviceHandleReportWithTimeStamp=%1 usage=0x%2").arg(hex(quint32(status))).arg(usage, 2, 16, QLatin1Char('0'));
     }
 
 private:
+    IOHIDUserDeviceRef create(const QByteArray &descriptor, int usage, CFStringRef product, int productId, const char *label, QString *reason)
+    {
+        CFMutableDictionaryRef properties = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFDataRef descriptorData = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(descriptor.constData()), descriptor.size());
+        CFDictionarySetValue(properties, CFSTR(kIOHIDReportDescriptorKey), descriptorData);
+        CFRelease(descriptorData);
+        setNumber(properties, CFSTR(kIOHIDVendorIDKey), 0x1234);
+        setNumber(properties, CFSTR(kIOHIDProductIDKey), productId);
+        setNumber(properties, CFSTR(kIOHIDPrimaryUsagePageKey), kHIDPage_GenericDesktop);
+        setNumber(properties, CFSTR(kIOHIDPrimaryUsageKey), usage);
+        CFDictionarySetValue(properties, CFSTR(kIOHIDProductKey), product);
+        CFDictionarySetValue(properties, CFSTR(kIOHIDTransportKey), CFSTR("USB"));
+        say("type", QStringLiteral("stage=vhid-create device=%1 descriptor-bytes=%2").arg(QLatin1String(label)).arg(descriptor.size()));
+        IOHIDUserDeviceRef device = IOHIDUserDeviceCreateWithProperties(kCFAllocatorDefault, properties, 0);
+        CFRelease(properties);
+        say("type", QStringLiteral("stage=vhid-created device=%1 created=%2").arg(QLatin1String(label)).arg(device ? 1 : 0));
+        if (!device) {
+            *reason = QStringLiteral("IOHIDUserDeviceCreateWithProperties(%1) returned NULL (no entitlement or no permission)").arg(QLatin1String(label));
+            return nullptr;
+        }
+        m_queue = m_queue ? m_queue : dispatch_queue_create("farside.lwprobe.vhid", DISPATCH_QUEUE_SERIAL);
+        IOHIDUserDeviceSetDispatchQueue(device, m_queue);
+        IOHIDUserDeviceActivate(device);
+        return device;
+    }
+    static void destroy(IOHIDUserDeviceRef &device, const char *label)
+    {
+        if (!device) return;
+        dispatch_semaphore_t cancelled = dispatch_semaphore_create(0);
+        IOHIDUserDeviceSetCancelHandler(device, ^{
+            dispatch_semaphore_signal(cancelled);
+        });
+        IOHIDUserDeviceCancel(device);
+        const bool done = dispatch_semaphore_wait(cancelled, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0;
+        say("type", QStringLiteral("stage=vhid-destroyed device=%1 cancel-handler=%2").arg(QLatin1String(label)).arg(done ? 1 : 0));
+        CFRelease(device);
+        device = nullptr;
+    }
+    static IOReturn send(IOHIDUserDeviceRef device, const QByteArray &report)
+    {
+        return IOHIDUserDeviceHandleReportWithTimeStamp(device, mach_absolute_time(), reinterpret_cast<const uint8_t *>(report.constData()), report.size());
+    }
     static void setNumber(CFMutableDictionaryRef dictionary, CFStringRef key, int value)
     {
         CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value);
@@ -738,8 +772,10 @@ private:
         default: return 0;
         }
     }
-    IOHIDUserDeviceRef m_device = nullptr;
+    IOHIDUserDeviceRef m_keyboard = nullptr;
+    IOHIDUserDeviceRef m_mouse = nullptr;
     dispatch_queue_t m_queue = nullptr;
+    double m_lastX = 0, m_lastY = 0;
     bool m_first = true;
 };
 
@@ -806,12 +842,13 @@ int runTypeChild(const QString &variant)
         say("type", QStringLiteral("stage=pointer-query"));
         const CGPoint start = pointerLocation();
         say("type", QStringLiteral("stage=pointer-queried at=%1,%2").arg(start.x).arg(start.y));
+        sender->setPointerOrigin(start.x, start.y);
         postMove(*sender, "pointer +5,+5", start.x + 5, start.y + 5);
         const CGPoint after = pointerLocation();
         say("type", QStringLiteral("pointer-after-step at=%1,%2 moved=%3").arg(after.x).arg(after.y).arg(after.x != start.x || after.y != start.y ? 1 : 0));
         postMove(*sender, "pointer back", start.x, start.y);
     } else {
-        say("type", QStringLiteral("pointer-step skipped (this variant sends keys only)"));
+        say("type", QStringLiteral("pointer-step skipped (iohid sends keys only)"));
     }
     // The only letters ever typed. Never Return or Enter.
     const struct {

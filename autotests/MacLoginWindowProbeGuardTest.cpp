@@ -111,6 +111,21 @@ private Q_SLOTS:
         QCOMPARE(descriptor.count(char(0xC0)), 1); // ... one end
         QVERIFY(descriptor.contains(QByteArray::fromHex("750195088102950175088101"))); // 8 modifier bits, then the reserved byte
     }
+    void aMouseReportIsThreeBytesWithNoButton()
+    {
+        QCOMPARE(mouseReport(5, 5), QByteArray::fromHex("000505"));
+        QCOMPARE(mouseReport(-5, -5), QByteArray::fromHex("00fbfb"));
+        QCOMPARE(mouseReport(0, 0), QByteArray(3, '\0'));
+        for (int d = -127; d <= 127; ++d) QCOMPARE(quint8(mouseReport(qint8(d), qint8(-d))[0]), quint8(0)); // buttons: never
+    }
+
+    void theMouseDescriptorIsAWellFormedRelativeMouse()
+    {
+        const QByteArray descriptor = mouseReportDescriptor();
+        QVERIFY(descriptor.startsWith(QByteArray::fromHex("05010902A101")));
+        QVERIFY(descriptor.endsWith(QByteArray::fromHex("C0C0")));
+        QVERIFY(descriptor.contains(QByteArray::fromHex("093009311581257F750895028106")));
+    }
 };
 
 QTEST_GUILESS_MAIN(MacLoginWindowProbeGuardTest)
