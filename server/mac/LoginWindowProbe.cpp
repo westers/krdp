@@ -669,16 +669,16 @@ class VhidSender : public Sender
 public:
     ~VhidSender() override
     {
-        destroy(m_keyboard, "keyboard");
-        destroy(m_mouse, "mouse");
+        destroy(m_keyboard, m_keyboardCancelled, "keyboard");
+        destroy(m_mouse, m_mouseCancelled, "mouse");
     }
     bool ready(QString *reason) override
     {
-        m_keyboard = create(bootKeyboardReportDescriptor(), kHIDUsage_GD_Keyboard, CFSTR("Farside probe keyboard"), 0x5678, "keyboard", reason);
+        m_keyboard = create(bootKeyboardReportDescriptor(), kHIDUsage_GD_Keyboard, CFSTR("Farside probe keyboard"), 0x5678, "keyboard", m_keyboardCancelled, reason);
         if (!m_keyboard) return false;
         // The keyboard is the important part: a mouse that cannot be created only skips the pointer step.
         QString mouseReason;
-        m_mouse = create(mouseReportDescriptor(), kHIDUsage_GD_Mouse, CFSTR("Farside probe mouse"), 0x5679, "mouse", &mouseReason);
+        m_mouse = create(mouseReportDescriptor(), kHIDUsage_GD_Mouse, CFSTR("Farside probe mouse"), 0x5679, "mouse", m_mouseCancelled, &mouseReason);
         if (!m_mouse) say("type", QStringLiteral("vhid mouse=unavailable reason=%1").arg(mouseReason));
         say("type", QStringLiteral("stage=vhid-activated waiting 1500 ms before the first report"));
         QThread::msleep(1500);
@@ -703,7 +703,7 @@ public:
         say("type", QStringLiteral("mouse-report rc=%1").arg(hex(quint32(status))));
         if (status != kIOReturnSuccess) {
             say("type", QStringLiteral("vhid mouse=unavailable reason=report failed %1; no more mouse reports").arg(hex(quint32(status))));
-            destroy(m_mouse, "mouse"); // m_mouse is null from here: the keyboard goes on
+            destroy(m_mouse, m_mouseCancelled, "mouse"); // m_mouse is null from here: the keyboard goes on
         }
     }
     void key(quint16 code, bool down) override
@@ -721,7 +721,7 @@ public:
     }
 
 private:
-    IOHIDUserDeviceRef create(const QByteArray &descriptor, int usage, CFStringRef product, int productId, const char *label, QString *reason)
+    IOHIDUserDeviceRef create(const QByteArray &descriptor, int usage, CFStringRef product, int productId, const char *label, __strong dispatch_semaphore_t &cancelled, QString *reason)
     {
         CFMutableDictionaryRef properties = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         CFDataRef descriptorData = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(descriptor.constData()), descriptor.size());
@@ -743,16 +743,18 @@ private:
         }
         m_queue = m_queue ? m_queue : dispatch_queue_create("farside.lwprobe.vhid", DISPATCH_QUEUE_SERIAL);
         IOHIDUserDeviceSetDispatchQueue(device, m_queue);
+        // The cancel handler is set before Activate (the framework wants it before activation), so Cancel completes it.
+        cancelled = dispatch_semaphore_create(0);
+        dispatch_semaphore_t signal = cancelled;
+        IOHIDUserDeviceSetCancelHandler(device, ^{
+            dispatch_semaphore_signal(signal);
+        });
         IOHIDUserDeviceActivate(device);
         return device;
     }
-    static void destroy(IOHIDUserDeviceRef &device, const char *label)
+    static void destroy(IOHIDUserDeviceRef &device, dispatch_semaphore_t cancelled, const char *label)
     {
         if (!device) return;
-        dispatch_semaphore_t cancelled = dispatch_semaphore_create(0);
-        IOHIDUserDeviceSetCancelHandler(device, ^{
-            dispatch_semaphore_signal(cancelled);
-        });
         IOHIDUserDeviceCancel(device);
         const bool done = dispatch_semaphore_wait(cancelled, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0;
         say("type", QStringLiteral("stage=vhid-destroyed device=%1 cancel-handler=%2").arg(QLatin1String(label)).arg(done ? 1 : 0));
@@ -783,6 +785,8 @@ private:
     IOHIDUserDeviceRef m_keyboard = nullptr;
     IOHIDUserDeviceRef m_mouse = nullptr;
     dispatch_queue_t m_queue = nullptr;
+    dispatch_semaphore_t m_keyboardCancelled = nullptr;
+    dispatch_semaphore_t m_mouseCancelled = nullptr;
     double m_lastX = 0, m_lastY = 0;
     bool m_first = true;
 };
@@ -797,7 +801,7 @@ void post(Sender &sender, const char *what, quint16 code, bool down)
 void postMove(Sender &sender, const char *what, double x, double y)
 {
     sender.move(x, y);
-    say("type", QStringLiteral("posted %1 secure-input=%2").arg(QLatin1String(what)).arg(IsSecureEventInputEnabled() ? 1 : 0));
+    say("type", QStringLiteral("posted %1 rc=%2 secure-input=%3").arg(QLatin1String(what), sender.lastResult()).arg(IsSecureEventInputEnabled() ? 1 : 0));
     QThread::msleep(80);
 }
 
@@ -835,7 +839,11 @@ int runTypeChild(const QString &variant)
     else if (variant == QLatin1String("combined")) sender = std::make_unique<DirectSender>(DirectSender::Mode::Combined);
     else if (variant == QLatin1String("pid")) sender = std::make_unique<DirectSender>(DirectSender::Mode::Pid);
     else if (variant == QLatin1String("iohid")) sender = std::make_unique<IohidSender>();
-    else sender = std::make_unique<VhidSender>();
+    else if (variant == QLatin1String("vhid")) sender = std::make_unique<VhidSender>();
+    else {
+        say("type", QStringLiteral("refused: unknown variant %1").arg(variant));
+        return 2;
+    }
     QString reason;
     if (!sender->ready(&reason)) {
         say("type", QStringLiteral("result=unavailable reason=%1").arg(reason));
