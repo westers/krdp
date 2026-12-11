@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Steve Westers
+# SPDX-License-Identifier: BSD-2-Clause
+# lw-probe.sh without root: what `render` prints and what the script refuses. Nothing is installed.
+# Usage: MacLwProbeScriptTest.sh <lw-probe.sh>
+set -euo pipefail
+script=$1
+scratch=$(mktemp -d)
+trap 'rm -rf -- "${scratch:?}"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+checks=0
+ok() { checks=$((checks + 1)); }
+
+bin="$scratch/build/bin"
+mkdir -p "$bin/farside-worker.app/Contents/MacOS"
+printf '#!/bin/sh\nexit 0\n' >"$bin/farside-worker.app/Contents/MacOS/farside-worker"
+chmod +x "$bin/farside-worker.app/Contents/MacOS/farside-worker"
+
+lint() {
+    if [ "$(uname -s)" = Darwin ] && command -v plutil >/dev/null 2>&1; then plutil -lint "$1" >/dev/null
+    else python3 -c 'import plistlib,sys; plistlib.load(sys.stdin.buffer)' <"$1"; fi
+}
+has() { grep -qF -- "$2" "$1" || fail "$1 lacks: $2"; ok; }
+lacks() { if grep -qF -- "$2" "$1"; then fail "$1 has: $2"; fi; ok; }
+
+# 1. every allowed name renders a valid plist with the LoginWindow session type and only --lw-probe.
+for n in env displays capture sleepwake type encode; do
+    "$script" render "$bin" "$n" >"$scratch/$n.plist" || fail "render $n failed"
+    lint "$scratch/$n.plist" || fail "render $n is not a valid plist"
+    ok
+    has "$scratch/$n.plist" "<string>LoginWindow</string>"
+    has "$scratch/$n.plist" "<key>LimitLoadToSessionType</key>"
+    has "$scratch/$n.plist" "<string>--lw-probe</string>"
+    has "$scratch/$n.plist" "<string>$n</string>"
+    has "$scratch/$n.plist" "<string>$bin/farside-worker.app/Contents/MacOS/farside-worker</string>"
+    has "$scratch/$n.plist" "<string>/var/log/farside-lwprobe/$n.log</string>"
+    has "$scratch/$n.plist" "<key>RunAtLoad</key><true/>"
+    has "$scratch/$n.plist" "<key>KeepAlive</key><false/>"
+    has "$scratch/$n.plist" "<key>HOME</key><string>/var/root</string>"
+    has "$scratch/$n.plist" "<string>io.github.westers.farside.lwprobe</string>"
+    lacks "$scratch/$n.plist" "--source"
+    lacks "$scratch/$n.plist" "capture-broker"
+    lacks "$scratch/$n.plist" "@"
+done
+
+# 2. extra arguments are passed after the name, still without --source.
+"$script" render "$bin" capture --seconds 5 >"$scratch/args.plist" || fail "render with arguments failed"
+lint "$scratch/args.plist" || fail "render with arguments is not a valid plist"
+has "$scratch/args.plist" "<string>--seconds</string>"
+has "$scratch/args.plist" "<string>5</string>"
+lacks "$scratch/args.plist" "--source"
+# markup in an argument is escaped, not injected
+"$script" render "$bin" env 'a&b<c>' >"$scratch/esc.plist" || fail "render with markup argument failed"
+lint "$scratch/esc.plist" || fail "markup argument broke the plist"
+has "$scratch/esc.plist" "<string>a&amp;b&lt;c&gt;</string>"
+# the real product path flag is refused outright
+if "$script" render "$bin" env --source capture >/dev/null 2>&1; then fail "--source was accepted"; fi
+ok
+
+# 3. refusals: bad name rc 2, path with a space rc 2, relative path, missing binary, quote in path.
+set +e
+"$script" render "$bin" bogus >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "bad name rc=$rc, want 2"; ok
+"$script" render "$bin" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "missing name rc=$rc, want 2"; ok
+sp="$scratch/with space/bin"
+mkdir -p "$sp/farside-worker.app/Contents/MacOS"; : >"$sp/farside-worker.app/Contents/MacOS/farside-worker"
+"$script" render "$sp" env >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "path with a space rc=$rc, want 2"; ok
+q="$scratch/q\"uote/bin"
+mkdir -p "$q/farside-worker.app/Contents/MacOS"; : >"$q/farside-worker.app/Contents/MacOS/farside-worker"
+"$script" render "$q" env >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "path with a quote rc=$rc, want 2"; ok
+"$script" render build/bin env >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "relative path rc=$rc, want 2"; ok
+"$script" render "$scratch/nothing" env >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "path without the worker rc=$rc, want 2"; ok
+"$script" frobnicate >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "unknown command rc=$rc, want 2"; ok
+
+# 4. install and uninstall without root: rc 1 and the message, nothing written.
+if [ "$(id -u)" = 0 ]; then
+    echo "skipping the no-root checks: running as root"
+else
+    out=$("$script" install "$bin" env 2>&1); rc=$?
+    [ "$rc" = 1 ] || fail "install without root rc=$rc, want 1"
+    case "$out" in *"run with sudo"*) ;; *) fail "install without root: no message: $out" ;; esac
+    ok
+    out=$("$script" uninstall 2>&1); rc=$?
+    [ "$rc" = 1 ] || fail "uninstall without root rc=$rc, want 1"
+    case "$out" in *"run with sudo"*) ;; *) fail "uninstall without root: no message: $out" ;; esac
+    ok
+fi
+set -e
+echo "MacLwProbeScriptTest: all checks passed ($checks checks)"

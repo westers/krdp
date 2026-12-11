@@ -209,6 +209,9 @@ if(BASH_EXECUTABLE)
     add_test(NAME MacServicesScriptTest COMMAND ${BASH_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/MacServicesScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh)
     set_tests_properties(MacServicesScriptTest PROPERTIES TIMEOUT 60)
+    add_test(NAME MacLwProbeScriptTest COMMAND ${BASH_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/MacLwProbeScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/lw-probe.sh)
+    set_tests_properties(MacLwProbeScriptTest PROPERTIES TIMEOUT 60)
 endif()
 
 find_program(KREADCONFIG6_EXECUTABLE kreadconfig6)
