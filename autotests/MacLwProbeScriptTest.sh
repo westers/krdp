@@ -39,6 +39,7 @@ for n in env displays capture sleepwake type encode; do
     has "$scratch/$n.plist" "<key>RunAtLoad</key><true/>"
     has "$scratch/$n.plist" "<key>KeepAlive</key><false/>"
     has "$scratch/$n.plist" "<key>HOME</key><string>/var/root</string>"
+    has "$scratch/$n.plist" "<key>QT_ENABLE_REGEXP_JIT</key><string>0</string>"
     has "$scratch/$n.plist" "<string>io.github.westers.farside.lwprobe</string>"
     lacks "$scratch/$n.plist" "--source"
     lacks "$scratch/$n.plist" "capture-broker"

@@ -233,7 +233,12 @@ struct Shot {
 /** Keeps at most MaxCaptureFiles capture-*.png files: deletes the oldest of those names only, never anything else. */
 void trimCaptureFiles(const QDir &directory)
 {
-    QStringList names = directory.entryList({QStringLiteral("capture-*.png")}, QDir::Files, QDir::Name);
+    // No name filters: they compile a regular expression with the PCRE2 JIT, which the hardened runtime forbids at the login window.
+    QStringList names;
+    for (const QString &entry : directory.entryList(QDir::Files, QDir::Name)) {
+        if (entry.startsWith(QLatin1String("capture-")) && entry.endsWith(QLatin1String(".png")))
+            names.append(entry);
+    }
     while (names.size() >= MaxCaptureFiles) {
         const QString oldest = names.takeFirst();
         QFile::remove(directory.filePath(oldest));
@@ -552,6 +557,8 @@ int runLoginWindowProbe(const QByteArray &name, const QStringList &rest)
 {
     const rlimit noCore{0, 0}; // a crash in pam or capture must not write a core
     ::setrlimit(RLIMIT_CORE, &noCore);
+    if (!qEnvironmentVariableIsSet("QT_ENABLE_REGEXP_JIT"))
+        qputenv("QT_ENABLE_REGEXP_JIT", "0"); // the hardened runtime forbids the PCRE2 JIT (SIGTRAP at the login window)
     static const QByteArrayList names = {"env", "displays", "capture", "sleepwake", "type", "encode", "pam"};
     if (!names.contains(name)) {
         say("usage", QStringLiteral("--lw-probe env|displays|capture|sleepwake|type|encode|pam [seconds | account]"));

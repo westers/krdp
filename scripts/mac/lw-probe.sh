@@ -74,6 +74,7 @@ PL
     <key>EnvironmentVariables</key>
     <dict>
         <key>HOME</key><string>/var/root</string>
+        <key>QT_ENABLE_REGEXP_JIT</key><string>0</string>
     </dict>
 </dict>
 </plist>
