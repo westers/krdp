@@ -676,12 +676,15 @@ public:
     {
         m_keyboard = create(bootKeyboardReportDescriptor(), kHIDUsage_GD_Keyboard, CFSTR("Farside probe keyboard"), 0x5678, "keyboard", reason);
         if (!m_keyboard) return false;
-        m_mouse = create(mouseReportDescriptor(), kHIDUsage_GD_Mouse, CFSTR("Farside probe mouse"), 0x5679, "mouse", reason);
-        if (!m_mouse) return false;
+        // The keyboard is the important part: a mouse that cannot be created only skips the pointer step.
+        QString mouseReason;
+        m_mouse = create(mouseReportDescriptor(), kHIDUsage_GD_Mouse, CFSTR("Farside probe mouse"), 0x5679, "mouse", &mouseReason);
+        if (!m_mouse) say("type", QStringLiteral("vhid mouse=unavailable reason=%1").arg(mouseReason));
         say("type", QStringLiteral("stage=vhid-activated waiting 1500 ms before the first report"));
         QThread::msleep(1500);
         return true;
     }
+    bool postsPointer() const override { return m_mouse != nullptr; }
     void setPointerOrigin(double x, double y) override
     {
         m_lastX = x;
@@ -690,6 +693,7 @@ public:
     /** Relative: the delta from the last position goes out as one mouse report (clamped to +-127; the probe only moves +-5). */
     void move(double x, double y) override
     {
+        if (!m_mouse) return;
         const int dx = std::clamp(int(x - m_lastX), -127, 127), dy = std::clamp(int(y - m_lastY), -127, 127);
         m_lastX += dx;
         m_lastY += dy;
@@ -697,6 +701,10 @@ public:
         const IOReturn status = send(m_mouse, report);
         m_result = QStringLiteral("IOHIDUserDeviceHandleReportWithTimeStamp(mouse)=%1 dx=%2 dy=%3").arg(hex(quint32(status))).arg(dx).arg(dy);
         say("type", QStringLiteral("mouse-report rc=%1").arg(hex(quint32(status))));
+        if (status != kIOReturnSuccess) {
+            say("type", QStringLiteral("vhid mouse=unavailable reason=report failed %1; no more mouse reports").arg(hex(quint32(status))));
+            destroy(m_mouse, "mouse"); // m_mouse is null from here: the keyboard goes on
+        }
     }
     void key(quint16 code, bool down) override
     {
@@ -848,7 +856,7 @@ int runTypeChild(const QString &variant)
         say("type", QStringLiteral("pointer-after-step at=%1,%2 moved=%3").arg(after.x).arg(after.y).arg(after.x != start.x || after.y != start.y ? 1 : 0));
         postMove(*sender, "pointer back", start.x, start.y);
     } else {
-        say("type", QStringLiteral("pointer-step skipped (iohid sends keys only)"));
+        say("type", QStringLiteral("pointer-step skipped (no pointer device for this variant)"));
     }
     // The only letters ever typed. Never Return or Enter.
     const struct {
