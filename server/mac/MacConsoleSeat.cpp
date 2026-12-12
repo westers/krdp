@@ -24,14 +24,17 @@ Watcher::ConsoleUser systemConsoleUser()
 }
 }
 
-QList<ConsoleSeat::Session> sessionsFor(const QString &user, quint32 uid)
+QList<ConsoleSeat::Session> sessionsFor(const QString &user, quint32 uid, bool allowRootSeat)
 {
-    if (user.isEmpty() || user == QLatin1String("loginwindow") || uid == 0) {
+    // lwprobe: removed in plan B. The test route's seat when nobody owns the console: uid 0, the root worker of the LoginWindow session.
+    const bool nobody = user.isEmpty() || user == QLatin1String("loginwindow");
+    const bool rootSeat = allowRootSeat && nobody && uid == 0;
+    if (!rootSeat && (nobody || uid == 0)) {
         return {};
     }
     ConsoleSeat::Session session;
     session.id = sessionId(uid);
-    session.user = user;
+    session.user = rootSeat ? QStringLiteral("loginwindow") : user;
     session.uid = uid;
     session.seat = QStringLiteral("seat0");
     session.type = QStringLiteral("wayland");

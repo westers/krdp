@@ -136,4 +136,127 @@ if [ "$(id -u)" != 0 ]; then
     "$script" uninstall >/dev/null || fail "a second uninstall failed"; ok
     unset LWPROBE_TEST_ROOT
 fi
+
+# 6. the login-window TEST ROUTE (task A5): render-route, and install-route / uninstall against a temp root.
+bin2="$scratch/route/bin"
+mkdir -p "$bin2/farside-worker.app/Contents/MacOS"
+printf '#!/bin/sh\nexit 0\n' >"$bin2/farside-worker.app/Contents/MacOS/farside-worker"
+printf '#!/bin/sh\nexit 0\n' >"$bin2/farside-console-host"
+chmod +x "$bin2/farside-worker.app/Contents/MacOS/farside-worker" "$bin2/farside-console-host"
+"$script" render-route "$bin2" westers host >"$scratch/rhost.plist" || fail "render-route host failed"
+"$script" render-route "$bin2" westers worker >"$scratch/rworker.plist" || fail "render-route worker failed"
+lint "$scratch/rhost.plist" || fail "route host plist is not valid"
+lint "$scratch/rworker.plist" || fail "route worker plist is not valid"
+ok
+# the broker: a LaunchDaemon on port 3392, its own socket folder, the three variables, the root-owned copies, never the build folder
+has "$scratch/rhost.plist" "<string>io.github.westers.farside.lwprobe.host</string>"
+has "$scratch/rhost.plist" "<string>/Library/Application Support/Farside/lwprobe/farside-console-host</string>"
+has "$scratch/rhost.plist" "<string>/Library/Application Support/Farside/lwprobe/farside-worker.app</string>"
+has "$scratch/rhost.plist" "<string>--port</string>"
+has "$scratch/rhost.plist" "<string>3392</string>"
+has "$scratch/rhost.plist" "<string>--runtime-directory</string>"
+has "$scratch/rhost.plist" "<string>/var/run/farside-lwprobe</string>"
+has "$scratch/rhost.plist" "<key>FARSIDE_LWPROBE_ALLOW_ROOT_WORKER</key><string>1</string>"
+has "$scratch/rhost.plist" "<key>FARSIDE_LWPROBE_USER</key><string>westers</string>"
+has "$scratch/rhost.plist" "<key>QT_ENABLE_REGEXP_JIT</key><string>0</string>"
+has "$scratch/rhost.plist" "<string>0.0.0.0</string>"
+has "$scratch/rhost.plist" "<string>/private/var/root/farside-test/server.crt</string>"
+has "$scratch/rhost.plist" "<key>KeepAlive</key><true/>"
+lacks "$scratch/rhost.plist" "$bin2"
+lacks "$scratch/rhost.plist" "3391"
+lacks "$scratch/rhost.plist" "<string>/private/var/run/farside</string>"
+lacks "$scratch/rhost.plist" "LimitLoadToSessionType"
+# the worker: only in the LoginWindow session, the real capture source, the route's socket folder, the same switch
+has "$scratch/rworker.plist" "<string>io.github.westers.farside.lwprobe.worker</string>"
+has "$scratch/rworker.plist" "<key>LimitLoadToSessionType</key>"
+has "$scratch/rworker.plist" "<string>LoginWindow</string>"
+has "$scratch/rworker.plist" "<string>/Library/Application Support/Farside/lwprobe/farside-worker.app/Contents/MacOS/farside-worker</string>"
+has "$scratch/rworker.plist" "<string>--source</string>"
+has "$scratch/rworker.plist" "<string>capture</string>"
+has "$scratch/rworker.plist" "<string>/var/run/farside-lwprobe</string>"
+has "$scratch/rworker.plist" "<key>FARSIDE_LWPROBE_ALLOW_ROOT_WORKER</key><string>1</string>"
+has "$scratch/rworker.plist" "<key>QT_ENABLE_REGEXP_JIT</key><string>0</string>"
+has "$scratch/rworker.plist" "<string>off</string>"
+lacks "$scratch/rworker.plist" "$bin2"
+lacks "$scratch/rworker.plist" "FARSIDE_LWPROBE_USER"
+lacks "$scratch/rworker.plist" "<string>--lw-probe</string>"
+# options
+"$script" render-route "$bin2" westers host --address 192.168.48.20 --certificate /private/var/root/x/a.crt --certificate-key /private/var/root/x/a.key >"$scratch/ropt.plist" || fail "render-route with options failed"
+lint "$scratch/ropt.plist" || fail "route host plist with options is not valid"
+has "$scratch/ropt.plist" "<string>192.168.48.20</string>"
+has "$scratch/ropt.plist" "<string>/private/var/root/x/a.key</string>"
+set +e
+for bad in "" Root "1abc" "a b" 'a"b' "a<b" "-x" "root" "a/b" "$(printf 'a%.0s' $(seq 1 32))"; do
+    "$script" render-route "$bin2" "$bad" host >/dev/null 2>&1; rc=$?
+    [ "$rc" = 2 ] || fail "account '$bad' rc=$rc, want 2"; ok
+done
+"$script" render-route "$bin2" westers bogus >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "render-route bogus part rc=$rc, want 2"; ok
+"$script" render-route "$bin2" westers host --address 1.2.3 >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "short address rc=$rc, want 2"; ok
+"$script" render-route "$bin2" westers host --address 1.2.3.256 >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "address above 255 rc=$rc, want 2"; ok
+"$script" render-route "$bin2" westers host --certificate "relative.crt" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "relative certificate rc=$rc, want 2"; ok
+"$script" render-route "$bin2" westers host --frob 1 >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "unknown option rc=$rc, want 2"; ok
+"$script" render-route "$bin2" westers host --address >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "option without value rc=$rc, want 2"; ok
+"$script" render-route "$bin" westers host >/dev/null 2>&1; rc=$?   # $bin has the worker but no broker
+[ "$rc" = 2 ] || fail "build folder without the broker rc=$rc, want 2"; ok
+"$script" render-route "$bin2" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] || fail "render-route without an account rc=$rc, want 2"; ok
+if [ "$(id -u)" != 0 ]; then
+    out=$("$script" install-route "$bin2" westers 2>&1); rc=$?
+    [ "$rc" = 1 ] || fail "install-route without root rc=$rc, want 1"
+    case "$out" in *"run with sudo"*) ;; *) fail "install-route without root: no message: $out" ;; esac
+    ok
+fi
+set -e
+
+if [ "$(id -u)" != 0 ]; then
+    r2="$scratch/rroot"; export LWPROBE_TEST_ROOT="$r2"
+    cp2="$r2/Library/Application Support/Farside/lwprobe"
+    rh="$r2/Library/LaunchDaemons/io.github.westers.farside.lwprobe.host.plist"
+    rw="$r2/Library/LaunchAgents/io.github.westers.farside.lwprobe.worker.plist"
+    pp="$r2/Library/LaunchAgents/io.github.westers.farside.lwprobe.plist"
+    "$script" install-route "$bin2" westers >/dev/null || fail "test-root install-route failed"
+    [ -f "$rh" ] && [ -f "$rw" ] || fail "the route plists were not installed"; ok
+    lint "$rh" || fail "installed route host plist invalid"
+    lint "$rw" || fail "installed route worker plist invalid"
+    has "$rh" "<key>FARSIDE_LWPROBE_USER</key><string>westers</string>"
+    lacks "$rh" "$bin2"
+    lacks "$rw" "$bin2"
+    [ "$(stat -c %a "$rh" 2>/dev/null || stat -f %Lp "$rh")" = 644 ] || fail "route host plist is not 0644"; ok
+    [ "$(stat -c %a "$rw" 2>/dev/null || stat -f %Lp "$rw")" = 644 ] || fail "route worker plist is not 0644"; ok
+    [ -x "$cp2/farside-console-host" ] || fail "no copy of the broker"; ok
+    [ -x "$cp2/farside-worker.app/Contents/MacOS/farside-worker" ] || fail "no copy of the worker"; ok
+    [ -z "$(find "$cp2" \( -perm -g=w -o -perm -o=w \) | head -1)" ] || fail "the route copy is group/other writable"; ok
+    set +e
+    out=$("$script" install-route "$bin2" westers 2>&1); rc=$?
+    [ "$rc" = 1 ] || fail "a second install-route rc=$rc, want 1"
+    case "$out" in *"uninstall"*) ;; *) fail "no uninstall hint after a second install-route: $out" ;; esac
+    ok
+    out=$("$script" install "$bin" env 2>&1); rc=$?
+    [ "$rc" != 0 ] || fail "install was accepted while the route is installed"
+    case "$out" in *"uninstall"*) ;; *) fail "no uninstall hint from install: $out" ;; esac
+    ok
+    set -e
+    st=$("$script" status); case "$st" in *"lwprobe.host.plist"*) ;; *) fail "status does not list the route: $st" ;; esac; ok
+    mkdir -p "$r2/var/run/farside-lwprobe"; : >"$r2/var/run/farside-lwprobe/worker.sock"
+    "$script" uninstall >/dev/null || fail "test-root uninstall of the route failed"
+    [ ! -e "$rh" ] && [ ! -e "$rw" ] && [ ! -e "$cp2" ] && [ ! -e "$r2/var/run/farside-lwprobe" ] || fail "uninstall left a route file"; ok
+    # the probe job installed: install-route refuses
+    "$script" install "$bin" env >/dev/null || fail "test-root probe install failed"
+    set +e
+    out=$("$script" install-route "$bin2" westers 2>&1); rc=$?
+    set -e
+    [ "$rc" = 1 ] || fail "install-route with the probe job installed rc=$rc, want 1"
+    case "$out" in *"uninstall"*) ;; *) fail "no uninstall hint with the probe installed: $out" ;; esac
+    ok
+    [ ! -e "$rh" ] && [ ! -e "$rw" ] || fail "a refused install-route wrote a plist"; ok
+    "$script" uninstall >/dev/null || fail "uninstall of the probe job failed"
+    [ ! -e "$pp" ] || fail "uninstall left the probe plist"; ok
+    unset LWPROBE_TEST_ROOT
+fi
 echo "MacLwProbeScriptTest: all checks passed ($checks checks)"

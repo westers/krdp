@@ -63,10 +63,13 @@ target_link_libraries(KRdpMacSystem PUBLIC Qt6::Core
     "-framework IOKit" "-framework ApplicationServices" "-framework CoreFoundation")
 
 # Throwaway login-window probe (plan A), removed at the end of plan B. Compiled as Objective-C++ for SCShareableContent.
+# lwprobe (task A5): the shared console-uid code and the login-window input helper path; removed in plan B.
+krdp_server_library(KRdpMacLwprobe ConsoleSessionUid.cpp LwprobeIohidPoster.cpp)
+target_link_libraries(KRdpMacLwprobe PUBLIC KRdpMacWorker Qt6::Core "-framework IOKit" "-framework CoreFoundation" "-framework SystemConfiguration")
 add_executable(farside-worker MACOSX_BUNDLE workermain.cpp LoginWindowProbe.cpp)
 set_source_files_properties(LoginWindowProbe.cpp PROPERTIES COMPILE_OPTIONS "-x;objective-c++;-fobjc-arc")
 
-target_link_libraries(farside-worker PRIVATE KRdpMacCapture KRdpMacInput KRdpMacSystem KRdpMacWorker KRdp Qt6::Core Qt6::Gui "-framework SystemConfiguration" "-framework ScreenCaptureKit" "-framework Carbon" pam)
+target_link_libraries(farside-worker PRIVATE KRdpMacLwprobe KRdpMacCapture KRdpMacInput KRdpMacSystem KRdpMacWorker KRdp Qt6::Core Qt6::Gui "-framework SystemConfiguration" "-framework ScreenCaptureKit" "-framework Carbon" pam)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
 add_custom_command(TARGET farside-worker POST_BUILD
     COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.worker --options runtime

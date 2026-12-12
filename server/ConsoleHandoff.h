@@ -13,9 +13,9 @@ struct Target {
     QString sessionId;
     quint32 uid = 0;
 
-    bool valid() const
+    bool valid(bool allowRootUid = LwprobeRoute::enabled()) const // lwprobe: removed in plan B (the parameter)
     {
-        return adapter != ConsoleSeat::Adapter::None && !sessionId.isEmpty() && uid != 0;
+        return adapter != ConsoleSeat::Adapter::None && !sessionId.isEmpty() && (uid != 0 || allowRootUid); // lwprobe: removed in plan B
     }
     bool operator==(const Target &) const = default;
 };

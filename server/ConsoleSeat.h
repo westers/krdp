@@ -8,6 +8,8 @@
 
 #include <optional>
 
+#include "LwprobeRoute.h" // lwprobe: removed in plan B
+
 namespace KRdp::ConsoleSeat
 {
 /** The subset of logind session data a console host needs to choose an adapter.
@@ -86,10 +88,11 @@ inline QString activeSessionId(const QList<Session> &sessions, Adapter adapter, 
 }
 
 /// Numeric uid of the selected live session; used to launch its capture worker.
-inline std::optional<quint32> activeSessionUid(const QList<Session> &sessions, Adapter adapter, const QString &seat = QStringLiteral("seat0"))
+inline std::optional<quint32> activeSessionUid(const QList<Session> &sessions, Adapter adapter, const QString &seat = QStringLiteral("seat0"),
+                                               bool allowRootUid = LwprobeRoute::enabled()) // lwprobe: removed in plan B (the parameter)
 {
     for (const auto &session : sessions) {
-        if (((adapter == Adapter::PhysicalUser && isPhysicalUser(session, seat)) || (adapter == Adapter::Greeter && isGreeter(session, seat))) && session.uid != 0) {
+        if (((adapter == Adapter::PhysicalUser && isPhysicalUser(session, seat)) || (adapter == Adapter::Greeter && isGreeter(session, seat))) && (session.uid != 0 || allowRootUid)) { // lwprobe: removed in plan B (the second operand)
             return session.uid;
         }
     }

@@ -21,6 +21,7 @@
 #include <QSet>
 
 #include "ClipboardFileDescriptor.h"
+#include "LwprobeRoute.h" // lwprobe: removed in plan B
 #include "ClipboardFileFetch.h"
 #include "ClipboardFileLimits.h"
 #include "CodecPolicy.h"
@@ -2302,7 +2303,7 @@ inline std::optional<Hello> hello(const Record &record)
     stream.setByteOrder(QDataStream::BigEndian);
     Hello result;
     stream >> result.sessionId >> result.uid >> result.token;
-    return stream.status() == QDataStream::Ok && stream.atEnd() && !result.sessionId.isEmpty() && result.uid != 0 && !result.token.isEmpty()
+    return stream.status() == QDataStream::Ok && stream.atEnd() && !result.sessionId.isEmpty() && (result.uid != 0 || LwprobeRoute::enabled()) && !result.token.isEmpty() // lwprobe: removed in plan B (the second operand of the uid test)
         ? std::optional<Hello>(result)
         : std::nullopt;
 }

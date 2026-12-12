@@ -23,6 +23,7 @@
 #include "EncoderSupport.h"
 #include "InputSourceChoice.h"
 #include "LoginWindowProbe.h"
+#include "LwprobeIohidPoster.h" // lwprobe: removed in plan B
 #include "MacInputEnvironment.h"
 #include "MacWorker.h"
 #include "Permissions.h"
@@ -88,6 +89,10 @@ int main(int argc, char **argv)
         for (int i = 3; i < argc; ++i) rest << QString::fromLocal8Bit(argv[i]);
         return KRdp::runLoginWindowProbe(argv[2], rest);
     }
+    // lwprobe: removed in plan B. The login-window test route's input helper (a child of this binary), then the route worker's
+    // wait for a session on the console; both are no-ops without FARSIDE_LWPROBE_ALLOW_ROOT_WORKER=1.
+    if (KRdp::wantsLwprobeInputHelper(argc, argv)) return KRdp::runLwprobeInputHelper(argc, argv);
+    KRdp::lwprobePrepareWorker();
     // The worker's memory holds the screen: no core files.
     ::signal(SIGPIPE, SIG_IGN); // a vanished broker is a write error, not a signal death
     const rlimit noCore{0, 0};
@@ -141,6 +146,10 @@ int main(int argc, char **argv)
     // Real input only with real capture: a test-pattern worker (the tests, old scripts) never moves this Mac's pointer.
     const auto makeInput = [realInput]() -> std::unique_ptr<KRdp::InputSink> {
         if (!realInput) return std::make_unique<LoggingInput>();
+        if (KRdp::lwprobeLoginWindowInputSelected()) { // lwprobe: removed in plan B (this block)
+            qInfo() << "Input: events are posted to the login window through IOHIDPostEvent from a helper";
+            return std::make_unique<KRdp::PlannedInputSink>(KRdp::makeLwprobeIohidPoster(), KRdp::makeMacInputEnvironment());
+        }
         qInfo() << "Input: events are posted to this Mac through CGEvent";
         return std::make_unique<KRdp::PlannedInputSink>(KRdp::makeCGEventPoster(), KRdp::makeMacInputEnvironment());
     };
