@@ -23,6 +23,7 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
+#include <grp.h>
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -39,6 +40,7 @@
 #include <cerrno>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "LoginWindowProbeGuard.h"
@@ -58,6 +60,8 @@ const QString LogDirectory = QStringLiteral("/var/log/farside-lwprobe");
 constexpr int MaxCaptureFiles = 15; // four type variants x three captures, with room for a stray capture run
 constexpr int DefaultStartDelaySeconds = 10;
 constexpr int ChildTimeoutSeconds = 45;
+/** iohid-console-uid: each of its three captures waits at most this long (3 x 5 s plus about 3 s of posting stays far inside the 45 s child timeout, so the Deletes are always posted). */
+constexpr int ConsoleUidCaptureMs = 5000;
 
 /** Set only in a type-child process: every line it logs then carries "variant=<v>", and its capture files name it. */
 QString g_variant;
@@ -312,7 +316,7 @@ Shot convertAndSave(CVPixelBufferRef image, bool save, const QString &label)
 }
 
 /** One frame through the worker's own ScreenCaptureKit source; logs the size, the mean luma and where it went. */
-Shot captureOnce(const QString &label)
+Shot captureOnce(const QString &label, int timeoutMs = 20000)
 {
     Shot shot;
     bool finished = false;
@@ -333,7 +337,7 @@ Shot captureOnce(const QString &label)
                 loop.quit();
             }
         });
-    QTimer::singleShot(20000, &loop, &QEventLoop::quit);
+    QTimer::singleShot(timeoutMs, &loop, &QEventLoop::quit);
     loop.exec();
     source.stop();
     if (shot.ok) say("capture", QStringLiteral("label=%1 size=%2x%3 mean-luma=%4 file=%5").arg(label).arg(shot.size.width()).arg(shot.size.height()).arg(shot.luma, 0, 'f', 2).arg(shot.path));
@@ -655,10 +659,12 @@ void postMove(Sender &sender, const char *what, double x, double y)
     QThread::msleep(80);
 }
 
-CGPoint pointerLocation()
+/** The pointer position; \a ok (when given) is false when CGEventCreate failed (the point is then 0,0). */
+CGPoint pointerLocation(bool *ok = nullptr)
 {
     CGEventRef here = CGEventCreate(nullptr);
     const CGPoint location = here ? CGEventGetLocation(here) : CGPointMake(0, 0);
+    if (ok) *ok = here != nullptr;
     if (here) CFRelease(here);
     return location;
 }
@@ -678,11 +684,12 @@ std::vector<ConsoleSessionEntry> readConsoleUsers()
             const CFTypeRef item = CFArrayGetValueAtIndex(array, i);
             if (!item || CFGetTypeID(item) != CFDictionaryGetTypeID()) continue;
             const CFDictionaryRef dictionary = static_cast<CFDictionaryRef>(item);
-            const auto number = [&](CFStringRef key) -> int {
-                int value = 0;
+            const auto number = [&](CFStringRef key) -> std::optional<qint64> {
                 const CFTypeRef raw = CFDictionaryGetValue(dictionary, key);
-                if (raw && CFGetTypeID(raw) == CFNumberGetTypeID()) CFNumberGetValue(static_cast<CFNumberRef>(raw), kCFNumberIntType, &value);
-                return value;
+                if (!raw || CFGetTypeID(raw) != CFNumberGetTypeID() || CFNumberIsFloatType(static_cast<CFNumberRef>(raw))) return std::nullopt;
+                long long value = 0;
+                if (!CFNumberGetValue(static_cast<CFNumberRef>(raw), kCFNumberLongLongType, &value)) return std::nullopt;
+                return qint64(value);
             };
             const auto flag = [&](CFStringRef key) {
                 const CFTypeRef raw = CFDictionaryGetValue(dictionary, key);
@@ -690,8 +697,8 @@ std::vector<ConsoleSessionEntry> readConsoleUsers()
             };
             ConsoleSessionEntry entry;
             entry.onConsole = flag(CFSTR("kCGSSessionOnConsoleKey"));
-            entry.uid = uint(number(CFSTR("kCGSSessionUserIDKey")));
-            entry.gid = uint(number(CFSTR("kCGSSessionGroupIDKey")));
+            entry.uid = number(CFSTR("kCGSSessionUserIDKey"));
+            entry.gid = number(CFSTR("kCGSSessionGroupIDKey"));
             entry.loginDone = flag(CFSTR("kCGSessionLoginDoneKey"));
             entries.push_back(entry);
         }
@@ -708,17 +715,27 @@ int dropToConsoleUid()
         say("type", QStringLiteral("stage=console-uid-missing"));
         return 5;
     }
-    say("type", QStringLiteral("console-session uid=%1 gid=%2 login-done=%3").arg(session->uid).arg(session->gid).arg(session->loginDone ? 1 : 0));
-    if (session->uid == uint(::geteuid())) {
+    if (const char *problem = consoleSessionIdProblem(*session)) {
+        say("type", QStringLiteral("stage=console-uid-missing key=%1 (absent, not an integer, or outside 0..65535)").arg(QLatin1String(problem)));
+        return 5;
+    }
+    const uid_t uid = uid_t(*session->uid);
+    const gid_t gid = gid_t(*session->gid);
+    say("type", QStringLiteral("console-session uid=%1 gid=%2 login-done=%3").arg(uid).arg(gid).arg(session->loginDone ? 1 : 0));
+    if (uid == ::geteuid()) {
         say("type", QStringLiteral("stage=drop-not-needed"));
         return 0;
     }
     int failure = 0;
-    if (::setgid(gid_t(session->gid)) != 0) failure = errno;
-    else if (::setuid(uid_t(session->uid)) != 0) failure = errno;
+    if (::setgroups(1, &gid) != 0) failure = errno; // still root here: the supplementary groups are replaced by the one gid
+    else if (::setgid(gid) != 0) failure = errno;
+    else if (::setuid(uid) != 0) failure = errno;
     say("type", QStringLiteral("stage=dropped uid=%1 gid=%2 rc=%3")
-                    .arg(session->uid).arg(session->gid).arg(failure == 0 ? QStringLiteral("ok") : QString::fromLocal8Bit(::strerror(failure))));
-    return failure == 0 ? 0 : 6;
+                    .arg(uid).arg(gid).arg(failure == 0 ? QStringLiteral("ok") : QString::fromLocal8Bit(::strerror(failure))));
+    if (failure != 0) return 6;
+    const bool verified = ::getuid() == uid && ::geteuid() == uid && ::getgid() == gid && ::getegid() == gid;
+    say("type", QStringLiteral("stage=dropped-verified uid=%1 euid=%2 gid=%3 egid=%4 match=%5").arg(::getuid()).arg(::geteuid()).arg(::getgid()).arg(::getegid()).arg(verified ? 1 : 0));
+    return verified ? 0 : 6;
 }
 
 /** The child: the old runType, with the event path chosen by \a variant (g_variant is already set). */
@@ -736,7 +753,8 @@ int runTypeChild(const QString &variant)
         say("type", QStringLiteral("session=null"));
     }
     say("type", QStringLiteral("secure-input-before=%1").arg(IsSecureEventInputEnabled() ? 1 : 0));
-    const Shot first = captureOnce(QStringLiteral("before"));
+    const int captureMs = variant == QLatin1String("iohid-console-uid") ? ConsoleUidCaptureMs : 20000;
+    const Shot first = captureOnce(QStringLiteral("before"), captureMs);
     // The captures took seconds: ask again right before the first post.
     if (!postingAllowed("before-letters")) {
         say("type", QStringLiteral("aborted: a user signed in"));
@@ -765,13 +783,17 @@ int runTypeChild(const QString &variant)
         return 3;
     }
     say("type", QStringLiteral("stage=pointer-query"));
-    const CGPoint start = pointerLocation();
+    bool startOk = true, afterOk = true;
+    const CGPoint start = pointerLocation(&startOk);
+    if (!startOk) say("type", QStringLiteral("pointer-query-failed at=start"));
     say("type", QStringLiteral("stage=pointer-queried at=%1,%2").arg(start.x).arg(start.y));
     sender->setPointerOrigin(start.x, start.y);
     postMove(*sender, "pointer +5,+5", start.x + 5, start.y + 5);
     QThread::msleep(300); // the read-back waits for the system to apply the move
-    const CGPoint after = pointerLocation();
-    say("type", QStringLiteral("pointer-after-step at=%1,%2 moved=%3").arg(after.x).arg(after.y).arg(after.x != start.x || after.y != start.y ? 1 : 0));
+    const CGPoint after = pointerLocation(&afterOk);
+    if (!afterOk) say("type", QStringLiteral("pointer-query-failed at=after-step"));
+    const QString moved = !startOk || !afterOk ? QStringLiteral("unknown") : QString::number(after.x != start.x || after.y != start.y ? 1 : 0);
+    say("type", QStringLiteral("pointer-after-step at=%1,%2 moved=%3").arg(after.x).arg(after.y).arg(moved));
     postMove(*sender, "pointer back", start.x, start.y);
     // The only letters ever typed. Never Return or Enter.
     const struct {
@@ -787,7 +809,7 @@ int runTypeChild(const QString &variant)
         post(*sender, letter.letter, letter.code, false);
     }
     QThread::msleep(300);
-    const Shot typed = captureOnce(QStringLiteral("typed"));
+    const Shot typed = captureOnce(QStringLiteral("typed"), captureMs);
     logDifference(QStringLiteral("before-vs-typed"), first, typed);
     if (!postingAllowed("before-deletes")) {
         say("type", QStringLiteral("aborted: a user signed in"));
@@ -798,7 +820,7 @@ int runTypeChild(const QString &variant)
         post(*sender, "Delete", MacKeymap::Key::Delete, false);
     }
     QThread::msleep(300);
-    const Shot cleared = captureOnce(QStringLiteral("deleted"));
+    const Shot cleared = captureOnce(QStringLiteral("deleted"), captureMs);
     logDifference(QStringLiteral("typed-vs-deleted"), typed, cleared);
     logDifference(QStringLiteral("before-vs-deleted"), first, cleared);
     say("type", QStringLiteral("secure-input-after=%1").arg(IsSecureEventInputEnabled() ? 1 : 0));

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QString>
+#include <QtGlobal>
 
 #include <optional>
 #include <vector>
@@ -33,8 +34,8 @@ inline bool isLoginWindowTypeVariant(const QString &name)
 struct ConsoleSessionEntry
 {
     bool onConsole = false;
-    uint uid = 0;
-    uint gid = 0;
+    std::optional<qint64> uid; ///< empty when the key is missing or not an integer number
+    std::optional<qint64> gid;
     bool loginDone = false;
 };
 
@@ -45,5 +46,14 @@ inline std::optional<ConsoleSessionEntry> selectConsoleSession(const std::vector
         if (entry.onConsole) return entry;
     }
     return std::nullopt;
+}
+
+/** The name of the first of uid/gid that is missing or outside 0..65535, or nullptr when both are usable ids. */
+inline const char *consoleSessionIdProblem(const ConsoleSessionEntry &entry)
+{
+    const auto usable = [](const std::optional<qint64> &id) { return id && *id >= 0 && *id <= 65535; };
+    if (!usable(entry.uid)) return "kCGSSessionUserIDKey";
+    if (!usable(entry.gid)) return "kCGSSessionGroupIDKey";
+    return nullptr;
 }
 }

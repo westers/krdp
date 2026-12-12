@@ -70,13 +70,32 @@ private Q_SLOTS:
         QVERIFY(!selectConsoleSession({{false, 501, 20, true}}).has_value());
         const auto only = selectConsoleSession({{true, 88, 88, false}});
         QVERIFY(only.has_value());
-        QCOMPARE(only->uid, 88u);
-        QCOMPARE(only->gid, 88u);
+        QCOMPARE(*only->uid, qint64(88));
+        QCOMPARE(*only->gid, qint64(88));
         QVERIFY(!only->loginDone);
         const auto second = selectConsoleSession({{false, 501, 20, true}, {true, 0, 0, true}});
         QVERIFY(second.has_value());
-        QCOMPARE(second->uid, 0u);
+        QCOMPARE(*second->uid, qint64(0));
         QVERIFY(second->loginDone);
+    }
+    void consoleSessionFirstOnConsoleEntryWins()
+    {
+        const auto picked = selectConsoleSession({{true, 88, 88, false}, {true, 501, 20, true}});
+        QVERIFY(picked.has_value());
+        QCOMPARE(*picked->uid, qint64(88));
+    }
+    void consoleSessionIdsMustBePresentAndInRange()
+    {
+        const auto problem = [](const ConsoleSessionEntry &entry) { const char *p = consoleSessionIdProblem(entry); return p ? QString::fromLatin1(p) : QString(); };
+        QCOMPARE(problem({true, 88, 88, false}), QString());
+        QCOMPARE(problem({true, 0, 0, false}), QString());
+        QCOMPARE(problem({true, 65535, 65535, false}), QString());
+        QCOMPARE(problem({true, std::nullopt, 88, false}), QStringLiteral("kCGSSessionUserIDKey"));
+        QCOMPARE(problem({true, 88, std::nullopt, false}), QStringLiteral("kCGSSessionGroupIDKey"));
+        QCOMPARE(problem({true, -1, 88, false}), QStringLiteral("kCGSSessionUserIDKey"));
+        QCOMPARE(problem({true, 88, -5, false}), QStringLiteral("kCGSSessionGroupIDKey"));
+        QCOMPARE(problem({true, 65536, 88, false}), QStringLiteral("kCGSSessionUserIDKey"));
+        QCOMPARE(problem({true, 88, qint64(4294967295LL), false}), QStringLiteral("kCGSSessionGroupIDKey"));
     }
 };
 
