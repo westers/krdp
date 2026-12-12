@@ -36,7 +36,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cerrno>
+#include <cstring>
 #include <memory>
+#include <vector>
 
 #include "LoginWindowProbeGuard.h"
 #include "LoginWindowProbeKeys.h"
@@ -52,7 +55,7 @@ namespace KRdp
 namespace
 {
 const QString LogDirectory = QStringLiteral("/var/log/farside-lwprobe");
-constexpr int MaxCaptureFiles = 12; // three type variants x three captures, with room for a stray capture run
+constexpr int MaxCaptureFiles = 15; // four type variants x three captures, with room for a stray capture run
 constexpr int DefaultStartDelaySeconds = 10;
 constexpr int ChildTimeoutSeconds = 45;
 
@@ -401,7 +404,7 @@ int runSleepWake(const QStringList &rest)
 // `type [delaySeconds]` is a PARENT: until its delay ends it makes no CoreGraphics, Carbon, Qt GUI or ScreenCaptureKit call (a
 // process that touches the window server before the login session is on the console gets a dead event source, and the first
 // CGEventCreate then deadlocks inside SkyLight). It then runs one watched CHILD per event path, `type-child <variant>`.
-// Variants (LoginWindowProbeKeys.h): iohid (relative pointer), iohid-abs (absolute pointer), null (CoreGraphics control, last).
+// Variants (LoginWindowProbeKeys.h): iohid-console-uid (relative pointer as the console uid, first), iohid (relative pointer), iohid-abs (absolute pointer), null (CoreGraphics control, last).
 
 /** Clamped 0..120; \a rest[0] when it is a number, else the default. */
 int startDelaySeconds(const QStringList &rest)
@@ -660,6 +663,64 @@ CGPoint pointerLocation()
     return location;
 }
 
+/** IOConsoleUsers (IORegistry root) reduced to plain entries; empty when the property is missing. */
+std::vector<ConsoleSessionEntry> readConsoleUsers()
+{
+    std::vector<ConsoleSessionEntry> entries;
+    const io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
+    if (root == IO_OBJECT_NULL) return entries;
+    CFTypeRef property = IORegistryEntryCreateCFProperty(root, CFSTR("IOConsoleUsers"), kCFAllocatorDefault, 0);
+    IOObjectRelease(root);
+    if (!property) return entries;
+    if (CFGetTypeID(property) == CFArrayGetTypeID()) {
+        const CFArrayRef array = static_cast<CFArrayRef>(property);
+        for (CFIndex i = 0; i < CFArrayGetCount(array); ++i) {
+            const CFTypeRef item = CFArrayGetValueAtIndex(array, i);
+            if (!item || CFGetTypeID(item) != CFDictionaryGetTypeID()) continue;
+            const CFDictionaryRef dictionary = static_cast<CFDictionaryRef>(item);
+            const auto number = [&](CFStringRef key) -> int {
+                int value = 0;
+                const CFTypeRef raw = CFDictionaryGetValue(dictionary, key);
+                if (raw && CFGetTypeID(raw) == CFNumberGetTypeID()) CFNumberGetValue(static_cast<CFNumberRef>(raw), kCFNumberIntType, &value);
+                return value;
+            };
+            const auto flag = [&](CFStringRef key) {
+                const CFTypeRef raw = CFDictionaryGetValue(dictionary, key);
+                return raw && CFGetTypeID(raw) == CFBooleanGetTypeID() && CFBooleanGetValue(static_cast<CFBooleanRef>(raw));
+            };
+            ConsoleSessionEntry entry;
+            entry.onConsole = flag(CFSTR("kCGSSessionOnConsoleKey"));
+            entry.uid = uint(number(CFSTR("kCGSSessionUserIDKey")));
+            entry.gid = uint(number(CFSTR("kCGSSessionGroupIDKey")));
+            entry.loginDone = flag(CFSTR("kCGSessionLoginDoneKey"));
+            entries.push_back(entry);
+        }
+    }
+    CFRelease(property);
+    return entries;
+}
+
+/** The iohid-console-uid step: becomes the on-console session's gid/uid before IOServiceOpen. 0 = go on, else the child's exit code. */
+int dropToConsoleUid()
+{
+    const auto session = selectConsoleSession(readConsoleUsers());
+    if (!session) {
+        say("type", QStringLiteral("stage=console-uid-missing"));
+        return 5;
+    }
+    say("type", QStringLiteral("console-session uid=%1 gid=%2 login-done=%3").arg(session->uid).arg(session->gid).arg(session->loginDone ? 1 : 0));
+    if (session->uid == uint(::geteuid())) {
+        say("type", QStringLiteral("stage=drop-not-needed"));
+        return 0;
+    }
+    int failure = 0;
+    if (::setgid(gid_t(session->gid)) != 0) failure = errno;
+    else if (::setuid(uid_t(session->uid)) != 0) failure = errno;
+    say("type", QStringLiteral("stage=dropped uid=%1 gid=%2 rc=%3")
+                    .arg(session->uid).arg(session->gid).arg(failure == 0 ? QStringLiteral("ok") : QString::fromLocal8Bit(::strerror(failure))));
+    return failure == 0 ? 0 : 6;
+}
+
 /** The child: the old runType, with the event path chosen by \a variant (g_variant is already set). */
 int runTypeChild(const QString &variant)
 {
@@ -683,11 +744,15 @@ int runTypeChild(const QString &variant)
     }
     std::unique_ptr<Sender> sender;
     if (variant == QLatin1String("null")) sender = std::make_unique<DirectSender>();
-    else if (variant == QLatin1String("iohid")) sender = std::make_unique<IohidSender>(IohidSender::Pointer::Relative);
+    else if (variant == QLatin1String("iohid") || variant == QLatin1String("iohid-console-uid")) sender = std::make_unique<IohidSender>(IohidSender::Pointer::Relative);
     else if (variant == QLatin1String("iohid-abs")) sender = std::make_unique<IohidSender>(IohidSender::Pointer::Absolute);
     else {
         say("type", QStringLiteral("refused: unknown variant %1").arg(variant));
         return 2;
+    }
+    if (variant == QLatin1String("iohid-console-uid")) {
+        // Same relative-pointer sequence as "iohid", from the console session's uid. Captures after the drop may fail: they are logged, not fatal.
+        if (const int dropped = dropToConsoleUid()) return dropped;
     }
     QString reason;
     if (!sender->ready(&reason)) {
@@ -860,7 +925,7 @@ int runLoginWindowProbe(const QByteArray &name, const QStringList &rest)
     if (name == "type") return runTypeParent(rest); // no application, no window-server call before its delay ends
     if (name == "type-child") {
         if (!isLoginWindowTypeVariant(rest.value(0))) {
-            say("type", QStringLiteral("usage: --lw-probe type-child iohid|iohid-abs|null"));
+            say("type", QStringLiteral("usage: --lw-probe type-child iohid-console-uid|iohid|iohid-abs|null"));
             return 2;
         }
         g_variant = rest.value(0);

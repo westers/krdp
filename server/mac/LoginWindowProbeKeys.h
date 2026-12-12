@@ -6,12 +6,15 @@
 
 #include <QString>
 
+#include <optional>
+#include <vector>
+
 namespace KRdp
 {
 /** The event paths `--lw-probe type` tries, one watched child each, in this order (the CoreGraphics control last). */
 inline const char *const *loginWindowTypeVariants(int *count)
 {
-    static const char *const variants[] = {"iohid", "iohid-abs", "null"};
+    static const char *const variants[] = {"iohid-console-uid", "iohid", "iohid-abs", "null"};
     *count = int(sizeof(variants) / sizeof(variants[0]));
     return variants;
 }
@@ -24,5 +27,23 @@ inline bool isLoginWindowTypeVariant(const QString &name)
         if (name == QLatin1String(variants[i])) return true;
     }
     return false;
+}
+
+/** One IOConsoleUsers entry, reduced to what the iohid-console-uid variant needs. */
+struct ConsoleSessionEntry
+{
+    bool onConsole = false;
+    uint uid = 0;
+    uint gid = 0;
+    bool loginDone = false;
+};
+
+/** The first entry that is on the console, or nothing. */
+inline std::optional<ConsoleSessionEntry> selectConsoleSession(const std::vector<ConsoleSessionEntry> &entries)
+{
+    for (const ConsoleSessionEntry &entry : entries) {
+        if (entry.onConsole) return entry;
+    }
+    return std::nullopt;
 }
 }

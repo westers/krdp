@@ -54,15 +54,29 @@ private Q_SLOTS:
         QFETCH(bool, expected);
         QCOMPARE(mayPostAtLoginWindow(user, uid, statOk, owner), expected);
     }
-    void variantNamesAreExactlyTheThreeCurrentOnes()
+    void variantNamesAreExactlyTheFourCurrentOnes()
     {
         int count = 0;
         const char *const *variants = loginWindowTypeVariants(&count);
         QStringList names;
         for (int i = 0; i < count; ++i) names << QLatin1String(variants[i]);
-        QCOMPARE(names, (QStringList{QStringLiteral("iohid"), QStringLiteral("iohid-abs"), QStringLiteral("null")}));
+        QCOMPARE(names, (QStringList{QStringLiteral("iohid-console-uid"), QStringLiteral("iohid"), QStringLiteral("iohid-abs"), QStringLiteral("null")}));
         for (const QString &name : names) QVERIFY(isLoginWindowTypeVariant(name));
-        for (const char *dropped : {"hid", "private", "session", "combined", "pid", "vhid", "", "NULL", "iohid ", "iohid-rel", "type"}) QVERIFY2(!isLoginWindowTypeVariant(QLatin1String(dropped)), dropped);
+        for (const char *dropped : {"hid", "private", "session", "combined", "pid", "vhid", "", "NULL", "iohid ", "iohid-rel", "iohid-console", "type"}) QVERIFY2(!isLoginWindowTypeVariant(QLatin1String(dropped)), dropped);
+    }
+    void consoleSessionPicksTheOnConsoleEntry()
+    {
+        QVERIFY(!selectConsoleSession({}).has_value());
+        QVERIFY(!selectConsoleSession({{false, 501, 20, true}}).has_value());
+        const auto only = selectConsoleSession({{true, 88, 88, false}});
+        QVERIFY(only.has_value());
+        QCOMPARE(only->uid, 88u);
+        QCOMPARE(only->gid, 88u);
+        QVERIFY(!only->loginDone);
+        const auto second = selectConsoleSession({{false, 501, 20, true}, {true, 0, 0, true}});
+        QVERIFY(second.has_value());
+        QCOMPARE(second->uid, 0u);
+        QVERIFY(second->loginDone);
     }
 };
 
