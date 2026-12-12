@@ -98,16 +98,16 @@ Stays manual: `ssh westers@<mac>` and the account password; macOS answers "Syste
 
 Probes run first; the implementation plan is written only after their verdicts. Full list P1-P11 in the facts file. The deciding ones:
 
-| Probe | Question | If it fails |
-|---|---|---|
-| P1 | Does CGEvent typing work as root at the login window? | Design stops; back to Steve (other input routes: IOHIDUserDevice virtual keyboard, or auto-login) |
-| P2 | What do console-user and session calls return at the login window? | Decides how 4.2 detects the seat |
-| P3 | Which permission prompts appear for the real signed worker, and do the Aqua grants carry over? | Decides the install steps |
-| P4/P5 | Order and timing of the two agents at sign-in and logout | Decides whether 4.5 is enough |
-| P6 | Display list with no monitor and after the SSH unlock | Decides 4.8 |
-| P7 | Display sleep and wake at the login window | Decides whether the guard works unchanged |
-| P9 | PAM with nobody signed in, and macOS failed-login counting | Decides 4.3 and section 5 |
-| P10 | A real remote sign-in, supervised | The feature itself |
+| Probe | Question | If it fails | Verdict (evidence: VERDICTS.md) |
+|---|---|---|---|
+| P1 | Does CGEvent typing work as root at the login window? | Design stops; back to Steve (other input routes: IOHIDUserDevice virtual keyboard, or auto-login) | REFUTED for CGEvent; IOHIDPostEvent works (R3a-R3d, R8-7) |
+| P2 | What do console-user and session calls return at the login window? | Decides how 4.2 detects the seat | CONFIRMED (R1, R8-6) |
+| P3 | Which permission prompts appear for the real signed worker, and do the Aqua grants carry over? | Decides the install steps | PARTLY (R1, R2a, R8-5) |
+| P4/P5 | Order and timing of the two agents at sign-in and logout | Decides whether 4.5 is enough | PARTLY (R6, P10) |
+| P6 | Display list with no monitor and after the SSH unlock | Decides 4.8 | CONFIRMED (R8-1 to R8-4) |
+| P7 | Display sleep and wake at the login window | Decides whether the guard works unchanged | CONFIRMED, display sleep only (R4a, R4b) |
+| P9 | PAM with nobody signed in, and macOS failed-login counting | Decides 4.3 and section 5 | PARTLY (R7) |
+| P10 | A real remote sign-in, supervised | The feature itself | CONFIRMED, one run; hand-over gap (P10) |
 
 ## 7. Done when
 
