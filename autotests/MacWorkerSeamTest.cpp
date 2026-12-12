@@ -167,13 +167,12 @@ private Q_SLOTS:
         Child child(rig.run);
         QSignalSpy attached(rig.gate.get(), &MacWorkerGate::workerAttached);
         QTRY_COMPARE_WITH_TIMEOUT(attached.size(), 1, 10000);
-        rig.consoleUser(false); // the console user leaves: drain, then SIGTERM through the gate
+        rig.consoleUser(false); // the console user leaves: drain, then SIGTERM through the gate; the login window takes the console
         QVERIFY(rig.host->m_handoff.draining());
-        QTRY_VERIFY_WITH_TIMEOUT(!rig.host->m_workerAlive, 5000);
         QTRY_COMPARE_WITH_TIMEOUT(child.process.state(), QProcess::NotRunning, 5000);
         QVERIFY(!rig.host->m_endpoint.authenticated());
-        rig.consoleUser(true); // a successor launch
-        QVERIFY(rig.host->m_workerAlive);
+        // The successor launch is the login window's worker (a different launch, not yet connected).
+        QTRY_VERIFY_WITH_TIMEOUT(rig.host->m_workerAlive && rig.host->m_workerSocket != first, 5000);
         const QString second = rig.host->m_workerSocket;
         QVERIFY(second != first);
         rig.host->workerExited(first); // the late exit of the replaced launch

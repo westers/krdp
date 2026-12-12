@@ -8,7 +8,6 @@
 
 #include <optional>
 
-#include "LwprobeRoute.h" // lwprobe: removed in plan B
 
 namespace KRdp::ConsoleSeat
 {
@@ -33,6 +32,7 @@ struct Session {
     /// Never rebuild it from `id`: logind escapes ids (session "3" lives at
     /// `/org/freedesktop/login1/session/_33`).
     QString objectPath;
+    bool loginWindow = false; ///< macOS: nobody owns the console and the login window is on it (uid is 0).
     bool operator==(const Session &) const = default;
 };
 
@@ -88,11 +88,11 @@ inline QString activeSessionId(const QList<Session> &sessions, Adapter adapter, 
 }
 
 /// Numeric uid of the selected live session; used to launch its capture worker.
-inline std::optional<quint32> activeSessionUid(const QList<Session> &sessions, Adapter adapter, const QString &seat = QStringLiteral("seat0"),
-                                               bool allowRootUid = LwprobeRoute::enabled()) // lwprobe: removed in plan B (the parameter)
+inline std::optional<quint32> activeSessionUid(const QList<Session> &sessions, Adapter adapter, const QString &seat = QStringLiteral("seat0"))
 {
     for (const auto &session : sessions) {
-        if (((adapter == Adapter::PhysicalUser && isPhysicalUser(session, seat)) || (adapter == Adapter::Greeter && isGreeter(session, seat))) && (session.uid != 0 || allowRootUid)) { // lwprobe: removed in plan B (the second operand)
+        const bool selected = (adapter == Adapter::PhysicalUser && isPhysicalUser(session, seat)) || (adapter == Adapter::Greeter && isGreeter(session, seat));
+        if (selected && (session.uid != 0 || session.loginWindow)) {
             return session.uid;
         }
     }

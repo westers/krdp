@@ -4,6 +4,7 @@
 #include <QTest>
 
 #include "ConsoleWorkerWire.h"
+#include "LoginWindowSeat.h"
 #include "ConsoleMicrophoneWire.h"
 #include "ConsoleCameraWire.h"
 
@@ -24,6 +25,7 @@ private Q_SLOTS:
     void roundTripsControlGeneration();
     void roundTripsResizeAndRejectsMalformedRequests();
     void rejectsOversizedRecord();
+    void helloAcceptsUidZeroOnlyForTheLoginWindow();
     void videoQualityIsBoundedAndGenerationScoped();
     void microphoneRecordsAreBoundedAndCorrelated();
     void cameraRecordsAreBoundedAndCorrelated();
@@ -1908,6 +1910,20 @@ void ConsoleWorkerWireTest::filePushGateIsStrict()
     hostOnly.filesClientToHost = false;
     hostOnly.filesHostToClient = true;
     QVERIFY(!mayStageFiles(control, hostOnly, true));
+}
+
+void ConsoleWorkerWireTest::helloAcceptsUidZeroOnlyForTheLoginWindow()
+{
+    const auto decode = [](const Hello &greeting) -> std::optional<Hello> {
+        Deframer deframer;
+        deframer.feed(frame(greeting));
+        const auto record = deframer.next();
+        return record ? hello(*record) : std::nullopt;
+    };
+    QVERIFY(decode({LoginWindowSeat::sessionId(), 0, QByteArray("t")}));
+    QVERIFY(!decode({QStringLiteral("console-0"), 0, QByteArray("t")}));    // root claiming a user desktop
+    QVERIFY(!decode({LoginWindowSeat::sessionId(), 501, QByteArray("t")})); // the login window id from a user
+    QVERIFY(decode({QStringLiteral("console-501"), 501, QByteArray("t")}));
 }
 
 QTEST_GUILESS_MAIN(ConsoleWorkerWireTest)

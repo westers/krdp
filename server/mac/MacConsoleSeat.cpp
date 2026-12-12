@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 #include "MacConsoleSeat.h"
 
+#include "LoginWindowSeat.h"
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 
@@ -24,23 +26,31 @@ Watcher::ConsoleUser systemConsoleUser()
 }
 }
 
-QList<ConsoleSeat::Session> sessionsFor(const QString &user, quint32 uid, bool allowRootSeat)
+QList<ConsoleSeat::Session> sessionsFor(const QString &user, quint32 uid)
 {
-    // lwprobe: removed in plan B. The test route's seat when nobody owns the console: uid 0, the root worker of the LoginWindow session.
     const bool nobody = user.isEmpty() || user == QLatin1String("loginwindow");
-    const bool rootSeat = allowRootSeat && nobody && uid == 0;
-    if (!rootSeat && (nobody || uid == 0)) {
-        return {};
-    }
     ConsoleSeat::Session session;
-    session.id = sessionId(uid);
-    session.user = rootSeat ? QStringLiteral("loginwindow") : user;
-    session.uid = uid;
     session.seat = QStringLiteral("seat0");
     session.type = QStringLiteral("wayland");
     session.sessionClass = QStringLiteral("user");
     session.state = QStringLiteral("active");
     session.active = true;
+    if (nobody) {
+        if (uid != 0) {
+            return {}; // no name but a user id: unclear, refused
+        }
+        session.id = LoginWindowSeat::sessionId();
+        session.user = QStringLiteral("loginwindow");
+        session.uid = 0;
+        session.loginWindow = true;
+        return {session};
+    }
+    if (uid == 0) {
+        return {}; // a named root user is nobody's desktop
+    }
+    session.id = sessionId(uid);
+    session.user = user;
+    session.uid = uid;
     return {session};
 }
 

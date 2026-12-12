@@ -4,18 +4,27 @@
 #pragma once
 
 #include "ConsoleSeat.h"
+#include "LoginWindowSeat.h"
 
 namespace KRdp::ConsoleHandoff
 {
 /** A specific Wayland session a capture worker may attach to. */
 struct Target {
+    enum class Kind : quint8 { User, LoginWindow };
     ConsoleSeat::Adapter adapter = ConsoleSeat::Adapter::None;
     QString sessionId;
     quint32 uid = 0;
+    Kind kind = Kind::User;
 
-    bool valid(bool allowRootUid = LwprobeRoute::enabled()) const // lwprobe: removed in plan B (the parameter)
+    bool valid() const
     {
-        return adapter != ConsoleSeat::Adapter::None && !sessionId.isEmpty() && (uid != 0 || allowRootUid); // lwprobe: removed in plan B
+        if (adapter == ConsoleSeat::Adapter::None || sessionId.isEmpty()) {
+            return false;
+        }
+        if (kind == Kind::LoginWindow) {
+            return uid == 0 && sessionId == LoginWindowSeat::sessionId();
+        }
+        return uid != 0;
     }
     bool operator==(const Target &) const = default;
 };
@@ -23,7 +32,12 @@ struct Target {
 inline Target targetFor(const QList<ConsoleSeat::Session> &sessions, const QString &seat = QStringLiteral("seat0"))
 {
     const auto adapter = ConsoleSeat::adapterFor(sessions, seat);
-    return {adapter, ConsoleSeat::activeSessionId(sessions, adapter, seat), ConsoleSeat::activeSessionUid(sessions, adapter, seat).value_or(0)};
+    const auto id = ConsoleSeat::activeSessionId(sessions, adapter, seat);
+    Target target{adapter, id, ConsoleSeat::activeSessionUid(sessions, adapter, seat).value_or(0)};
+    if (const auto found = ConsoleSeat::find(sessions, id); found && found->loginWindow) {
+        target.kind = Target::Kind::LoginWindow;
+    }
+    return target;
 }
 
 /**

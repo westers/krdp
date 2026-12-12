@@ -10,7 +10,6 @@
 #include <functional>
 
 #include "ConsoleSeat.h"
-#include "LwprobeRoute.h" // lwprobe: removed in plan B
 
 namespace KRdp::MacConsoleSeat
 {
@@ -21,11 +20,11 @@ inline QString sessionId(quint32 uid)
 }
 
 /**
- * The console user as the seat list the broker understands: one active session, or none at the login window
- * (\a user empty or "loginwindow", or uid 0). With \a allowRootSeat (the login-window test route only) the login window is a root seat instead. The type field says "wayland" because that is what
+ * The console user as the seat list the broker understands: one active session, or the login window when nobody owns the console
+ * (\a user empty or "loginwindow", with uid 0). Anything else that looks like nobody is refused. The type field says "wayland" because that is what
  * ConsoleSeat::isPhysicalUser() asks for; it means "a graphical desktop".
  */
-QList<ConsoleSeat::Session> sessionsFor(const QString &user, quint32 uid, bool allowRootSeat = LwprobeRoute::enabled()); // lwprobe: removed in plan B (the parameter)
+QList<ConsoleSeat::Session> sessionsFor(const QString &user, quint32 uid);
 
 /** Who owns the console now, asked once a second. */
 class Watcher : public QObject

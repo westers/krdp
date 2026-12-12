@@ -44,11 +44,8 @@ inline bool allowed(const ConsoleHandoff::Target &seat, bool locked, std::option
  * The stricter rule of a platform without a greeter or shared lock screen (macOS): only the user whose desktop
  * is on the console, locked or not, and nobody while no one is signed in.
  */
-inline bool ownerOnly(const ConsoleHandoff::Target &seat, std::optional<quint32> clientUid,
-                      std::optional<quint32> lwprobeUid = LwprobeRoute::admittedUid()) // lwprobe: removed in plan B (the parameter)
+inline bool ownerOnly(const ConsoleHandoff::Target &seat, std::optional<quint32> clientUid)
 {
-    // lwprobe: removed in plan B. The test route's root seat (nobody signed in) admits the one account named in FARSIDE_LWPROBE_USER.
-    const bool lwprobe = lwprobeUid && clientUid && seat.uid == 0 && *clientUid == *lwprobeUid;
-    return clientUid && seat.adapter == ConsoleSeat::Adapter::PhysicalUser && (*clientUid == seat.uid || lwprobe);
+    return clientUid && seat.adapter == ConsoleSeat::Adapter::PhysicalUser && seat.kind == ConsoleHandoff::Target::Kind::User && *clientUid == seat.uid;
 }
 }
