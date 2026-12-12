@@ -2946,3 +2946,11 @@ This is spec section 7. Nothing here is an agent step except the build and the l
 9. Deferred minors: the disposition table and Tasks 4, 5, 10.
 10. Live gate D: Task 13.
 11. [Jev] steps: Task 3 step 6, Task 9 step 2, Task 12 step 3, Task 13 step 2.
+
+## Amendments after Steve's review (2026-12-12)
+
+Steve approved the plan and answered the open questions. These lines override the text above where they differ.
+
+1. **Bundle the libraries (Task 10, replaces "check prints a WARNING").** The root worker and the broker must not load any library from a folder that a normal user can write (today: Homebrew Qt under `/opt/homebrew`). The build bundles Qt and every other non-system library into `farside-worker.app` (`Contents/Frameworks`, `Contents/PlugIns`) and beside `farside-console-host` before the binaries are signed, so the signed build folder is self-contained and `install` copies it whole to `/Library/Application Support/Farside/bin/`. `farside-services.sh check` reports a library that would load from a folder not owned by root (or writable by group or others) as an ERROR and exits non-zero; `install` runs the same check on the source folder first and refuses. The test in section 4d changes from "WARNING, exit 0" to "ERROR, non-zero exit, nothing installed". This makes the install safe on a Mac with several user accounts.
+2. **Decision B2 stands.** The lock screen and the signed-in session keep `CGEventPoster`. Gate checks G4 and G8 prove it on the final build.
+3. **Steve is away during execution.** Steps that need Steve at the Mac (signed builds through the helper, `sudo`, reboot, sign-in, the Task 9 live confirmation, Task 13) are collected and handed to him at the end; everything else is done first.
