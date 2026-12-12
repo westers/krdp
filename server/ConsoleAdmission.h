@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <QSet>
+
 #include <optional>
 
 #include "ConsoleHandoff.h"
@@ -42,10 +44,17 @@ inline bool allowed(const ConsoleHandoff::Target &seat, bool locked, std::option
 
 /**
  * The stricter rule of a platform without a greeter or shared lock screen (macOS): only the user whose desktop
- * is on the console, locked or not, and nobody while no one is signed in.
+ * is on the console, locked or not; at the login window only an account on the allow-list; nobody otherwise.
+ * Root is never admitted at the login window, whatever the list holds.
  */
-inline bool ownerOnly(const ConsoleHandoff::Target &seat, std::optional<quint32> clientUid)
+inline bool ownerOnly(const ConsoleHandoff::Target &seat, std::optional<quint32> clientUid, const QSet<quint32> &loginWindowUids = {})
 {
-    return clientUid && seat.adapter == ConsoleSeat::Adapter::PhysicalUser && seat.kind == ConsoleHandoff::Target::Kind::User && *clientUid == seat.uid;
+    if (!clientUid || seat.adapter != ConsoleSeat::Adapter::PhysicalUser) {
+        return false;
+    }
+    if (seat.kind == ConsoleHandoff::Target::Kind::LoginWindow) {
+        return *clientUid != 0 && loginWindowUids.contains(*clientUid);
+    }
+    return seat.kind == ConsoleHandoff::Target::Kind::User && *clientUid == seat.uid;
 }
 }

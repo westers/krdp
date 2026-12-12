@@ -1311,6 +1311,12 @@ target_link_libraries(ConnectionAdmissionTest PRIVATE Qt6::Test Qt6::Core Qt6::N
 add_test(NAME ConnectionAdmissionTest COMMAND ConnectionAdmissionTest)
 set_tests_properties(ConnectionAdmissionTest PROPERTIES TIMEOUT 60)
 
+add_executable(LoginWindowAllowListTest LoginWindowAllowListTest.cpp)
+target_include_directories(LoginWindowAllowListTest PRIVATE ${CMAKE_SOURCE_DIR}/server)
+target_link_libraries(LoginWindowAllowListTest PRIVATE Qt6::Test Qt6::Core)
+add_test(NAME LoginWindowAllowListTest COMMAND LoginWindowAllowListTest)
+set_tests_properties(LoginWindowAllowListTest PROPERTIES TIMEOUT 60)
+
 # REVIEW-S1: the PAM conversation callback.
 add_executable(PamConversationTest PamConversationTest.cpp)
 target_include_directories(PamConversationTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${PAM_INCLUDE_DIR})

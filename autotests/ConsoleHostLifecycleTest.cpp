@@ -9,6 +9,7 @@
 #include "ConsoleHostController.h"
 #include "ConsoleSeatWatcher.h"
 #include "FakeLogindBus.h"
+#include "LoginWindowSeat.h"
 #include "ConsoleWorkerSession.h"
 #include "RdpConnection.h"
 #include "Server.h"
@@ -16,6 +17,7 @@
 #include <QDataStream>
 #include <QMouseEvent>
 #include <QLocalSocket>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -40,6 +42,14 @@ ConsoleSeat::Session user(const QString &id, quint32 uid, bool locked = false)
     session.state = QStringLiteral("active");
     session.active = true;
     session.locked = locked;
+    return session;
+}
+
+ConsoleSeat::Session loginWindowSession()
+{
+    ConsoleSeat::Session session = user(LoginWindowSeat::sessionId(), 0);
+    session.user = QStringLiteral("loginwindow");
+    session.loginWindow = true;
     return session;
 }
 
@@ -524,6 +534,94 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(!host.m_control.admitted(visitorId), 1000);
         QVERIFY(host.m_control.admitted(ownerId));
         QTRY_COMPARE(refused, (QList<RdpConnection *>{&visitor}));
+    }
+
+    // L1: at the login window only an allow-listed account is admitted, whatever its password was.
+    void theLoginWindowAdmitsOnlyAllowListedAccounts()
+    {
+        Server server;
+        ConsoleHostController host(&server, {}, {});
+        host.setOwnerOnly(true);
+        host.setLoginWindowUids([] { return QSet<quint32>{501}; });
+        quint32 uid = 502;
+        host.setUidResolver([&uid](RdpConnection *) -> std::optional<quint32> { return uid; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({loginWindowSession()});
+        RdpConnection stranger(&server, -1);
+        host.addClient(&stranger);
+        Q_EMIT stranger.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE(refused.size(), 1);
+        uid = 501;
+        RdpConnection listed(&server, -1);
+        host.addClient(&listed);
+        const auto listedId = host.m_clients.back()->id;
+        Q_EMIT listed.stateChanged(RdpConnection::State::Streaming);
+        QVERIFY(host.m_control.admitted(listedId));
+        QCOMPARE(refused.size(), 1);
+    }
+
+    void anEmptyOrMissingAllowListAdmitsNobodyAndSaysWhy()
+    {
+        Server server;
+        ConsoleHostController host(&server, {}, {});
+        host.setOwnerOnly(true);
+        host.setLoginWindowUids([] { return QSet<quint32>{}; });
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return 501; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({loginWindowSession()});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE(refused.size(), 1);
+        QVERIFY(host.refusalMessage(false).contains(QStringLiteral("allow-list")));
+        QVERIFY(!host.refusalMessage(false).contains(QStringLiteral("someone has to be signed in")));
+    }
+
+    void withoutAProviderNobodyIsAdmittedAtTheLoginWindow()
+    {
+        Server server;
+        ConsoleHostController host(&server, {}, {});
+        host.setOwnerOnly(true);
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return 501; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({loginWindowSession()});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE(refused.size(), 1);
+    }
+
+    void aSignedInUserKeepsTheOldOwnerOnlyRuleEvenForAnAllowListedAccount()
+    {
+        Server server;
+        ConsoleHostController host(&server, {}, {});
+        host.setOwnerOnly(true);
+        host.setLoginWindowUids([] { return QSet<quint32>{501, 502}; });
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return 502; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({user(QStringLiteral("console-501"), 501)});
+        RdpConnection other(&server, -1);
+        host.addClient(&other);
+        Q_EMIT other.stateChanged(RdpConnection::State::Streaming);
+        QTRY_COMPARE(refused.size(), 1);
+    }
+
+    void ownerOnlyAtTheLoginWindow()
+    {
+        using ConsoleAdmission::ownerOnly;
+        const auto lw = ConsoleHandoff::targetFor({loginWindowSession()});
+        QVERIFY(ownerOnly(lw, 501, {501}));
+        QVERIFY(!ownerOnly(lw, 502, {501}));
+        QVERIFY(!ownerOnly(lw, std::nullopt, {501}));
+        QVERIFY(!ownerOnly(lw, 0, {0, 501}));   // root is never a client (A5 M5)
+        QVERIFY(!ownerOnly(lw, 501, {}));
+        const auto me = ConsoleHandoff::targetFor({user(QStringLiteral("console-501"), 501)});
+        QVERIFY(ownerOnly(me, 501, {}));
+        QVERIFY(!ownerOnly(me, 502, {502}));
     }
 
     // The macOS rule: only the user on the console, locked or not, and nobody without one.

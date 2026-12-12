@@ -822,7 +822,9 @@ bool ConsoleHostController::admissible(const Client &client) const
 {
     const auto seat = ConsoleHandoff::targetFor(m_sessions);
     if (m_ownerOnly) {
-        return ConsoleAdmission::ownerOnly(seat, client.uid);
+        const bool atLoginWindow = seat.kind == ConsoleHandoff::Target::Kind::LoginWindow;
+        const QSet<quint32> listed = (atLoginWindow && m_loginWindowUids) ? m_loginWindowUids() : QSet<quint32>{};
+        return ConsoleAdmission::ownerOnly(seat, client.uid, listed);
     }
     const auto session = ConsoleSeat::find(m_sessions, seat.sessionId);
     return ConsoleAdmission::allowed(seat, session && session->locked, client.uid);
@@ -841,9 +843,17 @@ void ConsoleHostController::enforceAdmission()
     }
 }
 
+QString ConsoleHostController::loginWindowRefusal() const
+{
+    return u"this account is not on the allow-list for the login window of this computer, or the allow-list is empty or unsafe; ask the owner to add it"_s;
+}
+
 QString ConsoleHostController::refusalMessage(bool seatChanged) const
 {
     if (m_ownerOnly) {
+        if (ConsoleHandoff::targetFor(m_sessions).kind == ConsoleHandoff::Target::Kind::LoginWindow) {
+            return loginWindowRefusal();
+        }
         return u"only the user who is signed in at this computer may connect, and someone has to be signed in"_s;
     }
     return seatChanged ? u"the physical console now shows another account's unlocked desktop"_s

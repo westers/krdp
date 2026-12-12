@@ -111,6 +111,11 @@ public:
     void setUidResolver(UidResolver resolver);
     /** Only the console user may connect (ConsoleAdmission::ownerOnly). Set before clients connect. */
     void setOwnerOnly(bool ownerOnly) { m_ownerOnly = ownerOnly; }
+    using LoginWindowUids = std::function<QSet<quint32>()>;
+    /** The accounts admitted at the login window (the allow-list); without a provider nobody is. Asked on every check. */
+    void setLoginWindowUids(LoginWindowUids provider) { m_loginWindowUids = std::move(provider); }
+    /** The refusal text at the login window: names the allow-list. */
+    QString loginWindowRefusal() const;
     /** Refuse an admitted client when no capture worker is ready after this long; 0 (default) waits for ever. */
     void setWorkerReadyLimit(int milliseconds);
     /** Set before clients connect. */
@@ -371,6 +376,7 @@ private:
     std::vector<std::unique_ptr<Client>> m_clients;
     bool m_inputEnabled = false;
     bool m_ownerOnly = false;
+    LoginWindowUids m_loginWindowUids;
     HostFeatures m_features;
     QTimer m_readyDeadline;
     QString m_workerRefusal;     // why the waiting clients are refused instead of "cannot be captured" (a worker-reported permission)

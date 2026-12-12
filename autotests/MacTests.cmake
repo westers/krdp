@@ -27,6 +27,7 @@ set_source_files_properties(${CMAKE_SOURCE_DIR}/src/SafeThread.cpp PROPERTIES CO
 krdp_mac_test(PasswordScrubTest LINK freerdp winpr)
 krdp_mac_test(PreAuthChannelGateTest LINK KRdp freerdp winpr)
 krdp_mac_test(ConnectionAdmissionTest LINK Qt6::Network)
+krdp_mac_test(LoginWindowAllowListTest)
 krdp_mac_test(ConsoleWorkerWireTest LINK Qt6::Gui)
 krdp_mac_test(ConsoleInputStateTest LINK Qt6::Gui)
 krdp_mac_test(BrokerControlRecordsTest LINK Qt6::Gui KRdp)

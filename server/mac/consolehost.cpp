@@ -26,6 +26,7 @@
 #include "BrokerStartupChecks.h"
 #include "ConsoleHostController.h"
 #include "HostCertificate.h"
+#include "LoginWindowAllowList.h"
 #include "MacConsoleSeat.h"
 #include "MacWorkerGate.h"
 #include "StallDetector.h"
@@ -117,6 +118,8 @@ int main(int argc, char **argv)
     QObject::connect(&gate, &KRdp::MacWorkerGate::workerExited, &host, &KRdp::ConsoleHostController::workerExited, Qt::QueuedConnection);
     KRdp::MacConsoleSeat::Watcher seat;
     QObject::connect(&seat, &KRdp::MacConsoleSeat::Watcher::sessionsChanged, &host, &KRdp::ConsoleHostController::setSeatSessions);
+    KRdp::LoginWindowAllowList::Source allowList(QString::fromLatin1(KRdp::LoginWindowAllowList::DefaultPath), KRdp::LoginWindowAllowList::systemLookup());
+    host.setLoginWindowUids([&allowList] { return allowList.uids(); });
     host.setOwnerOnly(true);
     host.setWorkerReadyLimit(15000);
     host.setHostFeatures({false, false, false, false, false});
