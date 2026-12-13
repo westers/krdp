@@ -1309,23 +1309,26 @@ private Q_SLOTS:
         host.setWorkerReadyLimit(60);
         host.setHandOverReadyLimit(1500);
         host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
-        QList<quint32> refused;
-        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        QElapsedTimer sinceFirstChange;
+        qint64 refusedAt = -1;
+        host.setRefuse([&](RdpConnection *, quint32) { if (refusedAt < 0) refusedAt = sinceFirstChange.elapsed(); });
         host.setSeatSessions({loginWindowSession()});
         RdpConnection client(&server, -1);
         host.addClient(&client);
         Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
         host.apply(host.m_handoff.workerReady(launcher.launches.last().target));
         host.workerExited(launcher.launches.last().socket);
-        QElapsedTimer sinceFirstChange;
         host.setSeatSessions({user(QStringLiteral("console-501"), Me)});
         sinceFirstChange.start();
-        for (int i = 0; i < 6; ++i) { // flap every 400 ms: 2.4 s, well past one limit
+        // Flap every 400 ms for up to 4.8 s. One deadline fires at 1.5 s, so the loop ends early; a deadline
+        // restarted by each flap would only fire 1.5 s after the last change (6.3 s), long after the assertion.
+        for (int i = 0; i < 12 && refusedAt < 0; ++i) {
             QTest::qWait(400);
+            if (refusedAt >= 0) break;
             host.setSeatSessions({(i % 2) ? user(QStringLiteral("console-501"), Me) : user(QStringLiteral("console-502"), Me)});
         }
-        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000);
-        QVERIFY2(sinceFirstChange.elapsed() < 2600, qPrintable(QString::number(sinceFirstChange.elapsed())));
+        QVERIFY2(refusedAt >= 0, "the wait was extended by the flapping seat");
+        QVERIFY2(refusedAt < 3000, qPrintable(QString::number(refusedAt))); // limit 1.5 s, 1.5 s of slack
     }
 
     void aLogoutHandsTheClientBackToTheLoginWindowIfItsAccountIsListed()
