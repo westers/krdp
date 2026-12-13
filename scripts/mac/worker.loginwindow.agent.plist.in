@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>io.github.westers.farside.worker.loginwindow</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@WORKER@/Contents/MacOS/farside-worker</string>
+        <string>--seat</string>
+        <string>login-window</string>
+    </array>
+    <!-- Loads in the LoginWindow session (the login screen, before anybody signs in) and runs as root. -->
+    <key>LimitLoadToSessionType</key><string>LoginWindow</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key><string>/var/root</string>
+        <key>QT_ENABLE_REGEXP_JIT</key><string>0</string>
+        <key>QT_MESSAGE_PATTERN</key><string>%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}</string>
+    </dict>
+    <key>RunAtLoad</key><true/>
+    <!-- Restart policy. The worker exits 0 when a user owns the console or the login window left (a normal end: launchd must
+         not restart it; the next login window loads this agent again). Any other exit or a crash is restarted. That includes
+         exit 75 (no display yet) and exit 2 (not root or a bad seat): launchd starts them again after ThrottleInterval, so at
+         most one start every 10 s, one log line each. Accepted: a start costs a few milliseconds, and a crash comes back
+         within 10 s while somebody waits at the login screen. -->
+    <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+    <key>ThrottleInterval</key><integer>10</integer>
+    <key>ProcessType</key><string>Interactive</string>
+    <key>Umask</key><integer>63</integer>
+    <key>StandardOutPath</key><string>@LOGDIR@/worker-loginwindow.log</string>
+    <key>StandardErrorPath</key><string>@LOGDIR@/worker-loginwindow.log</string>
+    <key>SoftResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+    <key>HardResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+</dict>
+</plist>

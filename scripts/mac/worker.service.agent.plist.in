@@ -10,7 +10,7 @@
         <string>@LOCK@</string>
     </array>
     <key>LimitLoadToSessionType</key><string>Aqua</string>
-    <key>EnvironmentVariables</key><dict><key>QT_MESSAGE_PATTERN</key><string>%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}</string></dict>
+    <key>EnvironmentVariables</key><dict><key>QT_ENABLE_REGEXP_JIT</key><string>0</string><key>QT_MESSAGE_PATTERN</key><string>%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}</string></dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ThrottleInterval</key><integer>10</integer>

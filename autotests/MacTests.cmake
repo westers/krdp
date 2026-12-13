@@ -110,6 +110,6 @@ if(BASH_EXECUTABLE)
         ${CMAKE_CURRENT_SOURCE_DIR}/MacServicesScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh)
     set_tests_properties(MacServicesScriptTest PROPERTIES TIMEOUT 60)
     add_test(NAME MacBundleSelfContainedTest COMMAND ${BASH_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/MacBundleSelfContainedTest.sh $<TARGET_FILE_DIR:farside-console-host>)
+        ${CMAKE_CURRENT_SOURCE_DIR}/MacBundleSelfContainedTest.sh $<TARGET_FILE_DIR:farside-console-host> ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh)
     set_tests_properties(MacBundleSelfContainedTest PROPERTIES TIMEOUT 120)
 endif()

@@ -4,9 +4,11 @@
 # The root-run Farside binaries (the broker and the worker app) must load no library from outside their own bundle folder
 # and the macOS system folders, so no folder a normal user can write (Homebrew, /usr/local, a build tree, a home folder) is
 # ever searched. Independent of farside-services.sh (it uses its own otool reading) so a bug there cannot hide a bug here.
-# Usage: MacBundleSelfContainedTest.sh <folder holding farside-console-host and farside-worker.app>   (macOS only)
+# Usage: MacBundleSelfContainedTest.sh <folder holding farside-console-host and farside-worker.app> [farside-services.sh]   (macOS only)
+# With the script it also runs its check-libs on the folder: both readings of the build must agree.
 set -euo pipefail
-bin=${1:?usage: MacBundleSelfContainedTest.sh <bin folder>}
+bin=${1:?usage: MacBundleSelfContainedTest.sh <bin folder> [farside-services.sh]}
+services=${2:-}
 fail=0
 bad() { echo "FAIL: $*" >&2; fail=1; }
 
@@ -66,6 +68,10 @@ while IFS= read -r f; do
     file -b "$f" | grep -q 'Mach-O' || continue
     codesign --verify --strict "$f" 2>/dev/null || bad "$f is not validly signed"
 done < <(find "$bin/Frameworks" -type f)
+
+if [ -n "$services" ]; then
+    FARSIDE_BUILD="$bin" FARSIDE_OWNER_HOME="$HOME" "$services" check-libs >/dev/null || bad "farside-services.sh check-libs refuses this build"
+fi
 
 [ "$fail" = 0 ] || exit 1
 echo "MacBundleSelfContainedTest: $count Mach-O files, all inside the bundle or the system folders"
