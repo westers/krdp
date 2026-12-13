@@ -71,12 +71,26 @@ set_source_files_properties(LoginWindowProbe.cpp PROPERTIES COMPILE_OPTIONS "-x;
 
 target_link_libraries(farside-worker PRIVATE KRdpMacLoginWindowInput KRdpMacCapture KRdpMacInput KRdpMacSystem KRdpMacWorker KRdp Qt6::Core Qt6::Gui "-framework SystemConfiguration" "-framework ScreenCaptureKit" "-framework Carbon" pam)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
+# Self-contained build (plan B task 10, Amendment 1): the root login-window worker and the broker load no library from a folder a
+# normal user can write. The libraries are copied into the bundle (Contents/Frameworks) and beside the broker (bin/Frameworks)
+# BEFORE the final signature, and the copies are signed here first (inside-out). Qt needs no plug-ins in these two processes
+# (QCoreApplication, no TLS or image decoding through Qt), so there is no PlugIns folder; autotests/MacBundleSelfContainedTest.sh
+# fails when a library, an rpath or a plug-in reference escapes the bundle.
+set(_farside_bundle_sign --identity "${FARSIDE_CODESIGN_IDENTITY}")
+if(FARSIDE_CODESIGN_KEYCHAIN)
+    list(APPEND _farside_bundle_sign --keychain "${FARSIDE_CODESIGN_KEYCHAIN}")
+endif()
+set(_farside_bundle ${CMAKE_SOURCE_DIR}/scripts/mac/farside-bundle.sh)
 add_custom_command(TARGET farside-worker POST_BUILD
+    COMMAND /bin/bash ${_farside_bundle} --dest $<TARGET_BUNDLE_CONTENT_DIR:farside-worker>/Frameworks
+            --rpath @executable_path/../Frameworks ${_farside_bundle_sign} $<TARGET_FILE:farside-worker>
     COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.worker --options runtime
             --entitlements ${CMAKE_CURRENT_SOURCE_DIR}/worker.entitlements $<TARGET_BUNDLE_DIR:farside-worker>
     VERBATIM)
-# The broker: identity and identifier only. No hardened runtime and no entitlements (it loads Homebrew's Qt, and a root
-# process with disable-library-validation would be the risk spec 5 rules out).
+# The broker: identity and identifier only. No hardened runtime and no entitlements (a root process with
+# disable-library-validation would be the risk spec 5 rules out). Its libraries are its own copies in bin/Frameworks.
 add_custom_command(TARGET farside-console-host POST_BUILD
+    COMMAND /bin/bash ${_farside_bundle} --dest $<TARGET_FILE_DIR:farside-console-host>/Frameworks
+            --rpath @executable_path/Frameworks ${_farside_bundle_sign} $<TARGET_FILE:farside-console-host>
     COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.console-host $<TARGET_FILE:farside-console-host>
     VERBATIM)

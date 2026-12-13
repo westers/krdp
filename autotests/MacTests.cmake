@@ -101,3 +101,15 @@ krdp_mac_test(MacLoginWindowInputLoopTest LINK Qt6::Gui)
 krdp_mac_test(MacLoginWindowPosterTest LINK Qt6::Gui)
 krdp_mac_test(MacPrivilegeDropTest)
 krdp_mac_test(MacSystemTest LINK KRdpMacSystem)
+
+# Plan B task 10 (Amendment 1): the root-run binaries are self-contained (no library, rpath or link outside the bundle and the system folders).
+find_program(BASH_EXECUTABLE bash)
+if(BASH_EXECUTABLE)
+    # The services script test also runs here: plutil lints the three rendered plists for real.
+    add_test(NAME MacServicesScriptTest COMMAND ${BASH_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/MacServicesScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh)
+    set_tests_properties(MacServicesScriptTest PROPERTIES TIMEOUT 60)
+    add_test(NAME MacBundleSelfContainedTest COMMAND ${BASH_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/MacBundleSelfContainedTest.sh $<TARGET_FILE_DIR:farside-console-host>)
+    set_tests_properties(MacBundleSelfContainedTest PROPERTIES TIMEOUT 120)
+endif()
