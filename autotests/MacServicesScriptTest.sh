@@ -33,6 +33,7 @@ fi
 if [ "$1" = print ]; then
     case "$2" in
         gui/501) [ -z "${FAKE_NO_GUI:-}" ]; exit $? ;;
+        gui/501/io.github.westers.farside.worker) [ -z "${FAKE_AGENT_STUCK:-}" ] || exit 0 ;;
         system/io.github.westers.farside.console-host)
             if [ -n "${FAKE_STICKY:-}" ]; then n=$(cat "$FAKE_STICKY"); if [ "$n" -gt 0 ]; then echo $((n - 1)) >"$FAKE_STICKY"; exit 0; fi; fi ;;
     esac
@@ -355,6 +356,50 @@ FARSIDE_CODESIGN="$scratch/codesign-dr" refuse_install_signed "$script" install
 case "$out" in *"designated requirement"*) ;; *) fail "no designated-requirement message: $out" ;; esac
 export FARSIDE_ALLOW_UNSIGNED=1
 
+# 6e. the verified copy goes in place with a move that can fail: the previous copy is restored, and the message says what was and was
+# not changed. A daemon that was stopped when the agent would not stop is named as such, not "nothing was written".
+printf '#!/bin/sh\nexit 1\n' >"$scratch/mv-fail"; chmod +x "$scratch/mv-fail"
+binstate() { (cd "$rootbin" && find . -type f -exec cksum {} + | sort; find . -type l | sort) | cksum; }   # the installed copy (bin.prev may be replaced)
+before=$(binstate)
+out=$(FARSIDE_MV="$scratch/mv-fail" "$script" install 2>&1) && fail "install passed with a failing move"
+case "$out" in *"previous copy was restored"*"stopped"*) ;; *) fail "no restore message: $out" ;; esac
+[ -x "$rootbin/farside-console-host" ] || fail "the previous copy was not restored"
+[ ! -e "$scratch/root/Library/Application Support/Farside/bin.new" ] || fail "the staging folder was left after a failed move"
+[ "$before" = "$(binstate)" ] || fail "a failed move changed the installed files"
+before=$(state)
+out=$(FAKE_AGENT_STUCK=1 FARSIDE_BOOTOUT_TRIES=1 "$script" install 2>&1) && fail "install passed with an agent that would not stop"
+case "$out" in *"already stopped"*) ;; *) fail "the stopped daemon was not named: $out" ;; esac
+case "$out" in *"nothing was written"*) fail "a false 'nothing was written': $out" ;; esac
+[ "$before" = "$(state)" ] || fail "a refused swap changed the installed files"
+
+# 6f. an existing allow-list is checked before use: a symbolic link (also a dangling one), a directory or a file that group or others can
+# write is refused with the reason, and nothing is written through it.
+mv "$users" "$scratch/users.keep"
+ln -s "$scratch/users.keep" "$users"
+refuse_install "a symbolic link as allow-list"
+case "$out" in *"symbolic link"*) ;; *) fail "link allow-list not named: $out" ;; esac
+rm -- "$users"; ln -s "$scratch/nowhere" "$users"
+refuse_install "a dangling symbolic link as allow-list"
+case "$out" in *"symbolic link"*) ;; *) fail "dangling allow-list not named: $out" ;; esac
+[ ! -e "$scratch/nowhere" ] || fail "install wrote through a dangling allow-list link"
+rm -- "$users"; mkdir "$users"
+refuse_install "a directory as allow-list"
+case "$out" in *"not a regular file"*) ;; *) fail "directory allow-list not named: $out" ;; esac
+rmdir "$users"; cp "$scratch/users.keep" "$users"; chmod 666 "$users"
+refuse_install "an allow-list that others can write"
+case "$out" in *"written by group or others"*) ;; *) fail "writable allow-list not named: $out" ;; esac
+chmod 644 "$users"; rm -- "$scratch/users.keep"
+"$script" install >/dev/null || fail "install failed with a good allow-list again"
+
+# 6g. a refused install creates nothing: on a fresh root a refusal after staging (another designated requirement) leaves no Farside folder.
+root2="$scratch/root2"; mkdir -p "$root2"
+unset FARSIDE_ALLOW_UNSIGNED
+out=$(FARSIDE_ROOT="$root2" FARSIDE_CODESIGN="$scratch/codesign-dr" "$script" install 2>&1) && fail "install passed with another designated requirement"
+case "$out" in *"designated requirement"*) ;; *) fail "no designated-requirement refusal: $out" ;; esac
+export FARSIDE_ALLOW_UNSIGNED=1
+# (the scratch root has no Library folders of its own, so the parents the staging made are not counted: the Farside folder, the plists and the logs are)
+[ -z "$(find "$root2" -mindepth 1 \( -name Farside -o -name 'LaunchDaemons' -o -name 'LaunchAgents' -o -name farside -o -name '*.plist' -o -name 'bin.new' \) -print -quit)" ] || fail "a refused install left files behind: $(find "$root2" | head)"
+
 # 7. uninstall boots both out, removes the three plists and both copies, keeps the allow-list and the logs.
 : >"$FAKE_LOG"
 "$script" uninstall >/dev/null
@@ -377,6 +422,7 @@ for f in "$daemon" "$agent" "$lwagent"; do [ ! -e "$f" ] || fail "uninstall left
 [ -d "$rootbin" ] || fail "uninstall removed the binaries of a job that is still loaded"
 out=$(FAKE_LW_PIDS="4242 4243" "$script" uninstall 2>&1) || fail "uninstall failed with a login-window worker running: $out"
 case "$out" in *"sudo kill 4242 4243"*"next login window"*) ;; *) fail "no stop command for the login-window worker: $out" ;; esac
+case "$out" in *"being removed"*) ;; *) fail "uninstall did not say the worker's binaries are being removed: $out" ;; esac
 [ ! -e "$rootbin" ] || fail "the second uninstall left the binaries"
 
 # 8. status never changes anything.

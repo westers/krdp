@@ -165,7 +165,7 @@ EOF
 }
 
 # The parts of a build folder (or of its root-owned copy) that hold code.
-bundle_items() { local i; for i in farside-console-host farside-worker.app Frameworks; do [ -e "$1/$i" ] && echo "$i"; done; return 0; }
+bundle_items() { local i; for i in farside-console-host farside-worker.app Frameworks qt.conf; do [ -e "$1/$i" ] && echo "$i"; done; return 0; }
 
 # Every Mach-O file in the tree must load only system libraries and files inside the tree, or a file that root owns in
 # folders that only root can write. Counts what it finds in LIB_ERRORS.
@@ -296,8 +296,8 @@ boot_out_try() {
     done
     return 0
 }
-boot_out() {
-    boot_out_try "$1" || die "nothing was written. Try: sudo launchctl bootout $1"
+boot_out() {   # only used for the first job: nothing was changed yet when it fails
+    boot_out_try "$1" || die "nothing was changed. Try: sudo launchctl bootout $1"
 }
 
 recovery_report() {
@@ -344,15 +344,18 @@ verify_copy() {   # <staged folder>
 }
 
 STAGE_DIR=""
+CREATED_BINROOT=""   # set when this run created the Farside folder: a refusal removes it again (nothing is left behind)
+MOVE="${FARSIDE_MV:-mv}"   # test hook: the move that puts the verified copy in place
 # Copies the verified build to <BINROOT>/bin.new. Changes nothing that is installed.
 stage_binaries() {
     local item
     STAGE_DIR="$BINROOT/bin.new"
+    [ -d "$BINROOT" ] || CREATED_BINROOT=1
     install -d -m 755 "$BINROOT"
     rm -rf -- "${STAGE_DIR:?}"                  # our own staging folder
     install -d -m 755 "$STAGE_DIR"
     for item in $(bundle_items "$BUILD"); do
-        if [ -d "$BUILD/$item" ]; then copy_tree "$BUILD/$item" "$STAGE_DIR/$item"; else install -m 755 "$BUILD/$item" "$STAGE_DIR/$item"; fi
+        if [ -d "$BUILD/$item" ]; then copy_tree "$BUILD/$item" "$STAGE_DIR/$item"; else install -m "$([ "$item" = qt.conf ] && echo 644 || echo 755)" "$BUILD/$item" "$STAGE_DIR/$item"; fi
     done
     if [ -z "$ROOT" ]; then chown -R root:wheel "$STAGE_DIR"; fi
     chmod -R go-w "$STAGE_DIR"
@@ -361,13 +364,38 @@ stage_binaries() {
 
 # The stopped jobs' binaries are swapped for the verified copy; the one before stays in bin.prev.
 swap_binaries() {
-    if [ -d "$BINDIR" ]; then rm -rf -- "${PREVDIR:?}"; mv "$BINDIR" "$PREVDIR"; fi
-    mv "$STAGE_DIR" "$BINDIR"
+    local had=""
+    if [ -d "$BINDIR" ]; then
+        rm -rf -- "${PREVDIR:?}"
+        mv "$BINDIR" "$PREVDIR" || die "cannot move the installed copy to bin.prev; the daemon and the Aqua agent were stopped and their plists are unchanged (run install again, or: sudo launchctl bootstrap system $DPLIST)"
+        had=1
+    fi
+    if ! "$MOVE" "$STAGE_DIR" "$BINDIR"; then
+        if [ -n "$had" ]; then
+            mv "$PREVDIR" "$BINDIR" || die "cannot put the verified copy in place AND cannot restore the previous copy (it is $PREVDIR); the services are stopped"
+            die "cannot put the verified copy in place; the previous copy was restored. The daemon and the Aqua agent were stopped and not restarted (run install again, or: sudo launchctl bootstrap system $DPLIST)"
+        fi
+        die "cannot put the verified copy in place; the daemon and the Aqua agent were stopped (nothing was installed before)"
+    fi
     STAGE_DIR=""
 }
 
 # The allow-list is created once, with the installing user, and never rewritten. Its folder belongs to root and is not
 # writable by group or others (the broker refuses a list that others can write).
+# An existing allow-list is trusted only when it is a plain file that root owns and nobody else can write; a symbolic link (also a
+# dangling one: root would write through it) or anything else is refused with the reason. Run before anything is changed.
+check_existing_allow_list() {
+    if [ -L "$BINROOT" ]; then die "$BINROOT is a symbolic link; nothing was installed"; fi
+    if [ -L "$USERSFILE" ]; then die "the allow-list $USERSFILE is a symbolic link (root would write or read through it); remove it and run install again. Nothing was installed"; fi
+    [ -e "$USERSFILE" ] || return 0
+    [ -f "$USERSFILE" ] || die "the allow-list $USERSFILE is not a regular file; nothing was installed"
+    if [ -n "$(find "$USERSFILE" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]; then
+        die "the allow-list $USERSFILE can be written by group or others; fix it (chmod go-w) and run install again. Nothing was installed"
+    fi
+    if [ -z "$ROOT" ] && [ -n "$(find "$USERSFILE" -maxdepth 0 \( ! -user root -o ! -group wheel \))" ]; then
+        die "the allow-list $USERSFILE is not owned by root:wheel; fix it and run install again. Nothing was installed"
+    fi
+}
 allow_list_name_ok() { [[ $OWNER =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,30}$ ]]; }
 ensure_allow_list() {
     install -d -m 755 "$BINROOT"
@@ -384,6 +412,7 @@ ensure_allow_list() {
 cleanup_install() {
     [ -z "${INSTALL_SCRATCH:-}" ] || rm -rf -- "${INSTALL_SCRATCH:?}"
     [ -z "$STAGE_DIR" ] || rm -rf -- "${STAGE_DIR:?}"
+    if [ -n "$CREATED_BINROOT" ]; then rmdir "$BINROOT" 2>/dev/null || true; fi   # only succeeds while it is empty (a refused install)
 }
 
 loginwindow_pids() { "$PGREP" -f "farside-worker --seat login-window" 2>/dev/null | tr '\n' ' ' || true; }
@@ -391,6 +420,7 @@ loginwindow_pids() { "$PGREP" -f "farside-worker --seat login-window" 2>/dev/nul
 install_services() {
     [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || die "install needs sudo"
     check    # signatures, libraries and symbolic links of the build folder: a build that is not self-contained is refused
+    check_existing_allow_list
     if [ ! -e "$USERSFILE" ]; then
         allow_list_name_ok || die "the account name '$OWNER' cannot go into the allow-list (letters, digits, _ . -, at most 31 characters); nothing was installed"
     fi
@@ -411,7 +441,7 @@ install_services() {
     ensure_allow_list
     # A job that is already loaded is booted out first, so the new binaries and plists take effect.
     boot_out "system/$DLABEL"
-    boot_out "gui/$OWNER_UID/$ALABEL"
+    boot_out_try "gui/$OWNER_UID/$ALABEL" || die "the daemon system/$DLABEL was already stopped and is not running now; the agent would not stop and the binaries and plists are unchanged. Run install again, or: sudo launchctl bootstrap system $DPLIST"
     swap_binaries
     install -m 644 "$INSTALL_SCRATCH/d.plist" "$DPLIST"
     install -m 644 "$INSTALL_SCRATCH/a.plist" "$APLIST"
@@ -441,14 +471,14 @@ uninstall_services() {
     boot_out_try "system/$DLABEL" || still="$still system/$DLABEL"
     # The login-window job lives in the LoginWindow session, which launchctl cannot name from here (loginwindow/<n>/<label> is
     # no valid target). Removing its plist is enough: it is gone at the next login window.
-    rm -f -- "${DPLIST:?}" "${APLIST:?}" "${LPLIST:?}"
-    if [ -z "$still" ]; then
-        rm -rf -- "${BINDIR:?}" "${PREVDIR:?}"      # our own folders; the allow-list and the logs stay
-    fi
     pids=$(loginwindow_pids)
     if [ -n "$pids" ]; then
-        echo "uninstall: a login-window worker still runs (pid $pids). Stop it with:  sudo kill $pids" >&2
+        echo "uninstall: a login-window worker is running (pid $pids). Its plist and its binaries are being removed now; stop it with:  sudo kill $pids" >&2
         echo "uninstall: it is gone at the next login window anyway, because its plist is removed." >&2
+    fi
+    rm -f -- "${DPLIST:?}" "${APLIST:?}" "${LPLIST:?}"   # the plists first: nothing is started from a missing binary
+    if [ -z "$still" ]; then
+        rm -rf -- "${BINDIR:?}" "${PREVDIR:?}"      # our own folders; the allow-list and the logs stay
     fi
     if [ -n "$still" ]; then
         for domain in $still; do echo "uninstall: $domain is STILL LOADED (try: sudo launchctl bootout $domain); the binaries were kept, run uninstall again" >&2; done

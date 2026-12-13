@@ -19,10 +19,9 @@
     </dict>
     <key>RunAtLoad</key><true/>
     <!-- Restart policy. The worker exits 0 when a user owns the console or the login window left (a normal end: launchd must
-         not restart it; the next login window loads this agent again). Any other exit or a crash is restarted. That includes
-         exit 75 (no display yet) and exit 2 (not root or a bad seat): launchd starts them again after ThrottleInterval, so at
-         most one start every 10 s, one log line each. Accepted: a start costs a few milliseconds, and a crash comes back
-         within 10 s while somebody waits at the login screen. -->
+         not restart it; the next login window loads this agent again). "No display yet" is not an exit: the worker waits for
+         one inside the process. So the only non-zero exits are a crash or failure (restarted, at most every 10 s) and exit 2
+         (not root, or a bad seat), which only a broken plist can cause: it is left to this 10 s throttle, one log line per start. -->
     <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
     <key>ThrottleInterval</key><integer>10</integer>
     <key>ProcessType</key><string>Interactive</string>
