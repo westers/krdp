@@ -51,7 +51,14 @@ MacWorker::MacWorker(std::unique_ptr<FrameSource> source, std::unique_ptr<InputS
         startSource();
     });
     connect(&m_socket, &QLocalSocket::readyRead, this, &MacWorker::readBroker);
-    connect(&m_socket, &QLocalSocket::disconnected, this, [this] { finish(1); });
+    m_graceTimer.setSingleShot(true);
+    connect(&m_graceTimer, &QTimer::timeout, this, [this] {
+        if (!m_finished) startSource();
+    });
+    connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
+        // A broker that closes before it said anything did not expect this worker (L5); one that spoke and then went is a lost broker.
+        finish(1, m_brokerSpoke ? FinishReason::BrokerLost : FinishReason::BrokerRefused);
+    });
 }
 
 MacWorker::~MacWorker()
@@ -97,6 +104,10 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
     hidden.type = ConsoleWorkerWire::CursorShape::Type::Hidden;
     m_outbox.cursor(hidden);
     if (m_permissions) m_permissionTimer.start(); // a permission switched off later ends the session (Task 16b)
+    if (m_brokerGraceMs > 0 && !m_brokerSpoke) {
+        m_graceTimer.start(m_brokerGraceMs); // L5: a refused try must not start a capture
+        return true;
+    }
     startSource();
     return true;
 }
@@ -109,15 +120,15 @@ bool MacWorker::gateAllows(bool atCapture)
         return true;
     case LoginWindowGate::UserOwnsConsole:
         qInfo() << "A user owns the console; the login-window worker does not greet or capture and ends";
-        finish(LoginWindowExit::UserOwnsConsole);
+        finish(LoginWindowExit::UserOwnsConsole, FinishReason::ConsoleGate);
         return false;
     case LoginWindowGate::Wait:
         qInfo() << "The login window is not confirmed on the console; the login-window worker does not greet or capture and ends";
-        finish(LoginWindowExit::UserOwnsConsole);
+        finish(LoginWindowExit::UserOwnsConsole, FinishReason::ConsoleGate);
         return false;
     case LoginWindowGate::NoDisplays:
         qInfo() << "This process sees no display (not in the console session?); the login-window worker ends with exit code" << LoginWindowExit::NoDisplays;
-        finish(LoginWindowExit::NoDisplays);
+        finish(LoginWindowExit::NoDisplays, FinishReason::ConsoleGate);
         return false;
     }
     return false;
@@ -157,7 +168,7 @@ void MacWorker::sourceFailed(const FrameSource::Failure &failure)
     if (failure.kind == FrameSource::Failure::Kind::PermissionDenied) {
         denyPermissions(PermissionState{false, true}.missingTokens());
     } else if (failure.kind == FrameSource::Failure::Kind::Fatal) {
-        finish(1);
+        finish(1, FinishReason::CaptureFatal);
     }
 }
 
@@ -165,7 +176,7 @@ void MacWorker::sourceFailed(const FrameSource::Failure &failure)
 void MacWorker::denyPermissions(const QByteArray &tokens)
 {
     send(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::Error, QByteArray(ConsoleWorkerWire::PermissionMissingError.data()) + ": " + tokens));
-    finish(1);
+    finish(1, FinishReason::PermissionMissing);
 }
 
 void MacWorker::recheckPermissions()
@@ -282,7 +293,7 @@ void MacWorker::capture(CVPixelBufferRef image, const FrameSource::Geometry &geo
     }
     if (!m_encoder->isOpen() || m_encoder->config().size != geometry.pixels || m_encoder->config().codec != m_codec) {
         if (!openEncoder(geometry)) {
-            finish(1);
+            finish(1, FinishReason::EncoderFailed);
             return;
         }
     }
@@ -311,14 +322,14 @@ void MacWorker::pictureLost(const char *what)
     m_lostPictures = 0;
     if (m_reopened) {
         qWarning() << "The video encoder keeps failing after a reopen; ending the worker";
-        finish(1);
+        finish(1, FinishReason::EncoderFailed);
         return;
     }
     m_reopened = true;
     qWarning() << "The video encoder keeps failing; reopening it";
     m_encoder->close();
     if (!openEncoder(m_geometry)) {
-        finish(1);
+        finish(1, FinishReason::EncoderFailed);
         return;
     }
     requestPicture(); // a screen that has not changed sends nothing for the new encoder to start from
@@ -326,6 +337,11 @@ void MacWorker::pictureLost(const char *what)
 
 void MacWorker::readBroker()
 {
+    if (m_finished) return;
+    if (m_socket.bytesAvailable() > 0 && !std::exchange(m_brokerSpoke, true) && m_graceTimer.isActive()) {
+        m_graceTimer.stop();
+        startSource(); // the broker accepted this worker: capture starts now
+    }
     m_deframer.feed(m_socket.readAll());
     while (const auto record = m_deframer.next()) {
         handle(*record);
@@ -333,7 +349,7 @@ void MacWorker::readBroker()
     }
     if (m_deframer.overflowed() || m_deframer.takeInvalidCount() != 0) {
         qWarning() << "Invalid record from the broker (is it the paired version?)";
-        finish(1);
+        finish(1, FinishReason::InvalidRecord);
     }
 }
 
@@ -342,12 +358,12 @@ void MacWorker::handle(const ConsoleWorkerWire::Record &record)
     using ConsoleWorkerWire::Kind;
     if (m_finished) return; // a record read while the worker is ending changes nothing (no wake, hold or marker)
     if (record.kind == Kind::Stop) {
-        finish(0);
+        finish(0, FinishReason::BrokerStopped);
     } else if (record.kind == Kind::DisplayPolicy) {
         const auto policy = ConsoleWorkerWire::displayPolicy(record);
         if (!policy) {
             qWarning() << "Malformed display policy from the broker (is it the paired version?)";
-            finish(1);
+            finish(1, FinishReason::InvalidRecord);
             return;
         }
         applyDisplayPolicy(*policy);
@@ -472,13 +488,15 @@ void MacWorker::watchConsole()
         return;
     }
     qInfo() << "The login window is no longer on the console; the login-window worker ends";
-    finish(0);
+    finish(0, FinishReason::ConsoleGate);
 }
 
-void MacWorker::finish(int exitCode)
+void MacWorker::finish(int exitCode, FinishReason reason)
 {
     if (m_finished) return;
     m_finished = true;
+    m_finishReason = reason;
+    m_graceTimer.stop();
     m_consoleWatch.stop();
     m_heartbeat.stop();
     m_permissionTimer.stop();

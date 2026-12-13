@@ -19,6 +19,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <CoreFoundation/CoreFoundation.h>
+#include <SystemConfiguration/SystemConfiguration.h>
+
 #include "BrokerLink.h"
 #include "CGEventPoster.h"
 #include "EncoderSupport.h"
@@ -170,6 +173,13 @@ int main(int argc, char **argv)
     // The login window's worker makes no window-server call until the LOGIN WINDOW is on the console (two signals, read uncached on every
     // attempt), and then waits a little more (R3a). A user on the console ends it cleanly: it never captures a user's desktop.
     bool waitingLogged = false;
+    // L5: the broker closed on a worker before it said anything (it did not expect one yet): stay alive and try again, 1 s, 2 s, then 5 s,
+    // instead of waiting out launchd's 10 s throttle. Capture does not start for such a try (MacWorker::setBrokerGraceMs).
+    constexpr int BrokerGraceMs = 250;
+    bool refusalLogged = false;
+    int refusals = 0;
+    // L3: another user owns the console: no worker is created at all, so nothing can wake, hold awake or lock that user's screen.
+    KRdp::OtherUserQuiet otherUser;
     QElapsedTimer settle;
     constexpr qint64 LoginWindowSettleMs = 3000;
     const auto attempt = [&] {
@@ -189,6 +199,24 @@ int main(int argc, char **argv)
             if (!settle.isValid()) settle.start();
             if (settle.elapsed() < LoginWindowSettleMs) return; // no window-server call right as the login window appears (R3a)
         }
+        if (!loginWindow) {
+            uid_t consoleUid = 0;
+            gid_t consoleGid = 0;
+            QString consoleName;
+            if (CFStringRef name = SCDynamicStoreCopyConsoleUser(nullptr, &consoleUid, &consoleGid)) {
+                consoleName = QString::fromCFString(name);
+                CFRelease(name);
+            }
+            switch (otherUser.tick(consoleName, uint(consoleUid), uint(::getuid()))) {
+            case KRdp::OtherUserQuiet::Verdict::QuietFirst:
+                qInfo() << "Another user owns the console; this worker waits quietly (fast user switching is not supported)";
+                return;
+            case KRdp::OtherUserQuiet::Verdict::Quiet:
+                return;
+            case KRdp::OtherUserQuiet::Verdict::Proceed:
+                break;
+            }
+        }
         // The encoder probe is VideoToolbox only (no window-server connection). R5 (probe-results.md): "the hardware-required VideoToolbox
         // encoder opens and encodes H.264 and HEVC at the login window, 30 of 30 frames each". It runs here, after the console wait.
         const KRdp::EncoderSupport::Probe &probe = KRdp::EncoderSupport::probe();
@@ -203,6 +231,7 @@ int main(int argc, char **argv)
         worker = std::make_unique<KRdp::MacWorker>(makeSource(), makeInput(),
                                                    KRdp::ConsoleWorkerWire::EncoderCaps{probe.encoders, false, probe.renderNode});
         worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
+        worker->setBrokerGraceMs(BrokerGraceMs);
         worker->setLoginWindow(loginWindow);
         worker->setFirstPictureSettleMs(loginWindow ? 1500 : 0);
         if (loginWindow && realInput) {
@@ -219,7 +248,21 @@ int main(int argc, char **argv)
             worker->setSessionGuard(std::make_shared<KRdp::SessionGuard>(KRdp::makeMacDisplayPower(), KRdp::makeMacScreenSession(), std::move(marker), options));
             qInfo().noquote() << "Wake and lock: lock on disconnect is" << (loginWindow ? QStringLiteral("off (login window: never)") : lockValue);
         }
-        QObject::connect(worker.get(), &KRdp::MacWorker::finished, &application, [&application](int code) {
+        QObject::connect(worker.get(), &KRdp::MacWorker::finished, &application, [&](int code) {
+            if (worker->brokerSpoke()) {
+                refusalLogged = false;
+                refusals = 0;
+            }
+            if (KRdp::retryAfterFinish(worker->finishReason())) {
+                if (!std::exchange(refusalLogged, true)) qInfo() << "The broker did not accept this worker yet; trying again";
+                const int delay = KRdp::refusalBackOffMs(++refusals);
+                QTimer::singleShot(0, &application, [&, delay] {
+                    worker.reset();
+                    retry.setInterval(delay);
+                    retry.start();
+                });
+                return;
+            }
             // A pause before launchd restarts us, so a refusing broker is not hammered.
             QTimer::singleShot(1000, &application, [code] { QCoreApplication::exit(code); });
         });

@@ -20,6 +20,7 @@
 #include "DisplayWakePolicy.h"
 #include "FrameSource.h"
 #include "InputSink.h"
+#include "InputSourceChoice.h"
 #include "LoginWindowGate.h"
 #include "Permissions.h"
 #include "SessionGuard.h"
@@ -95,11 +96,24 @@ public:
     /** Tests only: a shorter or longer retry interval. */
     void setIdleRetryInterval(int milliseconds) { m_idleRetry.setInterval(milliseconds); }
 
+    /**
+     * With a value above 0, capture does not start until the broker has sent its first record or this long has passed with the socket still open:
+     * a broker that refuses a worker closes it at once, and a refused try must not start a capture and an encoder (L5, retried every second).
+     * 0 (the default): capture starts at once. Before start().
+     */
+    void setBrokerGraceMs(int milliseconds) { m_brokerGraceMs = milliseconds; }
+
+    /** The broker has sent at least one record. */
+    bool brokerSpoke() const { return m_brokerSpoke; }
+
+    /** Why the worker ended (meaningful once finished() was emitted). */
+    FinishReason finishReason() const { return m_finishReason; }
+
     /** Takes over \a socketDescriptor and greets the broker as \a uid's desktop. False when it cannot be used. */
     bool start(qintptr socketDescriptor, quint32 uid);
 
     /** Ends the worker as the broker's Stop does (exit code 0), releasing every held key and button. For SIGTERM. */
-    void requestStop() { finish(0); }
+    void requestStop() { finish(0, FinishReason::Requested); }
 
     /** Where a client point in picture pixels is in the screen's global points, clamped to the screen; none when it is not finite. */
     static std::optional<QPointF> pointFor(const FrameSource::Geometry &geometry, const QPointF &pixels);
@@ -127,7 +141,7 @@ private:
     void applyDisplayPolicy(const ConsoleWorkerWire::DisplayPolicy &policy);
     /** Asks the source for a picture on the next turn of the event loop (never from inside capture()). */
     void requestPicture();
-    void finish(int exitCode);
+    void finish(int exitCode, FinishReason reason);
     void watchConsole();
     /** False (and the worker is ending) when the gate says anything but Go. */
     bool gateAllows(bool atCapture);
@@ -176,6 +190,10 @@ private:
     QElapsedTimer m_settleClock; // since the settle geometry last changed
     QTimer m_settleTimer;
     bool m_started = false;
+    bool m_brokerSpoke = false;
+    int m_brokerGraceMs = 0;
+    QTimer m_graceTimer; // single shot: capture starts when it fires, or at the broker's first record
+    FinishReason m_finishReason = FinishReason::Requested;
     bool m_pointerRefusalLogged = false;
     bool m_finished = false;
 };

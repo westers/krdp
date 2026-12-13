@@ -216,6 +216,103 @@ class MacWorkerTest : public QObject
 {
     Q_OBJECT
 private Q_SLOTS:
+    void aBrokerThatClosesBeforeSayingAnythingIsReportedAsARefusal()
+    {
+        bool spoke = true;
+        int code = -1;
+        FinishReason reason = FinishReason::Requested;
+        Rig rig({}, {}, {}, [&](MacWorker &worker) {
+            QObject::connect(&worker, &MacWorker::finished, &worker, [&](int exitCode) {
+                code = exitCode;
+                spoke = worker.brokerSpoke();
+                reason = worker.finishReason();
+            });
+        });
+        rig.broker.disconnectFromServer();
+        QTRY_COMPARE(code, 1);
+        QVERIFY(!spoke);
+        QCOMPARE(reason, FinishReason::BrokerRefused);
+        QVERIFY(retryAfterFinish(reason));
+    }
+
+    void aBrokerThatSpokeIsRemembered()
+    {
+        Rig rig;
+        QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+        QVERIFY(!rig.worker->brokerSpoke());
+        rig.broker.write(Wire::frame(Wire::Kind::RequestKeyFrame));
+        rig.broker.flush();
+        QTRY_VERIFY(rig.worker->brokerSpoke());
+    }
+
+    void aBrokerThatLeavesAfterSpeakingIsNotARefusal()
+    {
+        FinishReason reason = FinishReason::Requested;
+        bool done = false;
+        Rig rig({}, {}, {}, [&](MacWorker &worker) {
+            QObject::connect(&worker, &MacWorker::finished, &worker, [&](int) {
+                reason = worker.finishReason();
+                done = true;
+            });
+        });
+        rig.broker.write(Wire::frame(Wire::Kind::RequestKeyFrame));
+        rig.broker.flush();
+        QTRY_VERIFY(rig.worker->brokerSpoke());
+        rig.broker.disconnectFromServer();
+        QTRY_VERIFY(done);
+        QCOMPARE(reason, FinishReason::BrokerLost);
+        QVERIFY(!retryAfterFinish(reason));
+    }
+
+    void aMissingPermissionEndsTheWorkerAndIsNotRetried()
+    {
+        FinishReason reason = FinishReason::Requested;
+        bool done = false;
+        auto permissions = std::make_shared<FakePermissions>();
+        permissions->state = PermissionState{false, true};
+        Rig rig({}, {}, permissions, [&](MacWorker &worker) {
+            QObject::connect(&worker, &MacWorker::finished, &worker, [&](int) {
+                reason = worker.finishReason();
+                done = true;
+            });
+        });
+        QTRY_VERIFY(done);
+        QCOMPARE(reason, FinishReason::PermissionMissing);
+        QVERIFY(!retryAfterFinish(reason));
+    }
+
+    void captureDoesNotStartUntilTheBrokerSpokeOrTheGraceHasPassed()
+    {
+        // The broker refuses at once: with a grace period no capture starts for a refused try.
+        bool done = false;
+        Rig rig({}, {}, {}, [&](MacWorker &worker) {
+            worker.setBrokerGraceMs(2000);
+            QObject::connect(&worker, &MacWorker::finished, &worker, [&](int) { done = true; });
+        });
+        QTest::qWait(100);
+        QVERIFY(!rig.saw(Wire::Kind::Ready)); // nothing was captured or confirmed yet
+        rig.broker.disconnectFromServer();
+        QTRY_VERIFY(done);
+        QVERIFY(!rig.saw(Wire::Kind::Ready));
+        QCOMPARE(rig.worker->finishReason(), FinishReason::BrokerRefused);
+    }
+
+    void captureStartsAtOnceWhenTheBrokerSpeaksDuringTheGrace()
+    {
+        Rig rig({}, {}, {}, [&](MacWorker &worker) { worker.setBrokerGraceMs(5000); });
+        QTest::qWait(100);
+        QVERIFY(!rig.saw(Wire::Kind::Ready));
+        rig.broker.write(Wire::frame(Wire::Kind::RequestKeyFrame));
+        rig.broker.flush();
+        QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+    }
+
+    void captureStartsAfterTheGraceWhenTheBrokerStaysSilent()
+    {
+        Rig rig({}, {}, {}, [&](MacWorker &worker) { worker.setBrokerGraceMs(150); });
+        QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+    }
+
     void greetsThenDescribesThenSendsPictures()
     {
         Rig rig;

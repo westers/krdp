@@ -46,6 +46,80 @@ private Q_SLOTS:
         QVERIFY(!KRdp::lockAllowed(SeatMode::LoginWindow, false));
     }
 
+    void aWorkerRetriesOnlyAfterABrokerRefusal_data()
+    {
+        using KRdp::FinishReason;
+        QTest::addColumn<int>("reason");
+        QTest::addColumn<bool>("retry");
+        // Every finish reason that exists: the table must grow with the enum.
+        QTest::newRow("asked to stop (signal)") << int(FinishReason::Requested) << false;
+        QTest::newRow("the broker said stop") << int(FinishReason::BrokerStopped) << false;
+        QTest::newRow("the broker refused before saying anything") << int(FinishReason::BrokerRefused) << true;
+        QTest::newRow("the broker went after it had spoken") << int(FinishReason::BrokerLost) << false;
+        QTest::newRow("an invalid record") << int(FinishReason::InvalidRecord) << false;
+        QTest::newRow("a permission is missing") << int(FinishReason::PermissionMissing) << false;
+        QTest::newRow("capture failed for good") << int(FinishReason::CaptureFatal) << false;
+        QTest::newRow("the encoder failed") << int(FinishReason::EncoderFailed) << false;
+        QTest::newRow("the console gate or watch ended it") << int(FinishReason::ConsoleGate) << false;
+    }
+    void aWorkerRetriesOnlyAfterABrokerRefusal()
+    {
+        QFETCH(int, reason);
+        QFETCH(bool, retry);
+        QCOMPARE(KRdp::retryAfterFinish(KRdp::FinishReason(reason)), retry);
+    }
+    void theTableCoversEveryFinishReason()
+    {
+        QCOMPARE(int(KRdp::FinishReason::LastReason) + 1, 9); // the nine rows of the table above: a new reason needs a row
+    }
+
+    void theRetryBackOffIsOneTwoThenFiveSeconds()
+    {
+        QCOMPARE(KRdp::refusalBackOffMs(1), 1000);
+        QCOMPARE(KRdp::refusalBackOffMs(2), 2000);
+        QCOMPARE(KRdp::refusalBackOffMs(3), 5000);
+        QCOMPARE(KRdp::refusalBackOffMs(50), 5000);
+        QCOMPARE(KRdp::refusalBackOffMs(0), 1000);
+    }
+
+    void anotherUserOwningTheConsoleIsDetectedOnlyForANamedOtherUser_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<uint>("uid");
+        QTest::addColumn<bool>("expected");
+        QTest::newRow("me") << QStringLiteral("westers") << 501u << false;
+        QTest::newRow("someone else") << QStringLiteral("anna") << 502u << true;
+        QTest::newRow("login window") << QStringLiteral("loginwindow") << 0u << false;
+        QTest::newRow("nobody") << QString() << 0u << false;
+        QTest::newRow("root named") << QStringLiteral("root") << 0u << false;
+    }
+    void anotherUserOwningTheConsoleIsDetectedOnlyForANamedOtherUser()
+    {
+        QFETCH(QString, name);
+        QFETCH(uint, uid);
+        QFETCH(bool, expected);
+        QCOMPARE(KRdp::anotherUserOwnsTheConsole(name, uid, 501), expected);
+    }
+
+    void aSecondUsersWorkerStaysQuietAndLogsOnce()
+    {
+        KRdp::OtherUserQuiet quiet;
+        int proceeded = 0, logged = 0;
+        for (int tick = 0; tick < 1000; ++tick) {
+            switch (quiet.tick(QStringLiteral("anna"), 502, 501)) {
+            case KRdp::OtherUserQuiet::Verdict::Proceed: ++proceeded; break; // a worker would be created, it could wake or lock
+            case KRdp::OtherUserQuiet::Verdict::QuietFirst: ++logged; break;
+            case KRdp::OtherUserQuiet::Verdict::Quiet: break;
+            }
+        }
+        QCOMPARE(proceeded, 0);
+        QCOMPARE(logged, 1);
+        // The console comes back to this user: proceed. When the other user returns later, the line is written again, once.
+        QCOMPARE(quiet.tick(QStringLiteral("westers"), 501, 501), KRdp::OtherUserQuiet::Verdict::Proceed);
+        QCOMPARE(quiet.tick(QStringLiteral("anna"), 502, 501), KRdp::OtherUserQuiet::Verdict::QuietFirst);
+        QCOMPARE(quiet.tick(QStringLiteral("anna"), 502, 501), KRdp::OtherUserQuiet::Verdict::Quiet);
+    }
+
     void onlyCaptureWakesAndLocksThisMac()
     {
         QVERIFY(KRdp::guardsRealScreen(QStringLiteral("capture")));
