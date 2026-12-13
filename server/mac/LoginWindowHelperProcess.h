@@ -117,6 +117,7 @@ public:
         }
         stop(How::Kill); // a helper that already ended is reaped here and its exit text kept
         if (timedOut) m_lastEnd = QStringLiteral("no ready answer within %1 ms").arg(m_timings.startMs);
+        else m_log(QStringLiteral("the helper's end: %1").arg(m_lastEnd.isEmpty() ? QStringLiteral("not reaped yet") : m_lastEnd));
         return false;
     }
 

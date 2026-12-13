@@ -90,9 +90,44 @@ private Q_SLOTS:
         QStringList log;
         QCOMPARE(int(dropPrivileges(501, 20, sys, [&log](const QString &l) { log << l; })), int(DropResult::NotVerified));
         sys.groups = [] { return std::vector<gid_t>{}; };
-        QCOMPARE(int(dropPrivileges(501, 20, sys, [&log](const QString &l) { log << l; })), int(DropResult::NotVerified));
+        QCOMPARE(int(dropPrivileges(501, 20, sys, [&log](const QString &l) { log << l; })), int(DropResult::Ok)); // an empty list holds no access
         sys.groups = [] { return std::vector<gid_t>{80}; };
         QCOMPARE(int(dropPrivileges(501, 20, sys, [&log](const QString &l) { log << l; })), int(DropResult::NotVerified));
+    }
+    void groupListDecisionTable_data()
+    {
+        QTest::addColumn<unsigned>("uid");
+        QTest::addColumn<QList<unsigned>>("groups");
+        QTest::addColumn<bool>("accepted");
+        using L = QList<unsigned>;
+        QTest::newRow("exact") << 88u << L{88} << true;
+        QTest::newRow("empty") << 88u << L{} << true;
+        QTest::newRow("natural groups") << 88u << L{88, 12, 61, 100, 701} << true;
+        QTest::newRow("contains wheel") << 88u << L{88, 0} << false;
+        QTest::newRow("contains admin") << 88u << L{88, 80} << false;
+        QTest::newRow("foreign gid") << 88u << L{88, 20} << false;
+        QTest::newRow("target root") << 0u << L{0, 80, 20} << true;
+    }
+    void groupListDecisionTable()
+    {
+        QFETCH(unsigned, uid);
+        QFETCH(QList<unsigned>, groups);
+        QFETCH(bool, accepted);
+        const std::vector<gid_t> members{88, 12, 61, 100, 701};
+        std::vector<gid_t> list;
+        for (unsigned g : groups) list.push_back(g);
+        QCOMPARE(groupsAcceptable(uid, 88, list, members), accepted);
+    }
+    void theDropLogsStageReasonCountAndGids()
+    {
+        Fake fake;
+        PrivilegeCalls sys = fake.calls_();
+        sys.memberGroups = [](uid_t, gid_t) { return std::vector<gid_t>{88, 12}; };
+        sys.groups = [] { return std::vector<gid_t>{88, 80}; };
+        QStringList log;
+        QCOMPARE(int(dropPrivileges(88, 88, sys, [&log](const QString &l) { log << l; })), int(DropResult::NotVerified));
+        QVERIFY(log.last().contains(QStringLiteral("reason=groups")));
+        QVERIFY(log.last().contains(QStringLiteral("group-count=2 gids=[88 80]")));
     }
     void aGidThatDiffersIsRefused()
     {

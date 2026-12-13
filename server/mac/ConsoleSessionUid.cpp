@@ -8,6 +8,7 @@
 #include <IOKit/IOKitLib.h>
 
 #include <grp.h>
+#include <pwd.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -100,6 +101,16 @@ int dropToConsoleUid(const std::function<void(const QString &)> &log)
         gid_t list[64];
         const int count = ::getgroups(64, list);
         return count < 0 ? std::vector<gid_t>{gid_t(-1), gid_t(-1)} : std::vector<gid_t>(list, list + count); // unreadable never matches
+    };
+    sys.memberGroups = [](uid_t u, gid_t g) {
+        std::vector<gid_t> members{g};
+        const struct passwd *entry = ::getpwuid(u);
+        if (!entry) return members;
+        int list[128];
+        int count = 128;
+        if (::getgrouplist(entry->pw_name, int(g), list, &count) >= 0)
+            for (int i = 0; i < count; ++i) members.push_back(gid_t(list[i]));
+        return members;
     };
     sys.lastError = [] { return errno; };
     switch (dropPrivileges(uid, gid, sys, log)) {
