@@ -209,9 +209,6 @@ if(BASH_EXECUTABLE)
     add_test(NAME MacServicesScriptTest COMMAND ${BASH_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/MacServicesScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh)
     set_tests_properties(MacServicesScriptTest PROPERTIES TIMEOUT 60)
-    add_test(NAME MacLwProbeScriptTest COMMAND ${BASH_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/MacLwProbeScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/lw-probe.sh)
-    set_tests_properties(MacLwProbeScriptTest PROPERTIES TIMEOUT 60)
 endif()
 
 find_program(KREADCONFIG6_EXECUTABLE kreadconfig6)
@@ -499,11 +496,11 @@ target_link_libraries(MacSessionLockStateTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME MacSessionLockStateTest COMMAND MacSessionLockStateTest)
 set_tests_properties(MacSessionLockStateTest PROPERTIES TIMEOUT 60)
 
-add_executable(MacLoginWindowProbeGuardTest MacLoginWindowProbeGuardTest.cpp)
-target_include_directories(MacLoginWindowProbeGuardTest PRIVATE ${CMAKE_SOURCE_DIR}/server/mac)
-target_link_libraries(MacLoginWindowProbeGuardTest PRIVATE Qt6::Test Qt6::Core)
-add_test(NAME MacLoginWindowProbeGuardTest COMMAND MacLoginWindowProbeGuardTest)
-set_tests_properties(MacLoginWindowProbeGuardTest PROPERTIES TIMEOUT 60)
+add_executable(MacConsoleSessionEntryTest MacConsoleSessionEntryTest.cpp)
+target_include_directories(MacConsoleSessionEntryTest PRIVATE ${CMAKE_SOURCE_DIR}/server/mac)
+target_link_libraries(MacConsoleSessionEntryTest PRIVATE Qt6::Test Qt6::Core)
+add_test(NAME MacConsoleSessionEntryTest COMMAND MacConsoleSessionEntryTest)
+set_tests_properties(MacConsoleSessionEntryTest PROPERTIES TIMEOUT 60)
 
 # The login-window input path (plan B task 5): the helper's loop, and the worker-side poster against fake helper processes.
 foreach(name MacLoginWindowInputLoopTest MacLoginWindowPosterTest MacPrivilegeDropTest)

@@ -28,7 +28,6 @@
 #include "EncoderSupport.h"
 #include "InputSourceChoice.h"
 #include "LoginWindowInput.h"
-#include "LoginWindowProbe.h"
 #include "MacInputEnvironment.h"
 #include "MacWorker.h"
 #include "Permissions.h"
@@ -90,11 +89,6 @@ int main(int argc, char **argv)
 {
     // The Accessibility probe child (a fresh process reads the live grant): before anything else, no application, no display.
     if (KRdp::wantsAccessibilityProbe(argc, argv)) return KRdp::runAccessibilityProbe();
-    if (KRdp::wantsLoginWindowProbe(argc, argv)) { // throwaway (login-window plan A), removed at the end of plan B
-        QStringList rest;
-        for (int i = 3; i < argc; ++i) rest << QString::fromLocal8Bit(argv[i]);
-        return KRdp::runLoginWindowProbe(argv[2], rest);
-    }
     // The login-window input helper is a child of this binary: it does nothing else and touches no window-server API.
     if (KRdp::wantsLoginWindowInputHelper(argc, argv)) return KRdp::runLoginWindowInputHelper(argc, argv);
     // A root worker (the login window's) must not run JIT-compiled regular expressions: set before Qt reads it.

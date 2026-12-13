@@ -62,12 +62,10 @@ krdp_server_library(KRdpMacSystem MacDisplayPower.cpp MacScreenSession.cpp)
 target_link_libraries(KRdpMacSystem PUBLIC Qt6::Core
     "-framework IOKit" "-framework ApplicationServices" "-framework CoreFoundation")
 
-# Throwaway login-window probe (plan A), removed at the end of plan B. Compiled as Objective-C++ for SCShareableContent.
 # The login-window input path: the console-uid code and the real system under the helper and its poster.
 krdp_server_library(KRdpMacLoginWindowInput ConsoleSessionUid.cpp LoginWindowInput.cpp)
 target_link_libraries(KRdpMacLoginWindowInput PUBLIC KRdpMacWorker Qt6::Core "-framework ApplicationServices" "-framework IOKit" "-framework CoreFoundation" "-framework SystemConfiguration")
-add_executable(farside-worker MACOSX_BUNDLE workermain.cpp LoginWindowProbe.cpp)
-set_source_files_properties(LoginWindowProbe.cpp PROPERTIES COMPILE_OPTIONS "-x;objective-c++;-fobjc-arc")
+add_executable(farside-worker MACOSX_BUNDLE workermain.cpp)
 
 target_link_libraries(farside-worker PRIVATE KRdpMacLoginWindowInput KRdpMacCapture KRdpMacInput KRdpMacSystem KRdpMacWorker KRdp Qt6::Core Qt6::Gui "-framework SystemConfiguration" "-framework ScreenCaptureKit" "-framework Carbon" pam)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
