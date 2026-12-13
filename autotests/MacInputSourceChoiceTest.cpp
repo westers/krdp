@@ -82,6 +82,70 @@ private Q_SLOTS:
         QCOMPARE(KRdp::refusalBackOffMs(0), 1000);
     }
 
+    void theRefusalWaitGrowsOneTwoFiveAndHoldsTheNextTry()
+    {
+        KRdp::RefusalBackoff backoff;
+        QVERIFY(backoff.mayTry(0)); // nothing refused yet
+        backoff.refused(1000);
+        QCOMPARE(backoff.refusals(), 1);
+        QVERIFY(!backoff.mayTry(1999));
+        QVERIFY(backoff.mayTry(2000)); // 1 s
+        backoff.refused(2000);
+        QVERIFY(!backoff.mayTry(3999));
+        QVERIFY(backoff.mayTry(4000)); // 2 s
+        backoff.refused(4000);
+        QVERIFY(!backoff.mayTry(8999));
+        QVERIFY(backoff.mayTry(9000)); // 5 s
+        backoff.refused(9000);
+        QVERIFY(!backoff.mayTry(13999));
+        QVERIFY(backoff.mayTry(14000)); // 5 s steady
+        QCOMPARE(backoff.refusals(), 4);
+    }
+
+    void theRefusalWaitStartsOverWhenTheBrokerAcceptsAWorker()
+    {
+        KRdp::RefusalBackoff backoff;
+        backoff.observe(1, 501);
+        for (int i = 0; i < 4; ++i) backoff.refused(0);
+        backoff.accepted();
+        QCOMPARE(backoff.refusals(), 0);
+        QVERIFY(backoff.mayTry(0));
+        backoff.refused(0);
+        QVERIFY(backoff.mayTry(1000)); // 1 s again, not 5 s
+    }
+
+    void theRefusalWaitStartsOverWhenTheLoginWindowGateResultChanges()
+    {
+        KRdp::RefusalBackoff backoff;
+        backoff.observe(1, 0);
+        for (int i = 0; i < 4; ++i) backoff.refused(0);
+        backoff.observe(1, 0); // the same: the wait stays
+        QCOMPARE(backoff.refusals(), 4);
+        backoff.observe(2, 0); // the gate result changed
+        QCOMPARE(backoff.refusals(), 0);
+        QVERIFY(backoff.mayTry(0));
+    }
+
+    void theRefusalWaitStartsOverWhenTheConsoleOwnerChanges()
+    {
+        KRdp::RefusalBackoff backoff;
+        backoff.observe(0, 501);
+        for (int i = 0; i < 4; ++i) backoff.refused(0);
+        backoff.observe(0, 501);
+        QCOMPARE(backoff.refusals(), 4);
+        backoff.observe(0, 502);
+        QCOMPARE(backoff.refusals(), 0);
+        QVERIFY(backoff.mayTry(0));
+    }
+
+    void theFirstObservationNeverClearsAnything()
+    {
+        KRdp::RefusalBackoff backoff;
+        backoff.refused(0);
+        backoff.observe(0, 501);
+        QCOMPARE(backoff.refusals(), 1);
+    }
+
     void anotherUserOwningTheConsoleIsDetectedOnlyForANamedOtherUser_data()
     {
         QTest::addColumn<QString>("name");

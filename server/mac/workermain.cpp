@@ -177,14 +177,27 @@ int main(int argc, char **argv)
     // instead of waiting out launchd's 10 s throttle. Capture does not start for such a try (MacWorker::setBrokerGraceMs).
     constexpr int BrokerGraceMs = 250;
     bool refusalLogged = false;
-    int refusals = 0;
+    KRdp::RefusalBackoff backoff; // the wait after a refusal; the poll timer `retry` stays at one second
+    QElapsedTimer clock;
+    clock.start();
+    bool recoverFromCrash = true; // once per process, before the first try
     // L3: another user owns the console: no worker is created at all, so nothing can wake, hold awake or lock that user's screen.
     KRdp::OtherUserQuiet otherUser;
     QElapsedTimer settle;
     constexpr qint64 LoginWindowSettleMs = 3000;
     const auto attempt = [&] {
+        uid_t consoleUid = 0;
+        gid_t consoleGid = 0;
+        QString consoleName;
+        if (!loginWindow) {
+            if (CFStringRef name = SCDynamicStoreCopyConsoleUser(nullptr, &consoleUid, &consoleGid)) {
+                consoleName = QString::fromCFString(name);
+                CFRelease(name);
+            }
+        }
         if (loginWindow) {
             const KRdp::LoginWindowGate gate = KRdp::readLoginWindowGate(false);
+            backoff.observe(int(gate), 0);
             if (gate == KRdp::LoginWindowGate::UserOwnsConsole) {
                 qInfo() << "A user owns the console; the login-window worker ends without greeting";
                 retry.stop();
@@ -200,13 +213,7 @@ int main(int argc, char **argv)
             if (settle.elapsed() < LoginWindowSettleMs) return; // no window-server call right as the login window appears (R3a)
         }
         if (!loginWindow) {
-            uid_t consoleUid = 0;
-            gid_t consoleGid = 0;
-            QString consoleName;
-            if (CFStringRef name = SCDynamicStoreCopyConsoleUser(nullptr, &consoleUid, &consoleGid)) {
-                consoleName = QString::fromCFString(name);
-                CFRelease(name);
-            }
+            backoff.observe(0, uint(consoleUid));
             switch (otherUser.tick(consoleName, uint(consoleUid), uint(::getuid()))) {
             case KRdp::OtherUserQuiet::Verdict::QuietFirst:
                 qInfo() << "Another user owns the console; this worker waits quietly (fast user switching is not supported)";
@@ -217,6 +224,7 @@ int main(int argc, char **argv)
                 break;
             }
         }
+        if (!backoff.mayTry(clock.elapsed())) return; // the broker refused the last try: wait 1 s, 2 s, then 5 s
         // The encoder probe is VideoToolbox only (no window-server connection). R5 (probe-results.md): "the hardware-required VideoToolbox
         // encoder opens and encodes H.264 and HEVC at the login window, 30 of 30 frames each". It runs here, after the console wait.
         const KRdp::EncoderSupport::Probe &probe = KRdp::EncoderSupport::probe();
@@ -232,6 +240,7 @@ int main(int argc, char **argv)
                                                    KRdp::ConsoleWorkerWire::EncoderCaps{probe.encoders, false, probe.renderNode});
         worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
         worker->setBrokerGraceMs(BrokerGraceMs);
+        worker->setRecoverFromCrash(std::exchange(recoverFromCrash, false));
         worker->setLoginWindow(loginWindow);
         worker->setFirstPictureSettleMs(loginWindow ? 1500 : 0);
         if (loginWindow && realInput) {
@@ -251,14 +260,13 @@ int main(int argc, char **argv)
         QObject::connect(worker.get(), &KRdp::MacWorker::finished, &application, [&](int code) {
             if (worker->brokerSpoke()) {
                 refusalLogged = false;
-                refusals = 0;
+                backoff.accepted();
             }
             if (KRdp::retryAfterFinish(worker->finishReason())) {
                 if (!std::exchange(refusalLogged, true)) qInfo() << "The broker did not accept this worker yet; trying again";
-                const int delay = KRdp::refusalBackOffMs(++refusals);
-                QTimer::singleShot(0, &application, [&, delay] {
+                backoff.refused(clock.elapsed());
+                QTimer::singleShot(0, &application, [&] {
                     worker.reset();
-                    retry.setInterval(delay);
                     retry.start();
                 });
                 return;

@@ -295,6 +295,25 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(session->requests, 1, 2000);
         QTRY_VERIFY_WITH_TIMEOUT(!marker->content.has_value(), 2000);
     }
+    void aWorkerToldNotToRecoverDoesNotLockForAStaleMarker()
+    {
+        // The worker process runs recovery once, before its first try; later tries (refused by the broker) must not lock again.
+        QTemporaryDir directory;
+        auto power = std::make_shared<FakePower>();
+        auto session = std::make_shared<FakeSession>();
+        auto marker = std::make_shared<MarkerState>();
+        marker->content = session->id;
+        LocalPair pair(directory.filePath(QStringLiteral("s")));
+        QLocalSocket broker;
+        broker.setSocketDescriptor(pair.server);
+        MacWorker worker(std::make_unique<FailingSource>(), std::make_unique<NoInput>(), Wire::EncoderCaps{});
+        worker.setSessionGuard(std::make_shared<SessionGuard>(power, session, std::make_unique<FakeMarker>(marker), fast()));
+        worker.setRecoverFromCrash(false);
+        worker.start(pair.client, 501);
+        QTest::qWait(500);
+        QCOMPARE(session->requests, 0);
+        QVERIFY(marker->content.has_value());
+    }
 };
 
 QTEST_GUILESS_MAIN(MacWorkerWakeLockTest)

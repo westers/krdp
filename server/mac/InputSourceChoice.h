@@ -68,6 +68,45 @@ inline int refusalBackOffMs(int refusals)
     return refusals == 2 ? 2000 : 5000;
 }
 
+/**
+ * The wait between tries after the broker refused a worker (L5), kept apart from the poll timer of the attempt loop: that timer stays at
+ * one second for the login-window gate and the console-owner check. The wait starts over when the broker accepts a worker, when the gate
+ * result changes or when the console owner changes (the situation the refusal was about is gone).
+ */
+class RefusalBackoff
+{
+public:
+    /** The broker refused a worker at \a nowMs: the next try is due after the next step of 1 s, 2 s, 5 s, 5 s... */
+    void refused(qint64 nowMs)
+    {
+        m_dueMs = nowMs + refusalBackOffMs(++m_refusals);
+    }
+    /** The broker accepted a worker. */
+    void accepted() { reset(); }
+    /** What the loop sees on a tick: the gate result (any number, 0 outside the login window) and the console owner's uid. A change starts over. */
+    void observe(int gate, uint owner)
+    {
+        if (m_seen && (gate != m_gate || owner != m_owner)) reset();
+        m_seen = true;
+        m_gate = gate;
+        m_owner = owner;
+    }
+    bool mayTry(qint64 nowMs) const { return m_refusals == 0 || nowMs >= m_dueMs; }
+    int refusals() const { return m_refusals; }
+
+private:
+    void reset()
+    {
+        m_refusals = 0;
+        m_dueMs = 0;
+    }
+    int m_refusals = 0;
+    qint64 m_dueMs = 0;
+    bool m_seen = false;
+    int m_gate = 0;
+    uint m_owner = 0;
+};
+
 /** The console shows a named user that is not this worker's user (fast user switching, L3). The login window and nobody are not "another user". */
 inline bool anotherUserOwnsTheConsole(const QString &consoleName, uint consoleUid, uint myUid)
 {

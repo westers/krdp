@@ -103,6 +103,12 @@ public:
      */
     void setBrokerGraceMs(int milliseconds) { m_brokerGraceMs = milliseconds; }
 
+    /**
+     * Whether start() runs the guard's crash recovery (locks the Mac when the last worker died during a session). The process runs it once,
+     * before its first try; a try that the broker refuses must not lock again. Default true. Before start().
+     */
+    void setRecoverFromCrash(bool recover) { m_recoverFromCrash = recover; }
+
     /** The broker has sent at least one record. */
     bool brokerSpoke() const { return m_brokerSpoke; }
 
@@ -191,6 +197,7 @@ private:
     QTimer m_settleTimer;
     bool m_started = false;
     bool m_brokerSpoke = false;
+    bool m_recoverFromCrash = true;
     int m_brokerGraceMs = 0;
     QTimer m_graceTimer; // single shot: capture starts when it fires, or at the broker's first record
     FinishReason m_finishReason = FinishReason::Requested;

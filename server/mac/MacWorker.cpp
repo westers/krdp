@@ -84,7 +84,7 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
         return false;
     }
     if (!gateAllows(false)) return true; // a user owns the console: no greeting at all
-    if (m_guard) m_guard->recoverFromCrash(); // the last worker died during a session: lock the Mac now, whatever the permissions say
+    if (m_guard && m_recoverFromCrash) m_guard->recoverFromCrash(); // the last worker died during a session: lock the Mac now, whatever the permissions say
     m_clock.start();
     const QString sessionId = m_loginWindow ? LoginWindowSeat::sessionId() : MacConsoleSeat::sessionId(uid);
     m_outbox.hello({sessionId, uid, MacWorkerGate::helloToken()});
@@ -338,9 +338,12 @@ void MacWorker::pictureLost(const char *what)
 void MacWorker::readBroker()
 {
     if (m_finished) return;
+    // The first record proves that the broker accepted this worker. Capture waits for it (or for the grace period, see start()), so a try that
+    // the broker refuses closes the socket before any capture or encoder exists. startSource() runs before the record is handled: that is
+    // what start() would have done at once, and no policy has been seen yet in either case.
     if (m_socket.bytesAvailable() > 0 && !std::exchange(m_brokerSpoke, true) && m_graceTimer.isActive()) {
         m_graceTimer.stop();
-        startSource(); // the broker accepted this worker: capture starts now
+        startSource();
     }
     m_deframer.feed(m_socket.readAll());
     while (const auto record = m_deframer.next()) {
