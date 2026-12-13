@@ -15,7 +15,9 @@
         <string>--address</string>
         <string>@ADDRESS@</string>
     </array>
-    <key>EnvironmentVariables</key><dict><key>HOME</key><string>/var/root</string><key>USER</key><string>root</string><key>LOGNAME</key><string>root</string><key>SHELL</key><string>/bin/sh</string><key>QT_ENABLE_REGEXP_JIT</key><string>0</string><key>QT_MESSAGE_PATTERN</key><string>%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}</string></dict>
+    <!-- The pins (OpenSSL, certificate stores, XDG and D-Bus defaults) are set here as well as in the program: code in main() runs after
+         the static initialisers of the libraries, the plist does not. See docs/macos-login-window.md, "Paths baked into the libraries". -->
+    <key>EnvironmentVariables</key><dict><key>HOME</key><string>/var/root</string><key>USER</key><string>root</string><key>LOGNAME</key><string>root</string><key>SHELL</key><string>/bin/sh</string><key>OPENSSL_CONF</key><string>/dev/null</string><key>OPENSSL_MODULES</key><string>/var/empty</string><key>OPENSSL_ENGINES</key><string>/var/empty</string><key>SSL_CERT_FILE</key><string>/dev/null</string><key>SSL_CERT_DIR</key><string>/var/empty</string><key>XDG_DATA_DIRS</key><string>/var/empty</string><key>DBUS_SYSTEM_BUS_ADDRESS</key><string>unix:path=/var/empty/farside-no-bus</string><key>DBUS_SESSION_BUS_ADDRESS</key><string>unix:path=/var/empty/farside-no-bus</string><key>QT_ENABLE_REGEXP_JIT</key><string>0</string><key>QT_MESSAGE_PATTERN</key><string>%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}</string></dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ThrottleInterval</key><integer>10</integer>

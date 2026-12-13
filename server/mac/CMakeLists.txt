@@ -79,13 +79,22 @@ if(FARSIDE_CODESIGN_KEYCHAIN)
     list(APPEND _farside_bundle_sign --keychain "${FARSIDE_CODESIGN_KEYCHAIN}")
 endif()
 set(_farside_bundle ${CMAKE_SOURCE_DIR}/scripts/mac/farside-bundle.sh)
+# The worker keeps library validation (no disable-library-validation entitlement) when the signing identity carries a team id: the bundled
+# libraries are signed by the same team, so macOS accepts them and a root process cannot load unsigned code. The self-signed local identity
+# has no team id, library validation cannot pass for it, and the entitlement stays (check prints a WARNING). Review B2 I2, ruling F-7.
+option(FARSIDE_SIGNING_HAS_TEAM_ID "The signing identity has a team id: sign the worker without disable-library-validation" OFF)
+if(FARSIDE_SIGNING_HAS_TEAM_ID)
+    set(_farside_worker_entitlements ${CMAKE_CURRENT_SOURCE_DIR}/worker-validated.entitlements)
+else()
+    set(_farside_worker_entitlements ${CMAKE_CURRENT_SOURCE_DIR}/worker.entitlements)
+endif()
 add_custom_command(TARGET farside-worker POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:farside-worker>/Resources
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/worker-qt.conf $<TARGET_BUNDLE_CONTENT_DIR:farside-worker>/Resources/qt.conf
     COMMAND /bin/bash ${_farside_bundle} --dest $<TARGET_BUNDLE_CONTENT_DIR:farside-worker>/Frameworks
             --rpath @executable_path/../Frameworks ${_farside_bundle_sign} $<TARGET_FILE:farside-worker>
     COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.worker --options runtime
-            --entitlements ${CMAKE_CURRENT_SOURCE_DIR}/worker.entitlements $<TARGET_BUNDLE_DIR:farside-worker>
+            --entitlements ${_farside_worker_entitlements} $<TARGET_BUNDLE_DIR:farside-worker>
     VERBATIM)
 # The broker: identity and identifier only. No hardened runtime and no entitlements (a root process with
 # disable-library-validation would be the risk spec 5 rules out). Its libraries are its own copies in bin/Frameworks.

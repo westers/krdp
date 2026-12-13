@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- No entitlements: the worker keeps library validation. Every library in its bundle is signed by the same team identity
+     (scripts/mac/farside-bundle.sh signs them inside-out), so dyld accepts them. See worker.entitlements for the case without a team id. -->
+<dict/>
+</plist>

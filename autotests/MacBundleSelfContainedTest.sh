@@ -54,6 +54,32 @@ scan "$bin/farside-console-host" "$bin/Frameworks"; count=$((count + 1))
 scan_tree "$bin/Frameworks" "$bin/Frameworks"
 scan_tree "$bin/farside-worker.app" "$bin/farside-worker.app/Contents/Frameworks"
 
+# Strings baked into the files (final review B2 I5): the load-command scan above cannot see a path a library compiled in (Homebrew's
+# OPENSSLDIR, a FreeRDP install prefix, a D-Bus socket). Every library that carries a Homebrew, /usr/local or home-folder path must be in the
+# table of docs/macos-login-window.md ("Paths baked into the libraries"), where each path is either neutralised (the two root plists and the
+# programs pin the variables) or shown to be inert. A file that is not in the table fails: somebody has to decide about its paths first. The
+# two programs themselves must carry none.
+reviewed_baked() {   # <file name>
+    case "$1" in
+        libavcodec.*|libavdevice.*|libavfilter.*|libavformat.*|libavutil.*|libswresample.*|libswscale.*|libvpx.*) return 0 ;;   # the configure line, text only
+        libcrypto.3.dylib|libcrypto.4.dylib) return 0 ;;                  # OPENSSLDIR, modules, engines: pinned by OPENSSL_* and SSL_CERT_* in the root plists
+        libdbus-1.*) return 0 ;;                                            # default bus address: pinned by DBUS_*_BUS_ADDRESS
+        libglib-2.0.*|libintl.*) return 0 ;;                                # XDG_DATA_DIRS default (pinned), message catalogue folders (data only)
+        libfreerdp3.*|libwinpr3.*) return 0 ;;                              # install prefix: add-in loading and the NTLM SAM are never reached (see the table)
+        QtNetwork) return 0 ;;                                              # /usr/local/ssl: Unix CA folders, not read on macOS (Keychain)
+    esac
+    return 1
+}
+baked=0
+while IFS= read -r f; do
+    file -b "$f" | grep -q 'Mach-O' || continue
+    hits=$(strings -a "$f" | grep -E '/opt/homebrew|/usr/local|/Users/|/home/' | sort -u || true)
+    [ -n "$hits" ] || continue
+    baked=$((baked + 1))
+    echo "baked-path: $(basename "$f"): $(printf '%s\n' "$hits" | head -n 2 | tr '\n' ' ' | cut -c1-160)"
+    reviewed_baked "$(basename "$f")" || bad "$f carries a path under Homebrew, /usr/local or a home folder and is not in the table of docs/macos-login-window.md: $(printf '%s\n' "$hits" | head -n 3 | tr '\n' ' ')"
+done < <(find "$bin/farside-console-host" "$bin/Frameworks" "$bin/farside-worker.app" -type f)
+
 # Qt searches nothing outside the bundle: qt.conf is in place, and the real binaries (told to look elsewhere through the environment)
 # print only folders inside the build folder. Run from the built binaries: a path under Homebrew, /usr/local or a home folder fails.
 [ -f "$bin/qt.conf" ] || bad "no qt.conf beside the broker"
@@ -119,4 +145,4 @@ if [ -n "$bundler" ]; then
 fi
 
 [ "$fail" = 0 ] || exit 1
-echo "MacBundleSelfContainedTest: $count Mach-O files, all inside the bundle or the system folders"
+echo "MacBundleSelfContainedTest: $count Mach-O files, all inside the bundle or the system folders; $baked libraries carry a reviewed baked-in path"

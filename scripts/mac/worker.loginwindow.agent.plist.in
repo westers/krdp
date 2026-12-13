@@ -14,6 +14,14 @@
     <key>EnvironmentVariables</key>
     <dict>
         <key>HOME</key><string>/var/root</string>
+        <key>OPENSSL_CONF</key><string>/dev/null</string>
+        <key>OPENSSL_MODULES</key><string>/var/empty</string>
+        <key>OPENSSL_ENGINES</key><string>/var/empty</string>
+        <key>SSL_CERT_FILE</key><string>/dev/null</string>
+        <key>SSL_CERT_DIR</key><string>/var/empty</string>
+        <key>XDG_DATA_DIRS</key><string>/var/empty</string>
+        <key>DBUS_SYSTEM_BUS_ADDRESS</key><string>unix:path=/var/empty/farside-no-bus</string>
+        <key>DBUS_SESSION_BUS_ADDRESS</key><string>unix:path=/var/empty/farside-no-bus</string>
         <key>QT_ENABLE_REGEXP_JIT</key><string>0</string>
         <key>QT_MESSAGE_PATTERN</key><string>%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}</string>
     </dict>

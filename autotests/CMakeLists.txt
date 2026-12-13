@@ -208,7 +208,10 @@ endif()
 if(BASH_EXECUTABLE)
     add_test(NAME MacServicesScriptTest COMMAND ${BASH_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/MacServicesScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh)
-    set_tests_properties(MacServicesScriptTest PROPERTIES TIMEOUT 60)
+    set_tests_properties(MacServicesScriptTest PROPERTIES TIMEOUT 300)   # about 50 scripted installs, each a few hundred forks (60 s on Hal alone)
+    add_test(NAME MacBundlerScriptTest COMMAND ${BASH_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/MacBundlerScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-bundle.sh)
+    set_tests_properties(MacBundlerScriptTest PROPERTIES TIMEOUT 60)
 endif()
 
 find_program(KREADCONFIG6_EXECUTABLE kreadconfig6)

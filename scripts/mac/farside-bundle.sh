@@ -91,20 +91,55 @@ $(rpaths_of "$1")
 EOF
 }
 
-# Idempotent: an executable that is already bundled (every library a system one or @rpath, only the bundle rpath) and whose libraries
-# are in the destination is left alone. Running the step again without a fresh link is then a no-op, not a failure.
+is_macho() { otool -L "$1" >/dev/null 2>&1; }
+
+# The destination folder of an already bundled executable must be complete and, when this run signs, signed: every Mach-O file in it is
+# self-contained, every @rpath library any of them names is in the folder, every library and framework verifies. A half-finished earlier
+# run (killed after the executables were rewritten, a failed codesign) is therefore never accepted; it fails here with the reason.
+verify_tree() {
+    local f ref top why=0
+    [ -d "$DEST" ] || { echo "farside-bundle: $DEST does not exist" >&2; why=1; }
+    if [ "$why" = 0 ]; then
+        while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            is_macho "$f" || continue
+            check_file "$f"
+            while IFS= read -r ref; do
+                case "$ref" in
+                    @rpath/*) [ -e "$DEST/${ref#@rpath/}" ] || { echo "farside-bundle: $f needs $ref and $DEST does not hold it" >&2; why=1; } ;;
+                esac
+            done <<EOF2
+$(refs_of "$f")
+EOF2
+        done <<EOF2
+$(for f in "${ROOTS[@]}"; do echo "$f"; done; find "$DEST" -type f)
+EOF2
+    fi
+    if [ "$why" = 0 ] && [ -n "$IDENT" ]; then
+        while IFS= read -r top; do
+            [ -n "$top" ] || continue
+            codesign --verify --deep --strict "$top" >/dev/null 2>&1 || { echo "farside-bundle: $top is not validly signed" >&2; why=1; }
+        done <<EOF2
+$(find "$DEST" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \))
+EOF2
+    fi
+    [ "$why" = 0 ] && [ "$bad" = 0 ] || die "$DEST is incomplete or unsigned (see above) and the executable is already rewritten, so it cannot be rebuilt from here: relink the executable and run this step again"
+}
+
+# Idempotent: an executable that is already bundled (every library a system one or @rpath, only the bundle rpath) is not rewritten again.
+# The step still verifies the destination folder in full (verify_tree): running it again without a fresh link is a no-op when the folder
+# is whole, and a loud failure when it is not.
 already=1
 for f in "${ROOTS[@]}"; do
     while IFS= read -r ref; do
-        case "$ref" in ""|/usr/lib/*|/System/*) ;; @rpath/*) [ -e "$DEST/${ref#@rpath/}" ] || already=0 ;; *) already=0 ;; esac
+        case "$ref" in ""|/usr/lib/*|/System/*|@rpath/*) ;; *) already=0 ;; esac
     done <<EOF
 $(refs_of "$f")
 EOF
     [ "$(rpaths_of "$f")" = "$ROOT_RPATH" ] || already=0
 done
 if [ "$already" = 1 ]; then
-    for f in "${ROOTS[@]}"; do check_file "$f"; done
-    [ "$bad" = 0 ] || die "already bundled, but not self-contained"
+    verify_tree
     echo "farside-bundle: already bundled, nothing to do ($DEST)"
     exit 0
 fi
@@ -220,6 +255,16 @@ if [ -n "$IDENT" ]; then
         [ -n "${FWROOT[$i]}" ] || continue
         fwname=$(basename "${FWROOT[$i]}")
         case " $done_fw " in *" $fwname "*) continue ;; esac
+        # Any other Mach-O file inside the framework (helpers, plug-ins) first, with the same identity: library validation looks at
+        # every one of them. The framework's own binary is signed with the framework folder below.
+        while IFS= read -r nested; do
+            [ -n "$nested" ] || continue
+            [ "$(basename "$nested")" != "${fwname%.framework}" ] || continue
+            is_macho "$nested" || continue
+            err=$("${sign[@]}" "$nested" 2>&1) || die "cannot sign $nested: $err"
+        done <<EOF
+$(find "$DEST/$fwname" -type f)
+EOF
         err=$("${sign[@]}" "$DEST/$fwname" 2>&1) || die "cannot sign $DEST/$fwname: $err"
         done_fw="$done_fw $fwname"
     done
