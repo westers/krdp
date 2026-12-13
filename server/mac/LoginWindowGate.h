@@ -37,4 +37,17 @@ inline LoginWindowGate loginWindowGate(const LoginWindowInput::ConsoleView &view
     const bool registrySaysUser = view.session && view.session->onConsole && view.session->loginDone.has_value() && *view.session->loginDone;
     return storeSaysUser || registrySaysUser ? LoginWindowGate::UserOwnsConsole : LoginWindowGate::Wait;
 }
+
+/**
+ * The same decision with the display count read lazily: the console is read first and the displays only when the console part says Go and
+ * \a askDisplays is true. Before the login window is confirmed on the console no display call is made at all (R3a).
+ */
+template<class ReadView, class ReadDisplays>
+LoginWindowGate loginWindowGateLazy(ReadView readView, ReadDisplays readDisplays, bool askDisplays)
+{
+    const LoginWindowInput::ConsoleView view = readView();
+    const LoginWindowGate console = loginWindowGate(view, std::nullopt);
+    if (console != LoginWindowGate::Go || !askDisplays) return console;
+    return loginWindowGate(view, std::optional<unsigned>(readDisplays()));
+}
 }

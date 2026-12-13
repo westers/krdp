@@ -48,6 +48,10 @@ if(TARGET krdpctl-probe)
         target_compile_definitions(${name} PRIVATE KRDPCTL_PROBE="$<TARGET_FILE:krdpctl-probe>")
         add_dependencies(${name} krdpctl-probe)
     endforeach()
+    # The same real FreeRDP TLS handshake (server and client) with the pins the root processes run under.
+    add_test(NAME RdpPreAuthLoopbackPinnedTest COMMAND RdpPreAuthLoopbackTest)
+    set_tests_properties(RdpPreAuthLoopbackPinnedTest PROPERTIES TIMEOUT 180
+        ENVIRONMENT "OPENSSL_CONF=/dev/null;OPENSSL_MODULES=/var/empty;OPENSSL_ENGINES=/var/empty")
 endif()
 
 krdp_mac_test(MacPeerCodeCheckTest LINK KRdpMacHost)
@@ -100,6 +104,8 @@ krdp_mac_test(MacLoginWindowInputTest LINK Qt6::Gui)
 krdp_mac_test(MacLoginWindowInputLoopTest LINK Qt6::Gui)
 krdp_mac_test(MacLoginWindowPosterTest LINK Qt6::Gui)
 krdp_mac_test(MacPrivilegeDropTest)
+# The OpenSSL pins of the root processes (QtPluginPin.h): a TLS handshake with the pins and with hostile OPENSSL_* values set first.
+krdp_mac_test(MacOpenSslPinTest LINK OpenSSL::SSL OpenSSL::Crypto)
 krdp_mac_test(MacSystemTest LINK KRdpMacSystem)
 
 # Plan B task 10 (Amendment 1): the root-run binaries are self-contained (no library, rpath or link outside the bundle and the system folders).

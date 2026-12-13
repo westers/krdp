@@ -224,13 +224,13 @@ std::unique_ptr<EventPoster> makeLoginWindowIohidPoster()
 
 LoginWindowGate readLoginWindowGate(bool askDisplays)
 {
-    std::optional<unsigned> displays;
-    if (askDisplays) {
-        CGDirectDisplayID active[16];
-        uint32_t count = 0;
-        displays = CGGetActiveDisplayList(16, active, &count) == kCGErrorSuccess ? count : 0u;
-    }
-    return loginWindowGate(readConsoleView(), displays);
+    return loginWindowGateLazy(readConsoleView,
+                               [] {
+                                   CGDirectDisplayID active[16];
+                                   uint32_t count = 0;
+                                   return CGGetActiveDisplayList(16, active, &count) == kCGErrorSuccess ? count : 0u;
+                               },
+                               askDisplays);
 }
 
 bool loginWindowOnConsole()

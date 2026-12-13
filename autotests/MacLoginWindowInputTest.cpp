@@ -468,6 +468,28 @@ private Q_SLOTS:
         // No display means the worker waits (it never exits for it): the only exit code of the mode is the clean 0.
         QCOMPARE(KRdp::LoginWindowExit::UserOwnsConsole, 0);
     }
+    void displaysAreNotReadUntilTheConsoleSaysGo()
+    {
+        int displayReads = 0;
+        const auto displays = [&displayReads] { ++displayReads; return 0u; };
+        KRdp::LoginWindowInput::ConsoleView user = loginWindowView();
+        user.scName = QStringLiteral("alice");
+        user.scUid = 501;
+        // Wait (console unreadable) and UserOwnsConsole: no display read at all, even when asked.
+        KRdp::LoginWindowInput::ConsoleView unreadable = loginWindowView();
+        unreadable.storeReadable = false;
+        unreadable.session.reset();
+        QCOMPARE(KRdp::loginWindowGateLazy([&] { return unreadable; }, displays, true), KRdp::LoginWindowGate::Wait);
+        QCOMPARE(KRdp::loginWindowGateLazy([&] { return user; }, displays, true), KRdp::LoginWindowGate::UserOwnsConsole);
+        QCOMPARE(displayReads, 0);
+        // Go and not asked: still no display read.
+        QCOMPARE(KRdp::loginWindowGateLazy([&] { return loginWindowView(); }, displays, false), KRdp::LoginWindowGate::Go);
+        QCOMPARE(displayReads, 0);
+        // Go and asked: exactly one read, and zero displays means wait for one.
+        QCOMPARE(KRdp::loginWindowGateLazy([&] { return loginWindowView(); }, displays, true), KRdp::LoginWindowGate::NoDisplays);
+        QCOMPARE(displayReads, 1);
+        QCOMPARE(KRdp::loginWindowGateLazy([&] { return loginWindowView(); }, [] { return 2u; }, true), KRdp::LoginWindowGate::Go);
+    }
     void aUserOnTheConsoleIsNeverTheLoginWindow()
     {
         KRdp::LoginWindowInput::ConsoleView byStore = loginWindowView();

@@ -372,6 +372,14 @@ case "$out" in *"already stopped"*) ;; *) fail "the stopped daemon was not named
 case "$out" in *"nothing was written"*) fail "a false 'nothing was written': $out" ;; esac
 [ "$before" = "$(state)" ] || fail "a refused swap changed the installed files"
 
+# 6e2. the first job that will not stop: no file was changed and no job was stopped, said exactly (no vague "nothing was written").
+before=$(state)
+echo 99 >"$scratch/sticky-forever"
+out=$(FAKE_STICKY="$scratch/sticky-forever" FARSIDE_BOOTOUT_TRIES=1 "$script" install 2>&1) && fail "install passed with a daemon that would not stop"
+case "$out" in *"no file was changed and no job was stopped by this run"*) ;; *) fail "first-job message is not exact: $out" ;; esac
+case "$out" in *"nothing was changed"*|*"nothing was written"*) fail "vague claim in the first-job refusal: $out" ;; esac
+[ "$before" = "$(state)" ] || fail "a refusal at the first job changed files"
+
 # 6f. an existing allow-list is checked before use: a symbolic link (also a dangling one), a directory or a file that group or others can
 # write is refused with the reason, and nothing is written through it.
 mv "$users" "$scratch/users.keep"
@@ -422,7 +430,14 @@ for f in "$daemon" "$agent" "$lwagent"; do [ ! -e "$f" ] || fail "uninstall left
 [ -d "$rootbin" ] || fail "uninstall removed the binaries of a job that is still loaded"
 out=$(FAKE_LW_PIDS="4242 4243" "$script" uninstall 2>&1) || fail "uninstall failed with a login-window worker running: $out"
 case "$out" in *"sudo kill 4242 4243"*"next login window"*) ;; *) fail "no stop command for the login-window worker: $out" ;; esac
-case "$out" in *"being removed"*) ;; *) fail "uninstall did not say the worker's binaries are being removed: $out" ;; esac
+case "$out" in *"binaries are being removed"*) ;; *) fail "uninstall did not say the worker's binaries are being removed: $out" ;; esac
+# when a job is still loaded the binaries are kept, and the text says so instead of "being removed".
+"$script" install >/dev/null
+out=$(FAKE_LW_PIDS=4242 FAKE_PRINT_RC=0 FARSIDE_BOOTOUT_TRIES=1 "$script" uninstall 2>&1) && fail "uninstall passed with jobs still loaded"
+case "$out" in *"binaries are kept"*) ;; *) fail "kept binaries not stated: $out" ;; esac
+case "$out" in *"binaries are being removed"*) fail "claimed the binaries are removed while kept: $out" ;; esac
+[ -d "$rootbin" ] || fail "the binaries were removed"
+"$script" uninstall >/dev/null
 [ ! -e "$rootbin" ] || fail "the second uninstall left the binaries"
 
 # 8. status never changes anything.

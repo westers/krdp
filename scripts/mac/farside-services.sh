@@ -296,8 +296,8 @@ boot_out_try() {
     done
     return 0
 }
-boot_out() {   # only used for the first job: nothing was changed yet when it fails
-    boot_out_try "$1" || die "nothing was changed. Try: sudo launchctl bootout $1"
+boot_out() {   # only used for the first job: no file and no job was changed yet when it fails
+    boot_out_try "$1" || die "$1 would not stop; no file was changed and no job was stopped by this run. Try: sudo launchctl bootout $1"
 }
 
 recovery_report() {
@@ -473,7 +473,11 @@ uninstall_services() {
     # no valid target). Removing its plist is enough: it is gone at the next login window.
     pids=$(loginwindow_pids)
     if [ -n "$pids" ]; then
-        echo "uninstall: a login-window worker is running (pid $pids). Its plist and its binaries are being removed now; stop it with:  sudo kill $pids" >&2
+        if [ -z "$still" ]; then
+            echo "uninstall: a login-window worker is running (pid $pids). Its plist and its binaries are being removed now; stop it with:  sudo kill $pids" >&2
+        else
+            echo "uninstall: a login-window worker is running (pid $pids). Its plist is being removed; its binaries are kept because a job is still loaded; stop it with:  sudo kill $pids" >&2
+        fi
         echo "uninstall: it is gone at the next login window anyway, because its plist is removed." >&2
     fi
     rm -f -- "${DPLIST:?}" "${APLIST:?}" "${LPLIST:?}"   # the plists first: nothing is started from a missing binary
