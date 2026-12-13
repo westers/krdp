@@ -1359,6 +1359,68 @@ private Q_SLOTS:
         host.setSeatSessions({loginWindowSession()});
         QTRY_COMPARE(refused.size(), 1);
     }
+
+    // The list changes while the client is attached and no seat change follows: the timer evicts it (review A, I1).
+    void aListedClientIsDisconnectedWhenItsAccountLeavesTheListWithoutASeatChange()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setOwnerOnly(true);
+        QSet<quint32> listed{Me};
+        host.setLoginWindowUids([&listed] { return listed; });
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({loginWindowSession()});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        const auto clientId = host.m_clients.back()->id;
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        QVERIFY(host.m_control.admitted(clientId));
+        QTest::qWait(1200);
+        QVERIFY(refused.isEmpty()); // still listed
+        listed.clear();
+        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 2500); // no seat change, no input: only the timer can notice
+        QVERIFY(!host.m_control.admitted(clientId));
+    }
+
+    void aClientOnAUserSeatIsNotTouchedByTheLoginWindowTimer()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setOwnerOnly(true);
+        host.setLoginWindowUids([] { return QSet<quint32>{}; }); // an empty list: the login window would refuse everyone
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({user(QStringLiteral("console-501"), Me)});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        const auto clientId = host.m_clients.back()->id;
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        QVERIFY(host.m_control.admitted(clientId));
+        QTest::qWait(2300);
+        QVERIFY(refused.isEmpty());
+        QVERIFY(host.m_control.admitted(clientId));
+    }
+
+    void withoutAProviderThereIsNoAdmissionTimer()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        QVERIFY(!host.m_admissionTimer.isActive()); // Linux: nothing runs
+        host.setLoginWindowUids([] { return QSet<quint32>{}; });
+        QVERIFY(host.m_admissionTimer.isActive());
+        QCOMPARE(host.m_admissionTimer.interval(), 1000);
+        host.setLoginWindowUids(nullptr);
+        QVERIFY(!host.m_admissionTimer.isActive());
+    }
 };
 }
 

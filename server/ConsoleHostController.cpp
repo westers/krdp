@@ -154,6 +154,10 @@ ConsoleHostController::ConsoleHostController(Server *server, WorkerLauncher laun
     m_readyDeadline.setSingleShot(true);
     m_readyDeadline.setInterval(0);
     connect(&m_readyDeadline, &QTimer::timeout, this, &ConsoleHostController::workerReadyDeadlineElapsed);
+    m_admissionTimer.setInterval(1000);
+    connect(&m_admissionTimer, &QTimer::timeout, this, [this] {
+        if (ConsoleHandoff::targetFor(m_sessions).kind == ConsoleHandoff::Target::Kind::LoginWindow) enforceAdmission();
+    });
     m_leaseRefusalTimer.setSingleShot(true);
     m_leaseRefusalTimer.setInterval(10000);
     connect(&m_leaseRefusalTimer, &QTimer::timeout, this, &ConsoleHostController::leaseRefusalElapsed);
@@ -701,6 +705,13 @@ void ConsoleHostController::setUidResolver(UidResolver resolver)
 void ConsoleHostController::setRefuse(Refuse refuse)
 {
     m_refuse = std::move(refuse);
+}
+
+void ConsoleHostController::setLoginWindowUids(LoginWindowUids provider)
+{
+    m_loginWindowUids = std::move(provider);
+    if (m_loginWindowUids) m_admissionTimer.start();
+    else m_admissionTimer.stop();
 }
 
 void ConsoleHostController::setSeatSessions(const QList<ConsoleSeat::Session> &sessions)

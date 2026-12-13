@@ -113,7 +113,7 @@ public:
     void setOwnerOnly(bool ownerOnly) { m_ownerOnly = ownerOnly; }
     using LoginWindowUids = std::function<QSet<quint32>()>;
     /** The accounts admitted at the login window (the allow-list); without a provider nobody is. Asked on every check. */
-    void setLoginWindowUids(LoginWindowUids provider) { m_loginWindowUids = std::move(provider); }
+    void setLoginWindowUids(LoginWindowUids provider);
     /** The refusal text at the login window: names the allow-list. */
     QString loginWindowRefusal() const;
     /** Refuse an admitted client when no capture worker is ready after this long; 0 (default) waits for ever. */
@@ -381,6 +381,8 @@ private:
     LoginWindowUids m_loginWindowUids;
     HostFeatures m_features;
     QTimer m_readyDeadline;
+    /** Re-checks admission once a second while a provider exists (macOS only): an account removed from the allow-list loses its picture too. */
+    QTimer m_admissionTimer;
     int m_readyLimitMs = 0;
     int m_handOverReadyLimitMs = 45000;
     bool m_handOver = false; // a seat change happened with an admitted client attached; cleared when a worker is ready

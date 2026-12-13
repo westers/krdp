@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Steve Westers
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
+#include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -24,6 +26,12 @@ class LoginWindowAllowListTest : public QObject
             return std::nullopt;
         };
     }
+    /** A clock the test moves by hand; each Source starts a whole cache period after the last read. */
+    struct FakeClock {
+        qint64 now = 1000000;
+        Clock clock() { return [this] { return now; }; }
+        void pass() { now += Source::CacheMs; }
+    };
     static QString write(QTemporaryDir &dir, const QByteArray &text, mode_t mode = 0644)
     {
         const QString path = dir.filePath(QStringLiteral("users"));
@@ -129,11 +137,14 @@ private Q_SLOTS:
     {
         QTemporaryDir dir;
         const QString path = write(dir, "steve\n");
-        Source source(path, lookup(), ::getuid());
+        FakeClock clock;
+        Source source(path, lookup(), ::getuid(), clock.clock());
         QCOMPARE(source.uids(), (QSet<quint32>{501}));
         write(dir, "steve\nAnna.B\n");
+        clock.pass();
         QCOMPARE(source.uids(), (QSet<quint32>{501, 502}));
         write(dir, "");
+        clock.pass();
         QVERIFY(source.uids().isEmpty()); // an empty file admits nobody
     }
 
@@ -141,26 +152,141 @@ private Q_SLOTS:
     {
         QTemporaryDir dir;
         const QString path = write(dir, "steve\n");
-        Source source(path, lookup(), ::getuid());
+        FakeClock clock;
+        Source source(path, lookup(), ::getuid(), clock.clock());
         QCOMPARE(source.uids(), (QSet<quint32>{501}));
         write(dir, "Anna.B"); // same size (6 bytes), other account
         const QByteArray encoded = QFile::encodeName(path);
         struct timespec times[2] = {{1000000000, 0}, {1000000001, 0}};
         QCOMPARE(::utimensat(AT_FDCWD, encoded.constData(), times, 0), 0);
+        clock.pass();
         QCOMPARE(source.uids(), (QSet<quint32>{502}));
     }
 
-    void namesAreResolvedAgainOnEveryCallWithAnUnchangedFile()
+    void namesAreResolvedOnceInsideTheCacheWindowAndAgainAfterIt()
     {
         QTemporaryDir dir;
         const QString path = write(dir, "steve\n");
         quint32 uid = 501;
-        Source source(path, [&uid](const QString &) -> std::optional<quint32> { return uid; }, ::getuid());
+        int lookups = 0;
+        FakeClock clock;
+        Source source(path, [&uid, &lookups](const QString &) -> std::optional<quint32> { ++lookups; return uid; }, ::getuid(), clock.clock());
         QCOMPARE(source.uids(), (QSet<quint32>{501}));
+        QCOMPARE(lookups, 1);
         uid = 777; // the account was deleted and its name taken by another uid
+        clock.now += Source::CacheMs - 1;
+        QCOMPARE(source.uids(), (QSet<quint32>{501})); // still inside the window: no new lookup
+        QCOMPARE(source.uids(), (QSet<quint32>{501}));
+        QCOMPARE(lookups, 1);
+        clock.now += 1;
         QCOMPARE(source.uids(), (QSet<quint32>{777}));
+        QCOMPARE(lookups, 2);
         uid = 0; // now root: never admitted
+        clock.pass();
         QVERIFY(source.uids().isEmpty());
+    }
+
+    void theFileIsNotOpenedAgainInsideTheCacheWindow()
+    {
+        QTemporaryDir dir;
+        const QString path = write(dir, "steve\n");
+        FakeClock clock;
+        Source source(path, lookup(), ::getuid(), clock.clock());
+        QCOMPARE(source.uids(), (QSet<quint32>{501}));
+        write(dir, "Anna.B\n");
+        QCOMPARE(source.uids(), (QSet<quint32>{501})); // the cache answers
+        clock.pass();
+        QCOMPARE(source.uids(), (QSet<quint32>{502}));
+    }
+
+    void rejectedLinesAreCountedWithTheirNumbersAndNeverTheirContent()
+    {
+        const auto parsed = parse("steve\nbad name\n# c\nalso/bad\nAnna.B\n");
+        QCOMPARE(parsed.rejected, 2);
+        QCOMPARE(parsed.rejectedLines, (QList<int>{2, 4}));
+    }
+
+    void rejectedLinesAreLoggedOncePerFileChange()
+    {
+        QTemporaryDir dir;
+        const QString path = write(dir, "steve # mine\nAnna.B\nsecret value\n");
+        FakeClock clock;
+        Source source(path, lookup(), ::getuid(), clock.clock());
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("2 line\\(s\\) not understood.*1,3$")));
+        QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("1 account")));
+        QCOMPARE(source.uids(), (QSet<quint32>{502}));
+        clock.pass();
+        QCOMPARE(source.uids(), (QSet<quint32>{502})); // unchanged file: no second warning (an unexpected message would fail the test)
+        write(dir, "steve\nAnna.B\nx y\n");
+        clock.pass();
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("1 line\\(s\\) not understood.*3$")));
+        QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("2 account")));
+        QCOMPARE(source.uids(), (QSet<quint32>{501, 502}));
+    }
+
+    void aFifoInPlaceOfTheFileIsRefusedWithoutBlocking()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("users"));
+        QCOMPARE(::mkfifo(QFile::encodeName(path).constData(), 0644), 0);
+        Source source(path, lookup(), ::getuid());
+        QVERIFY(source.uids().isEmpty()); // an open without O_NONBLOCK would hang here
+        QCOMPARE(source.problem(), FileProblem::NotRegular);
+    }
+
+    void aHardLinkedFileIsRefused()
+    {
+        QTemporaryDir dir;
+        const QString path = write(dir, "steve\n");
+        QCOMPARE(::link(QFile::encodeName(path).constData(), QFile::encodeName(dir.filePath(QStringLiteral("other"))).constData()), 0);
+        Source source(path, lookup(), ::getuid());
+        QVERIFY(source.uids().isEmpty());
+        QCOMPARE(source.problem(), FileProblem::HardLinked);
+    }
+
+    void aGroupWritableFolderIsRefused()
+    {
+        QTemporaryDir dir;
+        const QString path = write(dir, "steve\n");
+        QCOMPARE(::chmod(QFile::encodeName(dir.path()).constData(), 0770), 0);
+        Source source(path, lookup(), ::getuid());
+        QVERIFY(source.uids().isEmpty());
+        QCOMPARE(source.problem(), FileProblem::ParentWritableByOthers);
+    }
+
+    void aFolderOwnedByAnotherAccountIsRefused()
+    {
+        QTemporaryDir dir;
+        const QString path = write(dir, "steve\n");
+        Source source(path, lookup(), ::getuid()); // the file is ours
+        QCOMPARE(source.uids(), (QSet<quint32>{501}));
+        QCOMPARE(int(checkParent(S_IFDIR | 0755, 501, 0)), int(FileProblem::ParentNotOwnedByRoot));
+        QCOMPARE(int(checkParent(S_IFLNK | 0777, 0, 0)), int(FileProblem::ParentNotAFolder));
+        QCOMPARE(int(checkParent(S_IFDIR | 0757, 0, 0)), int(FileProblem::ParentWritableByOthers));
+        QCOMPARE(int(checkParent(S_IFDIR | 0755, 0, 0)), int(FileProblem::None));
+    }
+
+    void aFolderThatIsALinkIsRefused()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("real")));
+        const QString realFile = dir.filePath(QStringLiteral("real/users"));
+        QFile f(realFile);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("steve\n");
+        f.close();
+        ::chmod(QFile::encodeName(realFile).constData(), 0644);
+        QVERIFY(QFile::link(dir.filePath(QStringLiteral("real")), dir.filePath(QStringLiteral("folder"))));
+        Source source(dir.filePath(QStringLiteral("folder/users")), lookup(), ::getuid());
+        QVERIFY(source.uids().isEmpty());
+        QCOMPARE(source.problem(), FileProblem::ParentNotAFolder);
+    }
+
+    void everyProblemHasItsOwnReasonText()
+    {
+        QSet<QString> texts;
+        for (int i = int(FileProblem::Missing); i <= int(FileProblem::ParentUnreadable); ++i) texts.insert(describe(FileProblem(i)));
+        QCOMPARE(texts.size(), int(FileProblem::ParentUnreadable) - int(FileProblem::Missing) + 1);
     }
 };
 
