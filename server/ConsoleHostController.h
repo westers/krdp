@@ -118,6 +118,8 @@ public:
     QString loginWindowRefusal() const;
     /** Refuse an admitted client when no capture worker is ready after this long; 0 (default) waits for ever. */
     void setWorkerReadyLimit(int milliseconds);
+    /** The ready limit while the console changes hands (login window to a user and back, or a seat that is still the login window). */
+    void setHandOverReadyLimit(int milliseconds) { m_handOverReadyLimitMs = milliseconds; }
     /** Set before clients connect. */
     void setHostFeatures(const HostFeatures &features) { m_features = features; }
     /** The monitor block of a connection (default: RdpConnection::clientDisplayInfo()); a test seam. */
@@ -379,6 +381,10 @@ private:
     LoginWindowUids m_loginWindowUids;
     HostFeatures m_features;
     QTimer m_readyDeadline;
+    int m_readyLimitMs = 0;
+    int m_handOverReadyLimitMs = 45000;
+    bool m_handOver = false; // a seat change happened with an admitted client attached; cleared when a worker is ready
+    int readyLimitNow() const;
     QString m_workerRefusal;     // why the waiting clients are refused instead of "cannot be captured" (a worker-reported permission)
     QString m_workerRefusalCode;
     /** OPT-058: whether camera/microphone can start (a ready logged-in desktop); the last state pushed. */

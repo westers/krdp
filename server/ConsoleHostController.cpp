@@ -709,6 +709,14 @@ void ConsoleHostController::setSeatSessions(const QList<ConsoleSeat::Session> &s
     // Admission first: an account that may not see the new seat state must be
     // gone before a worker for it can become ready.
     enforceAdmission();
+    // A seat change with an admitted client attached is a hand-over: the client stays, and the new worker gets the long limit.
+    const bool stillAdmitted = std::any_of(m_clients.cbegin(), m_clients.cend(), [this](const auto &client) { return m_control.admitted(client->id); });
+    if (stillAdmitted && ConsoleHandoff::targetFor(m_sessions) != m_handoff.wantedTarget()) {
+        m_handOver = true;
+        if (m_readyDeadline.isActive()) {
+            m_readyDeadline.start(readyLimitNow()); // a wait that began with the ordinary limit gets the long one
+        }
+    }
     apply(m_handoff.reconcile(m_sessions));
     syncDisplayPolicy();
     syncClipboard(); // a lock edge or an account change narrows the directions at once
@@ -862,18 +870,25 @@ QString ConsoleHostController::refusalMessage(bool seatChanged) const
 
 void ConsoleHostController::setWorkerReadyLimit(int milliseconds)
 {
+    m_readyLimitMs = milliseconds;
     m_readyDeadline.setInterval(milliseconds);
     if (milliseconds <= 0) m_readyDeadline.stop(); // "waits for ever" also ends a wait already running
 }
 
+int ConsoleHostController::readyLimitNow() const
+{
+    const bool atLoginWindow = m_handoff.wantedTarget().kind == ConsoleHandoff::Target::Kind::LoginWindow;
+    return (m_handOver || atLoginWindow) ? std::max(m_handOverReadyLimitMs, m_readyLimitMs) : m_readyLimitMs;
+}
+
 void ConsoleHostController::armReadyDeadline()
 {
-    if (m_readyDeadline.interval() <= 0 || m_inputEnabled || m_readyDeadline.isActive()) {
+    if (m_readyLimitMs <= 0 || m_inputEnabled || m_readyDeadline.isActive()) {
         return;
     }
     const bool waiting = std::any_of(m_clients.cbegin(), m_clients.cend(), [this](const auto &client) { return m_control.admitted(client->id); });
     if (waiting) {
-        m_readyDeadline.start();
+        m_readyDeadline.start(readyLimitNow());
     }
 }
 
@@ -882,8 +897,11 @@ void ConsoleHostController::workerReadyDeadlineElapsed()
     if (m_inputEnabled) {
         return;
     }
+    m_readyDeadline.setInterval(m_readyLimitMs); // start(msec) changes the interval for good
     if (!m_workerRefusal.isEmpty()) {
         refuseWaitingClients(m_workerRefusal, m_workerRefusalCode);
+    } else if (m_handOver) {
+        refuseWaitingClients(u"the computer did not hand its screen over in time after the sign-in or logout; connect again"_s, u"unavailable"_s);
     } else {
         refuseWaitingClients(u"the screen of this computer cannot be captured right now"_s, u"unavailable"_s);
     }
@@ -1093,6 +1111,8 @@ void ConsoleHostController::setWorkerActive(bool active)
     m_inputEnabled = active;
     if (active) {
         m_readyDeadline.stop();
+        m_readyDeadline.setInterval(m_readyLimitMs);
+        m_handOver = false;
         m_workerRefusal.clear();
         m_workerRefusalCode.clear();
     } else {

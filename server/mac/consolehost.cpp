@@ -123,6 +123,7 @@ int main(int argc, char **argv)
     allowList.uids(); // reads the file once now, so a missing or unsafe list is logged at start
     host.setOwnerOnly(true);
     host.setWorkerReadyLimit(15000);
+    host.setHandOverReadyLimit(45000);
     host.setHostFeatures({false, false, false, false, false});
     host.setClipboardDirection(KRdp::ConsoleClipboardPolicy::Direction::Off);
     host.setClipboardFiles(KRdp::ConsoleClipboardPolicy::Direction::Off);
