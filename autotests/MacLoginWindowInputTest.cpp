@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "LoginWindowGate.h"
+#include "LoginWindowInputLoop.h"
 #include "LoginWindowInputProtocol.h"
 
 using namespace KRdp;
@@ -25,6 +26,7 @@ KRdp::LoginWindowInput::ConsoleView loginWindowView()
     entry.gid = 88;
     entry.loginDone = false;
     view.session = entry;
+    view.windowServerUid = 88;
     return view;
 }
 }
@@ -385,6 +387,7 @@ private Q_SLOTS:
         view.scName = name;
         view.scUid = uid;
         view.storeReadable = storeReadable;
+        view.windowServerUid = 88;
         if (haveSession) {
             ConsoleSessionEntry entry;
             entry.onConsole = onConsole;
@@ -399,6 +402,126 @@ private Q_SLOTS:
     void aViewNobodyFilledInIsNotTheLoginWindow()
     {
         QVERIFY(!loginWindowStillOnConsole(ConsoleView{}));
+    }
+
+    // ---- final fix wave, B1/B2 ----
+
+    void theStoreAnswerIsReadableOnlyForOkAndNoKey_data()
+    {
+        QTest::addColumn<bool>("succeeded");
+        QTest::addColumn<int>("error");
+        QTest::addColumn<bool>("expected");
+        // The codes passed in below are stand-ins for kSCStatusOK (0) and kSCStatusNoKey (1003); the mapping must not depend on their values.
+        QTest::newRow("a name came back, whatever the error") << true << 9999 << true;
+        QTest::newRow("no name, no error") << false << 0 << true;
+        QTest::newRow("no name, no key (nobody signed in)") << false << 1003 << true;
+        QTest::newRow("access error") << false << 1001 << false;
+        QTest::newRow("no store server") << false << 1002 << false;
+        QTest::newRow("a failed call") << false << 1004 << false;
+        QTest::newRow("an unknown error code") << false << 424242 << false;
+        QTest::newRow("a negative code") << false << -1 << false;
+    }
+    void theStoreAnswerIsReadableOnlyForOkAndNoKey()
+    {
+        QFETCH(bool, succeeded);
+        QFETCH(int, error);
+        QFETCH(bool, expected);
+        QCOMPARE(storeAnswerReadable(succeeded, error, 0, 1003), expected);
+    }
+
+    void theRegistryEntryMustBeTheLoginWindowsOwn_data()
+    {
+        QTest::addColumn<int>("uid"); // -1: the key is missing
+        QTest::addColumn<int>("windowServerUid"); // -1: the account did not resolve
+        QTest::addColumn<bool>("expected");
+        QTest::newRow("root after a logout") << 0 << 88 << true;
+        QTest::newRow("_windowserver on a fresh boot") << 88 << 88 << true;
+        QTest::newRow("a user during sign-in") << 501 << 88 << false;
+        QTest::newRow("no uid") << -1 << 88 << false;
+        QTest::newRow("88 when _windowserver did not resolve") << 88 << -1 << false;
+        QTest::newRow("root when _windowserver did not resolve") << 0 << -1 << true;
+        QTest::newRow("another uid") << 89 << 88 << false;
+        QTest::newRow("a resolved _windowserver of root can not widen it") << 501 << 0 << false;
+    }
+    void theRegistryEntryMustBeTheLoginWindowsOwn()
+    {
+        QFETCH(int, uid);
+        QFETCH(int, windowServerUid);
+        QFETCH(bool, expected);
+        ConsoleView view = loginWindowView();
+        view.session->uid = uid < 0 ? std::optional<qint64>() : std::optional<qint64>(uid);
+        view.windowServerUid = windowServerUid < 0 ? std::optional<qint64>() : std::optional<qint64>(windowServerUid);
+        QCOMPARE(loginWindowStillOnConsole(view), expected);
+        QCOMPARE(loginWindowGate(view, std::nullopt) == LoginWindowGate::Go, expected);
+    }
+
+    void aUsersSigningInEntryWithLoginDoneNoIsNotTheLoginWindow()
+    {
+        ConsoleView view = loginWindowView();
+        view.session->uid = 501;
+        view.session->gid = 20;
+        // The store still says "nobody" for a moment; the registry has the user's own entry with loginDone=No.
+        QVERIFY(!loginWindowStillOnConsole(view));
+    }
+
+    void thePrologueRefusesToDropWhenTheConsoleMoved()
+    {
+        int drops = 0;
+        QStringList log;
+        const auto drop = [&drops] { ++drops; return 0; };
+        const auto note = [&log](const QString &line) { log << line; };
+        QCOMPARE(helperPrologue([] { return false; }, drop, note), int(ExitConsoleChanged));
+        QCOMPARE(drops, 0);
+        QCOMPARE(int(log.size()), 1);
+        QCOMPARE(helperPrologue([] { return true; }, drop, note), 0);
+        QCOMPARE(drops, 1);
+        QCOMPARE(helperPrologue([] { return true; }, [] { return int(ExitDropUnverified); }, note), int(ExitDropUnverified)); // the drop's own code passes through
+    }
+
+    void aFailureStreakIsLoggedOnceAtThreeAndOnceMoreOnRecovery()
+    {
+        FailureStreak streak;
+        QVERIFY(streak.noteFailure(QStringLiteral("exit 10")).isEmpty());
+        QVERIFY(streak.noteFailure(QStringLiteral("exit 10")).isEmpty());
+        const QString line = streak.noteFailure(QStringLiteral("exit 10"));
+        QVERIFY2(line.contains(QStringLiteral("3 times")) && line.contains(QStringLiteral("exit 10")), qPrintable(line));
+        QVERIFY(streak.noteFailure(QStringLiteral("exit 10")).isEmpty()); // the fourth and every later one are quiet
+        QVERIFY(streak.noteFailure(QStringLiteral("signal 9")).isEmpty());
+        const QString back = streak.noteSuccess();
+        QVERIFY2(back.contains(QStringLiteral("works again")) && back.contains(QStringLiteral("5")), qPrintable(back));
+        QVERIFY(streak.noteSuccess().isEmpty());
+        // A short streak that ends before three is never reported, nor is its recovery.
+        QVERIFY(streak.noteFailure(QStringLiteral("x")).isEmpty());
+        QVERIFY(streak.noteSuccess().isEmpty());
+        QVERIFY(streak.noteFailure(QStringLiteral("x")).isEmpty());
+        QVERIFY(streak.noteFailure(QStringLiteral("x")).isEmpty()); // the count started again after the success
+    }
+
+    void theRestartBackoffGrowsFiveTenThirtyAndResets()
+    {
+        RestartBackoff backoff;
+        QCOMPARE(backoff.intervalMs(), qint64(5000));
+        backoff.noteFailure();
+        QCOMPARE(backoff.intervalMs(), qint64(5000));
+        backoff.noteFailure();
+        QCOMPARE(backoff.intervalMs(), qint64(10000));
+        backoff.noteFailure();
+        QCOMPARE(backoff.intervalMs(), qint64(30000));
+        for (int i = 0; i < 50; ++i) backoff.noteFailure();
+        QCOMPARE(backoff.intervalMs(), qint64(30000)); // steady
+        backoff.reset();
+        QCOMPARE(backoff.intervalMs(), qint64(5000));
+    }
+
+    void aCountedThrottleSaysHowManyHappenedSinceTheLastLine()
+    {
+        CountedThrottle throttle(5000);
+        QCOMPARE(throttle.note(100), 1);
+        QCOMPARE(throttle.note(200), 0);
+        QCOMPARE(throttle.note(4000), 0);
+        QCOMPARE(throttle.note(5100), 3); // the two held back and this one
+        QCOMPARE(throttle.note(5200), 0);
+        QCOMPARE(throttle.note(10100), 2);
     }
 
     void anUnnotedDownYieldsNoRelease()
@@ -429,6 +552,7 @@ private Q_SLOTS:
     {
         ConsoleView view;
         view.storeReadable = true;
+        view.windowServerUid = 88;
         ConsoleSessionEntry entry;
         entry.onConsole = true;
         entry.loginDone = false;

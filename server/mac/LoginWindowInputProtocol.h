@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "InputPlanner.h"
@@ -244,7 +245,30 @@ struct ConsoleView
     uint scUid = 0;
     bool storeReadable = false; ///< the store read worked; an unreadable view is never the login window
     std::optional<ConsoleSessionEntry> session;
+    /** The uid of the `_windowserver` account when it resolved; empty when it did not (then only uid 0 is the login window's own). */
+    std::optional<qint64> windowServerUid;
 };
+
+/**
+ * Whether the system configuration store's answer can be believed. \a succeeded: the call returned a name. Otherwise \a error is SCError()
+ * and only "no error" and "no key" (nobody is signed in: the normal login-window answer) are readable; any other value, known or not,
+ * is not. \a okCode and \a noKeyCode are kSCStatusOK and kSCStatusNoKey (passed in so this stays free of Apple headers).
+ */
+inline bool storeAnswerReadable(bool succeeded, int error, int okCode, int noKeyCode)
+{
+    return succeeded || error == okCode || error == noKeyCode;
+}
+
+/**
+ * Whether a registry entry that is on the console belongs to the login window itself: login not done, and the uid is root's (after a
+ * logout, R8-5) or the `_windowserver` account's (fresh boot, R8-6). A user's own entry during sign-in (uid 501, loginDone=No) is not.
+ * The two values are the ones seen live; if macOS uses another uid on some path, input never starts there and the log says why.
+ */
+inline bool sessionIsLoginWindowOwn(const ConsoleSessionEntry &entry, const std::optional<qint64> &windowServerUid)
+{
+    if (!entry.uid) return false;
+    return *entry.uid == 0 || (windowServerUid && *windowServerUid != 0 && *entry.uid == *windowServerUid);
+}
 
 /**
  * True only while BOTH signals say the login window is on the console. Anything missing or unreadable (the store read failed, no session entry, no
@@ -255,7 +279,7 @@ inline bool loginWindowStillOnConsole(const ConsoleView &view)
 {
     const bool storeSaysLoginWindow = view.storeReadable && (view.scName.isEmpty() || view.scName == QLatin1String("loginwindow")) && view.scUid == 0;
     const bool registrySaysLoginWindow = view.session && view.session->onConsole && view.session->loginDone.has_value() && !*view.session->loginDone
-        && consoleSessionIdProblem(*view.session) == nullptr;
+        && consoleSessionIdProblem(*view.session) == nullptr && sessionIsLoginWindowOwn(*view.session, view.windowServerUid);
     return storeSaysLoginWindow && registrySaysLoginWindow;
 }
 
@@ -274,11 +298,81 @@ public:
         m_last = nowMs;
         return true;
     }
+    void setInterval(qint64 intervalMs) { m_interval = intervalMs; }
 
 private:
     qint64 m_interval;
     qint64 m_last = 0;
     bool m_used = false;
+};
+
+/**
+ * How long a failing helper waits before the next start: 5 s after the first failure, 10 s after the second, 30 s from the third on,
+ * and 5 s again after one acknowledged post. A flapping helper then blocks the worker's event loop (start waits up to 3 s) a small
+ * part of the time instead of most of it.
+ */
+class RestartBackoff
+{
+public:
+    qint64 intervalMs() const { return m_failures <= 1 ? 5000 : (m_failures == 2 ? 10000 : 30000); }
+    void noteFailure() { if (m_failures < 1000) ++m_failures; }
+    void reset() { m_failures = 0; }
+    int failures() const { return m_failures; }
+
+private:
+    int m_failures = 0;
+};
+
+/**
+ * Persistent helper failure made visible: one error line per streak of \a Threshold consecutive failures (never one per failure), and
+ * one line when delivery works again after such a streak. The lines carry a count and the helper's exit text only.
+ */
+class FailureStreak
+{
+public:
+    static constexpr int Threshold = 3;
+    /** The error line to log now, or empty. \a how: the helper's exit status or signal, or why the start failed. */
+    QString noteFailure(const QString &how)
+    {
+        ++m_count;
+        if (m_count != Threshold) return {};
+        m_loud = true;
+        return QStringLiteral("the helper failed %1 times in a row (last: %2); input is not being delivered").arg(m_count).arg(how);
+    }
+    /** The line to log now (a streak had been reported), or empty. */
+    QString noteSuccess()
+    {
+        const bool wasLoud = std::exchange(m_loud, false);
+        const int count = std::exchange(m_count, 0);
+        if (!wasLoud) return {};
+        return QStringLiteral("delivery works again after %1 failures in a row").arg(count);
+    }
+    int count() const { return m_count; }
+
+private:
+    int m_count = 0;
+    bool m_loud = false;
+};
+
+/** At most one line per \a intervalMs for a repeated event, carrying how many happened since the last line (the helper's refused posts). */
+class CountedThrottle
+{
+public:
+    explicit CountedThrottle(qint64 intervalMs)
+        : m_throttle(intervalMs)
+    {
+    }
+    /** The number of events this line stands for (1 for the first), or 0 when nothing is to be logged now. */
+    int note(qint64 nowMs)
+    {
+        ++m_pending;
+        if (!m_throttle.allow(nowMs)) return 0;
+        return std::exchange(m_pending, 0);
+    }
+
+private:
+    Throttle m_throttle;
+    int m_pending = 0;
 };
 
 inline constexpr qint64 RestartIntervalMs = 5000;

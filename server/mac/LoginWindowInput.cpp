@@ -14,6 +14,7 @@
 #include <crt_externs.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
+#include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/resource.h>
@@ -54,24 +55,40 @@ QString selfPath()
 }
 
 /**
- * Both signals about the console, read now. The store answer is "readable" when the call returned a name, or returned nothing for "nobody
- * is signed in" (the normal login-window answer, P10); only a hard failure of the store itself (no daemon, no session, no access) is not.
+ * The uid of the `_windowserver` account, resolved once. The login window's registry entry carries this uid on a fresh boot (R8-6: 88) and
+ * root's after a logout (R8-5: 0). When the account does not resolve, only 0 is accepted and one line says so.
+ */
+std::optional<qint64> windowServerUid()
+{
+    static const std::optional<qint64> uid = [] () -> std::optional<qint64> {
+        if (const struct passwd *entry = ::getpwnam("_windowserver")) return qint64(entry->pw_uid);
+        qWarning() << "Input (login window): the _windowserver account does not resolve; only a root-owned login window entry is accepted";
+        return std::nullopt;
+    }();
+    return uid;
+}
+
+/**
+ * Both signals about the console, read now. The store answer is "readable" when the call returned a name, or returned nothing with
+ * kSCStatusOK or kSCStatusNoKey ("nobody is signed in", the normal login-window answer, P10). Every other error is "unreadable", and then
+ * the uid is a sentinel that is never taken for the login window's 0.
  */
 ConsoleView readConsoleView()
 {
     ConsoleView view;
-    uid_t uid = 0;
+    uid_t uid = uid_t(-1);
     gid_t gid = 0;
     if (CFStringRef name = SCDynamicStoreCopyConsoleUser(nullptr, &uid, &gid)) {
         view.scName = QString::fromCFString(name);
         CFRelease(name);
         view.storeReadable = true;
     } else {
-        const int error = SCError();
-        view.storeReadable = error != kSCStatusAccessError && error != kSCStatusNoStoreServer && error != kSCStatusNoStoreSession;
+        view.storeReadable = storeAnswerReadable(false, SCError(), kSCStatusOK, kSCStatusNoKey);
+        if (view.storeReadable) uid = 0; // nobody is signed in
     }
     view.scUid = uint(uid);
     view.session = selectConsoleSession(readConsoleUsers());
+    view.windowServerUid = windowServerUid();
     return view;
 }
 
@@ -110,6 +127,8 @@ std::optional<SpawnedHelper> spawnHelper()
         return std::nullopt;
     }
     ::fcntl(pair[0], F_SETFD, FD_CLOEXEC);
+    const int noSigPipe = 1;
+    ::setsockopt(pair[0], SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof noSigPipe); // a dead helper must not kill the worker
     ::fcntl(pair[0], F_SETFL, ::fcntl(pair[0], F_GETFL) | O_NONBLOCK); // a full buffer fails the write, which replaces the helper
     qInfo().noquote() << "Input (login window): helper started, pid" << int(pid);
     return SpawnedHelper{pid, pair[0]};
@@ -218,6 +237,7 @@ std::unique_ptr<EventPoster> makeLoginWindowIohidPoster()
     deps.readConsole = readConsoleView;
     deps.nowMs = [clock] { return clock->elapsed(); };
     deps.log = [](const QString &line) { qWarning().noquote() << line; };
+    deps.logError = [](const QString &line) { qCritical().noquote() << line; };
     deps.sleepMs = [](int ms) { QThread::msleep(ulong(ms)); };
     return std::make_unique<LoginWindowInputPoster>(std::move(deps));
 }
@@ -263,7 +283,9 @@ int runLoginWindowInputHelper(int argc, char **argv)
         log(QStringLiteral("no session on the console"));
         return ExitNoConsoleSession;
     }
-    if (const int dropped = dropToConsoleUid(log)) return dropped; // 5 or 6, as HelperExit
+    const auto consoleNow = [] { return loginWindowStillOnConsole(readConsoleView()); };
+    // The console can move between the parent's read and this start: ask again right before the drop (then the drop is skipped).
+    if (const int dropped = helperPrologue(consoleNow, [&log] { return dropToConsoleUid(log); }, log)) return dropped; // 5, 6, 8 or 10, as HelperExit
     HidConnection hid;
     if (!hid.open()) {
         log(QStringLiteral("cannot open IOHIDSystem"));

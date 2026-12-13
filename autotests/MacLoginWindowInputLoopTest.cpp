@@ -233,6 +233,26 @@ private Q_SLOTS:
         ::close(pair[0]);
         ::close(pair[1]);
     }
+    void aPersistentRefusalIsLoggedOncePerWindowWithACount()
+    {
+        int pair[2];
+        QCOMPARE(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+        for (int i = 0; i < 8; ++i) sendFrame(pair[0], key(quint16(i), true));
+        ::shutdown(pair[0], SHUT_WR);
+        FakePort port;
+        port.failAfter = 0;
+        port.result = 0xe00002c2; // a refusal that is not "console changed"
+        qint64 now = 1000;
+        int calls = 0;
+        const std::function<qint64()> clock = [&now, &calls] { now += (++calls == 6 ? 5000 : 100); return now; }; // the sixth post is past the window
+        QStringList log;
+        QCOMPARE(runHelperLoop(pair[1], port, [&log](const QString &line) { log << line; }, g_noStop, clock), int(ExitParentGone));
+        QCOMPARE(int(log.size()), 2); // eight refusals, two lines (the first, then the one after the window)
+        QVERIFY2(log[0].contains(QStringLiteral("(1 refused")), qPrintable(log[0]));
+        QVERIFY2(log[1].contains(QStringLiteral("(5 refused")), qPrintable(log[1]));
+        ::close(pair[0]);
+        ::close(pair[1]);
+    }
 };
 
 QTEST_GUILESS_MAIN(MacLoginWindowInputLoopTest)

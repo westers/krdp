@@ -82,7 +82,8 @@ public:
         int status = 0;
         const pid_t done = m_waitPid(m_pid, &status, WNOHANG);
         if (done == 0) return true;
-        m_log(QStringLiteral("the helper ended: %1").arg(done == m_pid ? exitText(status) : QStringLiteral("lost")));
+        m_lastEnd = done == m_pid ? exitText(status) : QStringLiteral("lost");
+        m_log(QStringLiteral("the helper ended: %1").arg(m_lastEnd));
         closeConnection();
         m_pid = 0;
         return false;
@@ -92,7 +93,10 @@ public:
     {
         if (m_pid > 0) return true;
         const auto spawned = m_spawner();
-        if (!spawned || spawned->pid <= 0 || spawned->fd < 0) return false;
+        if (!spawned || spawned->pid <= 0 || spawned->fd < 0) {
+            m_lastEnd = QStringLiteral("the helper could not be spawned");
+            return false;
+        }
         m_pid = spawned->pid;
         m_fd = spawned->fd;
         // A start (console wait, privilege drop, HID open) is judged by its own limit, not by the 400 ms of a post.
@@ -102,23 +106,34 @@ public:
             ready = ::poll(&waiting, 1, m_timings.startMs);
         } while (ready < 0 && errno == EINTR);
         quint8 byte = 0;
+        bool timedOut = false;
         if (ready <= 0) {
+            timedOut = true;
             m_log(QStringLiteral("the helper did not become ready within %1 ms").arg(m_timings.startMs));
         } else if (::read(m_fd, &byte, 1) != 1 || byte != ReadyByte) {
             m_log(QStringLiteral("the helper ended or sent something else instead of ready"));
         } else {
             return true;
         }
-        stop(How::Kill);
+        stop(How::Kill); // a helper that already ended is reaped here and its exit text kept
+        if (timedOut) m_lastEnd = QStringLiteral("no ready answer within %1 ms").arg(m_timings.startMs);
         return false;
     }
+
+    /** How the last helper ended (exit status or signal), or why a start failed; empty before any. */
+    QString lastEnd() const { return m_lastEnd; }
 
     /** Sends one frame and waits up to ackMs for the one-byte answer. A bad answer, a short write or silence is Lost. */
     Reply sendAndWait(const Message &message)
     {
         if (m_fd < 0) return Reply::Lost;
         const QByteArray frame = encode(message);
-        const ssize_t written = ::send(m_fd, frame.constData(), size_t(frame.size()), 0);
+#ifdef MSG_NOSIGNAL
+        const int sendFlags = MSG_NOSIGNAL; // a dead helper must not kill the worker with SIGPIPE (macOS: SO_NOSIGPIPE on the socket, set at the spawn)
+#else
+        const int sendFlags = 0;
+#endif
+        const ssize_t written = ::send(m_fd, frame.constData(), size_t(frame.size()), sendFlags);
         if (written != ssize_t(frame.size())) {
             m_log(QStringLiteral("the write to the helper failed"));
             return Reply::Lost; // a short write loses the frame boundary: the caller replaces the helper
@@ -187,7 +202,9 @@ private:
     {
         for (int waited = 0;; waited += 10) {
             int status = 0;
-            if (m_waitPid(pid, &status, WNOHANG) != 0) return true;
+            const pid_t done = m_waitPid(pid, &status, WNOHANG);
+            if (done == pid) m_lastEnd = exitText(status);
+            if (done != 0) return true;
             if (waited >= limitMs) return false;
             ::usleep(10 * 1000);
         }
@@ -205,6 +222,7 @@ private:
     WaitPid m_waitPid;
     pid_t m_pid = 0;
     int m_fd = -1;
+    QString m_lastEnd;
     std::vector<pid_t> m_abandoned;
 };
 }

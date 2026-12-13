@@ -98,6 +98,7 @@ ConsoleView loginWindowView()
     entry.uid = 88;
     entry.gid = 88;
     view.session = entry;
+    view.windowServerUid = 88;
     return view;
 }
 
@@ -123,6 +124,8 @@ struct Rig {
     std::function<void()> onRead; ///< runs inside every console read (the console moves between two posts)
     qint64 now = 1000;
     QStringList logs;
+    QStringList errors; ///< the error lines (the failure streak)
+    int failSpawns = 0; ///< the next this many spawns fail outright
     std::vector<int> sleeps;
     HelperTimings timings;
     std::unique_ptr<LoginWindowInputPoster> poster;
@@ -143,6 +146,11 @@ struct Rig {
     {
         PosterDeps deps;
         deps.spawn = [this]() -> std::optional<SpawnedHelper> {
+            if (failSpawns > 0) {
+                --failSpawns;
+                ++spawns;
+                return std::nullopt;
+            }
             const Mode mode = modes.empty() ? Mode::Ack : modes[size_t(std::min<int>(spawns, int(modes.size()) - 1))];
             ++spawns;
             int pair[2];
@@ -169,6 +177,7 @@ struct Rig {
         };
         deps.nowMs = [this] { return now; };
         deps.log = [this](const QString &line) { logs << line; };
+        deps.logError = [this](const QString &line) { errors << line; };
         deps.sleepMs = [this](int ms) { sleeps.push_back(ms); };
         deps.timings = timings;
         poster = std::make_unique<LoginWindowInputPoster>(std::move(deps));
@@ -323,6 +332,125 @@ private Q_SLOTS:
         rig.poster->post(plannedKey(3, true));
         QCOMPARE(rig.spawns, 4);
         for (const pid_t pid : rig.pids) QVERIFY(processIsGone(pid));
+    }
+
+    // ---- final fix wave, B4/B5/B6 ----
+
+    void aFlappingHelperWaitsFiveThenTenThenThirtySecondsAndOneAckResetsIt()
+    {
+        Rig rig;
+        rig.failSpawns = 100;
+        rig.build();
+        rig.poster->post(plannedKey(1, true)); // failure 1: the next start needs 5 s
+        QCOMPARE(rig.spawns, 1);
+        rig.now += 4900;
+        rig.poster->post(plannedKey(1, false));
+        QCOMPARE(rig.spawns, 1);
+        rig.now += 100;
+        rig.poster->post(plannedKey(2, true)); // failure 2: the next start needs 10 s
+        QCOMPARE(rig.spawns, 2);
+        rig.now += 9900;
+        rig.poster->post(plannedKey(2, false));
+        QCOMPARE(rig.spawns, 2);
+        rig.now += 100;
+        rig.poster->post(plannedKey(3, true)); // failure 3: 30 s from now on
+        QCOMPARE(rig.spawns, 3);
+        rig.now += 29900;
+        rig.poster->post(plannedKey(3, false));
+        QCOMPARE(rig.spawns, 3);
+        rig.now += 100;
+        rig.poster->post(plannedKey(4, true)); // failure 4: still 30 s
+        QCOMPARE(rig.spawns, 4);
+        rig.now += 29900;
+        rig.poster->post(plannedKey(4, false));
+        QCOMPARE(rig.spawns, 4);
+        rig.now += 100;
+        rig.failSpawns = 0; // the helper works now
+        rig.poster->post(plannedKey(5, true));
+        QCOMPARE(rig.spawns, 5);
+        QCOMPARE(int(rig.received(0).size()), 1);
+        QVERIFY(rig.errors.size() == 1); // one error line for the whole streak of four
+    }
+
+    void theBackoffIsFiveSecondsAgainAfterAnAcknowledgedPost()
+    {
+        Rig rig;
+        rig.modes = {Mode::DieAfterFirstFrame, Mode::Ack};
+        rig.build();
+        rig.poster->post(plannedKey(1, true)); // helper 1 dies after the frame: Lost
+        QCOMPARE(rig.spawns, 1);
+        rig.now += 5000;
+        rig.poster->post(plannedKey(2, true)); // helper 2 answers: the back-off resets
+        QCOMPARE(rig.spawns, 2);
+        QVERIFY(rig.errors.isEmpty());
+    }
+
+    void threeFailedStartsInARowLogOneErrorLineWithTheCauseAndRecoveryOneLine()
+    {
+        Rig rig;
+        rig.failSpawns = 3;
+        rig.build();
+        for (const qint64 wait : {0, 5000, 10000}) {
+            rig.now += wait;
+            rig.poster->post(plannedKey(1, true));
+        }
+        QCOMPARE(rig.spawns, 3);
+        QCOMPARE(int(rig.errors.size()), 1);
+        QVERIFY2(rig.errors[0].contains(QStringLiteral("3 times")) && rig.errors[0].contains(QStringLiteral("spawned")), qPrintable(rig.errors[0]));
+        rig.now += 30000;
+        rig.poster->post(plannedKey(1, true)); // works again
+        QCOMPARE(rig.spawns, 4);
+        QCOMPARE(int(rig.errors.size()), 1); // no second error line
+        int recovery = 0;
+        for (const QString &line : rig.logs) recovery += line.contains(QStringLiteral("works again")) ? 1 : 0;
+        QCOMPARE(recovery, 1);
+        for (const QString &line : rig.logs + rig.errors) QVERIFY(!line.contains(QStringLiteral("keyCode"))); // no content
+    }
+
+    void aHelperThatKeepsExitingWithAStatusIsReportedWithThatStatus()
+    {
+        Rig rig;
+        rig.modes = {Mode::NoReady}; // never ready: killed after the start limit
+        rig.timings.startMs = 100;
+        rig.build();
+        for (const qint64 wait : {0, 5000, 10000}) {
+            rig.now += wait;
+            rig.poster->post(plannedKey(1, true));
+        }
+        QCOMPARE(int(rig.errors.size()), 1);
+        QVERIFY2(rig.errors[0].contains(QStringLiteral("no ready answer")), qPrintable(rig.errors[0]));
+        for (const pid_t pid : rig.pids) QVERIFY(processIsGone(pid));
+    }
+
+    void aWriteToADeadHelperIsLostNotAFatalSigpipe()
+    {
+        struct sigaction fatal{};
+        fatal.sa_handler = SIG_DFL;
+        sigemptyset(&fatal.sa_mask);
+        struct sigaction previous{};
+        ::sigaction(SIGPIPE, &fatal, &previous);
+        HelperProcess helper(
+            [] () -> std::optional<SpawnedHelper> {
+                int pair[2];
+                if (::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return std::nullopt;
+                const pid_t pid = ::fork();
+                if (pid == 0) {
+                    ::close(pair[0]);
+                    const quint8 ready = ReadyByte;
+                    [[maybe_unused]] const ssize_t w = ::write(pair[1], &ready, 1);
+                    _exit(3); // ready, then gone
+                }
+                ::close(pair[1]);
+                ::fcntl(pair[0], F_SETFL, ::fcntl(pair[0], F_GETFL) | O_NONBLOCK);
+                return SpawnedHelper{pid, pair[0]};
+            },
+            [](const QString &) {});
+        QVERIFY(helper.start());
+        int status = 0;
+        ::waitpid(helper.pid(), &status, 0); // the child is gone and its end of the socket is closed
+        QVERIFY(helper.sendAndWait(Message{}) == Reply::Lost); // under the default SIGPIPE action a plain send() would end this process here
+        ::sigaction(SIGPIPE, &previous, nullptr);
+        helper.stop(HelperProcess::How::Kill);
     }
 
     // ---- Review Focus 2: a helper that dies, hangs or is replaced leaves nothing held ----

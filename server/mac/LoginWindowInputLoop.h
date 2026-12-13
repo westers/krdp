@@ -8,13 +8,35 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 #include <csignal>
+#include <functional>
 
 #include "LoginWindowInputProtocol.h"
 
 namespace KRdp::LoginWindowInput
 {
 inline constexpr quint32 NotPrivileged = 0xe00002c1; ///< kIOReturnNotPrivileged: the console uid is not ours (any more)
+
+/**
+ * The helper's start-up, before it becomes the console uid: the login window must still be on the console right now (the console can move
+ * between the parent's read and this process's start). When it is not, nothing is dropped and the helper leaves with ExitConsoleChanged.
+ * \a console: bool(), a fresh read. \a drop: the privilege drop, int(), 0 = go on. \a log gets one line.
+ */
+template <class Console, class Drop, class Log>
+int helperPrologue(Console &&console, Drop &&drop, Log &&log)
+{
+    if (!console()) {
+        log(QStringLiteral("the login window is no longer on the console; not dropping privileges"));
+        return ExitConsoleChanged;
+    }
+    return drop();
+}
+
+inline qint64 steadyNowMs()
+{
+    return qint64(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 
 /** The helper's "ready": written once, after the console wait, the privilege drop and the HID open, before the first frame is read. */
 inline bool sendReady(int fd)
@@ -77,9 +99,10 @@ void releaseHeld(Port &port, HeldInput &held, Log &log)
  * \a Port: `quint32 post(const Message &, const char **what)`. \a log: `void(const QString &)`; it gets event kinds and return codes only.
  */
 template <class Port, class Log>
-int runHelperLoop(int fd, Port &port, Log &&log, const volatile sig_atomic_t &stop)
+int runHelperLoop(int fd, Port &port, Log &&log, const volatile sig_atomic_t &stop, const std::function<qint64()> &nowMs = steadyNowMs)
 {
     HeldInput held;
+    CountedThrottle refusedLog(LogIntervalMs); // a persistent refusal must not log once per keystroke
     for (;;) {
         char buffer[FrameSize];
         if (!readFully(fd, buffer, FrameSize, stop)) {
@@ -105,8 +128,13 @@ int runHelperLoop(int fd, Port &port, Log &&log, const volatile sig_atomic_t &st
         }
         const quint8 answer = NackByte;
         [[maybe_unused]] const ssize_t written = ::write(fd, &answer, 1);
-        log(QStringLiteral("a post (%1) returned 0x%2").arg(QLatin1String(what)).arg(rc, 8, 16, QLatin1Char('0')));
-        if (rc == NotPrivileged) return ExitConsoleChanged; // nothing is released: the new console owner's session is not ours to touch
+        if (rc == NotPrivileged) { // nothing is released: the new console owner's session is not ours to touch
+            log(QStringLiteral("a post (%1) returned 0x%2").arg(QLatin1String(what)).arg(rc, 8, 16, QLatin1Char('0')));
+            return ExitConsoleChanged;
+        }
+        if (const int count = refusedLog.note(nowMs())) {
+            log(QStringLiteral("a post (%1) returned 0x%2 (%3 refused since the last line)").arg(QLatin1String(what)).arg(rc, 8, 16, QLatin1Char('0')).arg(count));
+        }
     }
 }
 }

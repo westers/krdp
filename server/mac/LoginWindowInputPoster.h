@@ -22,6 +22,7 @@ struct PosterDeps
     std::function<ConsoleView()> readConsole; ///< a fresh read of both signals, every call
     std::function<qint64()> nowMs; ///< monotonic
     std::function<void(const QString &)> log; ///< event kinds and return codes only
+    std::function<void(const QString &)> logError; ///< the one line per failure streak; empty: \a log
     std::function<void(int)> sleepMs; ///< the pause after a typed-character tap
     HelperTimings timings;
     HelperProcess::WaitFn waitPid; ///< empty: the real waitpid
@@ -101,12 +102,16 @@ private:
             const Reply reply = m_helper.sendAndWait(message);
             if (reply == Reply::Posted) {
                 m_held.note(message);
+                m_backoff.reset();
+                m_restartLimit.setInterval(m_backoff.intervalMs());
+                if (const QString line = m_streak.noteSuccess(); !line.isEmpty()) m_deps.log(QStringLiteral("Input (login window): ") + line);
                 resumed();
                 return;
             }
             if (reply == Reply::Lost) {
                 if (isDown) m_held.note(message); // it may have been delivered: the next helper releases it first
                 m_helper.stop(HelperProcess::How::Kill);
+                helperFailed(QStringLiteral("no answer from the helper"));
                 drop(message);
                 return;
             }
@@ -116,13 +121,15 @@ private:
                 drop(message);
                 return;
             }
-            m_restartLimit = Throttle{RestartIntervalMs};
+            m_restartLimit = Throttle{m_backoff.intervalMs()};
         }
     }
 
     bool ensureHelper()
     {
+        const bool hadHelper = m_helper.pid() > 0;
         if (m_helper.running()) return true;
+        if (hadHelper) helperFailed(m_helper.lastEnd()); // it ended by itself since the last event
         if (!m_restartLimit.allow(m_deps.nowMs())) return false;
         // The new helper becomes the CURRENT console uid, whatever the event kind and however fresh the last read was.
         if (!consoleOk(true)) {
@@ -131,6 +138,7 @@ private:
         }
         if (!m_helper.start()) {
             logLimited(QStringLiteral("cannot start the helper"));
+            helperFailed(m_helper.lastEnd());
             return false;
         }
         // A helper that died or hung may have left keys down on the whole Mac: the new one releases them before anything else.
@@ -147,6 +155,18 @@ private:
         }
         m_held.clear();
         return true;
+    }
+
+    /** One failed start, exit or lost helper: the next start waits longer, and the third in a row is logged as an error once. */
+    void helperFailed(const QString &how)
+    {
+        m_backoff.noteFailure();
+        m_restartLimit.setInterval(m_backoff.intervalMs());
+        const QString line = m_streak.noteFailure(how);
+        if (line.isEmpty()) return;
+        const QString full = QStringLiteral("Input (login window): ") + line;
+        if (m_deps.logError) m_deps.logError(full);
+        else m_deps.log(full);
     }
 
     /** An event that was not delivered (restart limit, start failure, lost, refused twice): counted by kind, never described. */
@@ -187,6 +207,8 @@ private:
     HelperProcess m_helper;
     HeldInput m_held;
     Throttle m_restartLimit{RestartIntervalMs};
+    RestartBackoff m_backoff;
+    FailureStreak m_streak;
     Throttle m_refusalRetry{RestartIntervalMs};
     Throttle m_logLimit{LogIntervalMs};
     Throttle m_dropLog{LogIntervalMs};
