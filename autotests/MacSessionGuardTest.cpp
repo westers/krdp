@@ -251,6 +251,54 @@ private Q_SLOTS:
         QVERIFY(!markerView.read().has_value());
     }
 
+    // L6: a connected viewer that stops watching (a minimised client sent Suppress Output) is not a disconnect.
+    void aConnectedViewerThatStopsWatchingDoesNotLockButReleasesTheHold()
+    {
+        Rig rig;
+        QSignalSpy locked(rig.guard.get(), &SessionGuard::locked);
+        rig.guard->setViewerPolicy(true, true, true);
+        QVERIFY(rig.guard->holdingAwake());
+        rig.guard->setViewerPolicy(false, false, true); // minimised: still connected
+        QTest::qWait(fast().lockDelayMs * 5);
+        QCOMPARE(rig.session->requests, 0);
+        QCOMPARE(locked.size(), 0);
+        QVERIFY(!rig.guard->holdingAwake());
+        QVERIFY(rig.guard->sessionOpen());
+        QVERIFY(rig.marker->content.has_value());
+        rig.guard->setViewerPolicy(true, true, true); // restored: the hold comes back
+        QVERIFY(rig.guard->holdingAwake());
+        rig.guard->setViewerPolicy(false, false, false); // really gone
+        QTRY_COMPARE_WITH_TIMEOUT(locked.size(), 1, 2000);
+        QCOMPARE(rig.session->requests, 1);
+    }
+
+    void aReconnectInsideTheLockTimerCancelsItWhileNotWatching()
+    {
+        Rig rig;
+        QSignalSpy locked(rig.guard.get(), &SessionGuard::locked);
+        rig.guard->setViewerPolicy(true, true, true);
+        rig.guard->setViewerPolicy(false, false, false);
+        rig.guard->setViewerPolicy(false, false, true); // connected again, not watching
+        QTest::qWait(fast().lockDelayMs * 5);
+        QCOMPARE(rig.session->requests, 0);
+        QCOMPARE(locked.size(), 0);
+        QVERIFY(rig.guard->sessionOpen());
+    }
+
+    void aConnectedViewerNeverLocksTheLoginWindowGuardEither()
+    {
+        auto power = std::make_shared<FakePower>();
+        auto session = std::make_shared<FakeSession>();
+        SessionGuard::Options options = fast();
+        options.lockOnDisconnect = false;
+        SessionGuard guard(power, session, std::make_unique<NullSessionMarker>(), options);
+        guard.setViewerPolicy(true, true, true);
+        guard.setViewerPolicy(false, false, true);
+        guard.setViewerPolicy(false, false, false);
+        QTest::qWait(fast().lockDelayMs * 5);
+        QCOMPARE(session->requests, 0);
+    }
+
     void aFailedMarkerWriteDoesNotStopTheSession()
     {
         Rig rig;

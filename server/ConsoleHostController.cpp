@@ -3263,7 +3263,7 @@ ConsoleWorkerWire::DisplayPolicy ConsoleHostController::displayPolicy() const
 void ConsoleHostController::syncDisplayPolicy()
 {
     const auto policy = displayPolicy();
-    m_endpoint.setDisplayPolicy(policy.active, policy.wakeEnabled);
+    m_endpoint.setDisplayPolicy(policy.active, policy.wakeEnabled, policy.connected);
 }
 
 MonitorCapturePolicy ConsoleHostController::capturePolicy() const

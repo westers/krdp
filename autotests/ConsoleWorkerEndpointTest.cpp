@@ -157,6 +157,15 @@ void ConsoleWorkerEndpointTest::displayDemandRequiresHelloButNotFirstCapture()
     QVERIFY(release && !release->active && !release->wakeEnabled);
     QVERIFY(release->revision > wake->revision);
     QVERIFY(!reader.next()); // In particular, no early ControlState.
+    // Connected but not watching (a minimised client): the wire says connected, not active.
+    QVERIFY(endpoint.setDisplayPolicy(false, false, true));
+    QTRY_VERIFY(worker.bytesAvailable() > 0);
+    reader.feed(worker.readAll());
+    const auto third = reader.next();
+    QVERIFY(third);
+    const auto minimised = ConsoleWorkerWire::displayPolicy(*third);
+    QVERIFY(minimised && minimised->connected && !minimised->active && !minimised->wakeEnabled);
+    QVERIFY(minimised->revision > release->revision);
     endpoint.stopWorker();
     QVERIFY(!endpoint.setDisplayPolicy(true, true));
 }

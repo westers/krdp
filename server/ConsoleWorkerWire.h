@@ -103,7 +103,10 @@ namespace KRdp::ConsoleWorkerWire
 // gone, so the Kind numbers after FileCancel shift down by one, and the Frame record no longer carries the write-only auxIsKeyFrame flag. The Error record's payload may now start with EncoderFailedError: the worker's encoder gave
 // up for good, and the broker tells the client (KRDPCTL `session-end`, reason `encoder-failed`) before the session ends. 23 is not accepted (paired broker
 // and worker, installed together).
-constexpr quint16 ProtocolVersion = 24;
+// 25 (login window L6): DisplayPolicy carries `connected`: a viewer is admitted even while it is not watching (a minimised client sent Suppress
+// Output). The Mac worker's lock timer follows `connected`, its display hold follows `active`; the Linux worker ignores `connected`. 24 is not
+// accepted (paired broker and worker, installed together).
+constexpr quint16 ProtocolVersion = 25;
 /// Prefix of an Error record's payload when the capture session ended because its encoder kept failing (the rest is the encoder's own reason).
 inline constexpr QLatin1StringView EncoderFailedError{"encoder-failed"};
 /// Prefix of an Error record's payload when the worker lacks a permission of its operating system (macOS Screen Recording or
@@ -1186,6 +1189,7 @@ struct DisplayPolicy {
     quint64 revision = 0;
     bool active = false;
     bool wakeEnabled = false;
+    bool connected = false;
     bool operator==(const DisplayPolicy &) const = default;
 };
 
@@ -1194,22 +1198,23 @@ inline QByteArray frame(const DisplayPolicy &policy)
     QByteArray payload;
     QDataStream stream(&payload, QIODevice::WriteOnly);
     stream.setByteOrder(QDataStream::BigEndian);
-    stream << policy.revision << quint8(policy.active) << quint8(policy.wakeEnabled);
+    stream << policy.revision << quint8(policy.active) << quint8(policy.wakeEnabled) << quint8(policy.connected || policy.active);
     return frame(Kind::DisplayPolicy, payload);
 }
 
 inline std::optional<DisplayPolicy> displayPolicy(const Record &record)
 {
-    if (record.kind != Kind::DisplayPolicy || record.payload.size() != 10) return std::nullopt;
+    if (record.kind != Kind::DisplayPolicy || record.payload.size() != 11) return std::nullopt;
     QDataStream stream(record.payload);
     stream.setByteOrder(QDataStream::BigEndian);
     DisplayPolicy policy;
-    quint8 active = 0, wake = 0;
-    stream >> policy.revision >> active >> wake;
+    quint8 active = 0, wake = 0, connected = 0;
+    stream >> policy.revision >> active >> wake >> connected;
     if (stream.status() != QDataStream::Ok || !stream.atEnd() || !policy.revision
-        || active > 1 || wake > 1 || (!active && wake)) return std::nullopt;
+        || active > 1 || wake > 1 || connected > 1 || (!active && wake)) return std::nullopt;
     policy.active = active;
     policy.wakeEnabled = wake;
+    policy.connected = connected || active; // an active viewer is always connected
     return policy;
 }
 

@@ -31,15 +31,16 @@ SessionGuard::~SessionGuard()
     releaseHold(); // a hold never outlives the guard
 }
 
-void SessionGuard::setViewerPolicy(bool active, bool wakeEnabled)
+void SessionGuard::setViewerPolicy(bool active, bool wakeEnabled, bool connected)
 {
-    if (active) {
+    connected = connected || active; // a viewer that is watching is connected
+    if (connected) {
         m_delay.stop(); // back before the lock fell due: a blip, not a disconnect
         if (!m_viewerActive) {
-            m_viewerActive = true;
+            m_viewerActive = true; // from here on "a viewer is connected"
             openSession();
         }
-        applyWake(wakeEnabled);
+        applyWake(active && wakeEnabled); // the hold follows what is watched, the lock follows who is connected
         return;
     }
     if (!m_viewerActive) return;

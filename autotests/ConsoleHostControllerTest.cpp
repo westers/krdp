@@ -2333,6 +2333,24 @@ private Q_SLOTS:
         QVERIFY(!host.displayPolicy().active);
     }
 
+    void anAdmittedViewerThatStopsStreamingIsStillConnected()
+    {
+        Server server;
+        RdpConnection conn(&server, -1);
+        ConsoleHostController host(&server, {}, {});
+        host.m_sessions = {{QStringLiteral("3"), QStringLiteral("westers"), QStringLiteral("seat0"),
+            QStringLiteral("wayland"), QStringLiteral("user"), QStringLiteral("active"), true, 1000}};
+        host.addClient(&conn);
+        auto &client = *host.m_clients[0];
+        client.uid = 1000;
+        QVERIFY(!host.displayPolicy().connected); // not admitted yet
+        host.m_control.admit(client.id);
+        conn.videoStream()->setEnabled(true);
+        QVERIFY(host.displayPolicy().connected && host.displayPolicy().active);
+        conn.videoStream()->setEnabled(false); // Suppress Output
+        QVERIFY(host.displayPolicy().connected && !host.displayPolicy().active);
+    }
+
     void perUserDefaultsSurviveControlTransferWithoutCrossingAccounts()
     {
         Server server;

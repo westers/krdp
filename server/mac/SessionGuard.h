@@ -47,8 +47,10 @@ public:
                  const Options &options = Options(), QObject *parent = nullptr);
     ~SessionGuard() override;
 
-    /** What the broker's DisplayPolicy says. Calling it again with the same values changes nothing. */
-    void setViewerPolicy(bool active, bool wakeEnabled);
+    /** What the broker's DisplayPolicy says. Calling it again with the same values changes nothing. The lock timer and the session marker follow
+     * `connected` (a minimised client is still connected); the display hold follows `active`. The two-argument form means connected = active. */
+    void setViewerPolicy(bool active, bool wakeEnabled, bool connected);
+    void setViewerPolicy(bool active, bool wakeEnabled) { setViewerPolicy(active, wakeEnabled, active); }
     /** Call once when the worker starts: locks the screen when the previous worker died during a session. */
     void recoverFromCrash();
     /** The worker is ending for any reason. Locks if a session was open, then calls \a done (always, within about confirmTimeoutMs). */

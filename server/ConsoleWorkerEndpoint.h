@@ -82,7 +82,8 @@ public:
     QJsonObject pointerState() const { return m_pointerState; }
     /** Authenticated demand, including before Ready when DPMS can block capture.
      * Latest desired state is sent when Hello authenticates. No input grant. */
-    bool setDisplayPolicy(bool active, bool wakeEnabled);
+    bool setDisplayPolicy(bool active, bool wakeEnabled, bool connected);
+    bool setDisplayPolicy(bool active, bool wakeEnabled) { return setDisplayPolicy(active, wakeEnabled, active); }
     bool setVideoQuality(const ConsoleWorkerWire::VideoQuality &quality);
     /** AUD-FIX7: the controlling connection's codec, encoder settings and frame rate. */
     bool setEncoderConfig(const ConsoleWorkerWire::EncoderConfig &config);

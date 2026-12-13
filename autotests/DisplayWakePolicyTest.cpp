@@ -15,6 +15,20 @@ private Q_SLOTS:
         QVERIFY(!policy.wakeEnabled);
         QVERIFY(!displayPolicyFor({{false, true, true}, {true, false, true}}).active);
     }
+    void connectedFollowsAdmissionAndActiveFollowsStreaming()
+    {
+        QVector<DisplayViewer> viewers;
+        QVERIFY(!displayPolicyFor(viewers).connected);
+        viewers.append({true, false, true}); // admitted, not streaming (a minimised client)
+        auto policy = displayPolicyFor(viewers);
+        QVERIFY(policy.connected);
+        QVERIFY(!policy.active);
+        QVERIFY(!policy.wakeEnabled);
+        viewers.append({true, true, true});
+        policy = displayPolicyFor(viewers);
+        QVERIFY(policy.connected && policy.active && policy.wakeEnabled);
+        QVERIFY(!displayPolicyFor({{false, true, true}}).connected); // not admitted: not a viewer
+    }
     void ownerReleaseDoesNotCancelAnEnabledViewer()
     {
         const auto two = displayPolicyFor({{true, true, true}, {true, true, true}});
@@ -41,7 +55,7 @@ private Q_SLOTS:
     void strictWireValidation()
     {
         using namespace ConsoleWorkerWire;
-        const DisplayPolicy expected{42, true, true};
+        const DisplayPolicy expected{42, true, true, true};
         Deframer reader;
         reader.feed(frame(expected));
         const auto record = reader.next();

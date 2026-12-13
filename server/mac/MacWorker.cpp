@@ -454,9 +454,9 @@ void MacWorker::applyDisplayPolicy(const ConsoleWorkerWire::DisplayPolicy &polic
     if (!m_displayPolicy.accept(policy)) return; // stale, repeated or contradictory: changes nothing
     m_policySeen = true;
     if (!policy.active) m_viewerRetryUsed = false;
-    qInfo() << "Display policy: viewer" << (policy.active ? "on" : "off") << "wake" << (policy.wakeEnabled ? "on" : "off") << "revision"
+    qInfo() << "Display policy: viewer" << (policy.active ? "on" : "off") << "wake" << (policy.wakeEnabled ? "on" : "off") << "connected" << (policy.connected ? "on" : "off") << "revision"
             << policy.revision;
-    if (m_guard) m_guard->setViewerPolicy(policy.active, policy.wakeEnabled);
+    if (m_guard) m_guard->setViewerPolicy(policy.active, policy.wakeEnabled, policy.connected);
     if (policy.active && m_idleWaiting) {
         m_idleWaiting = false; // a viewer is waiting: capture again now, the display was just woken
         m_idleRetry.stop();

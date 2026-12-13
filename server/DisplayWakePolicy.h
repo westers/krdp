@@ -16,6 +16,7 @@ inline ConsoleWorkerWire::DisplayPolicy displayPolicyFor(const QVector<DisplayVi
 {
     ConsoleWorkerWire::DisplayPolicy result;
     for (const auto &viewer : viewers) {
+        if (viewer.admitted) result.connected = true; // admitted, even when not watching (Suppress Output)
         if (!viewer.admitted || !viewer.streaming) continue;
         result.active = true;
         result.wakeEnabled |= viewer.wakeEnabled;

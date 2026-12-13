@@ -38,6 +38,7 @@ private Q_SLOTS:
     void physicalLayoutRecordsRequireConsentAndCompleteBefore();
     void addVirtualRecordsAreBoundedAndCorrelated();
     void encoderRecordsRoundTripAndAreBounded();
+    void displayPolicyCarriesConnected();
     void encoderStatsRoundTripAndAreBounded();
     void chromaCostsRoundTripAndAreBounded();
     void captureSelectionAndWireBounds();
@@ -573,9 +574,43 @@ void ConsoleWorkerWireTest::roundTripsEncodedFrame()
     QVERIFY(!videoFrame(bad));
 }
 
+void ConsoleWorkerWireTest::displayPolicyCarriesConnected()
+{
+    Deframer deframer;
+    DisplayPolicy sent;
+    sent.revision = 7;
+    sent.active = false;
+    sent.wakeEnabled = false;
+    sent.connected = true;
+    deframer.feed(frame(sent));
+    const auto record = deframer.next();
+    QVERIFY(record);
+    const auto received = displayPolicy(*record);
+    QVERIFY(received);
+    QVERIFY(received->connected);
+    QVERIFY(!received->active);
+    // an active viewer is always connected, even if the sender forgot to say so
+    DisplayPolicy active;
+    active.revision = 8;
+    active.active = true;
+    active.wakeEnabled = true;
+    deframer.feed(frame(active));
+    const auto second = deframer.next();
+    QVERIFY(second);
+    QVERIFY(displayPolicy(*second)->connected);
+    // a record of the old length (10 bytes) is refused
+    Record old = *record;
+    old.payload.chop(1);
+    QVERIFY(!displayPolicy(old));
+    // a connected byte above 1 is refused
+    Record bad = *record;
+    bad.payload[bad.payload.size() - 1] = char(2);
+    QVERIFY(!displayPolicy(bad));
+}
+
 void ConsoleWorkerWireTest::encoderRecordsRoundTripAndAreBounded()
 {
-    QCOMPARE(ProtocolVersion, quint16(24));
+    QCOMPARE(ProtocolVersion, quint16(25));
     Deframer deframer;
     EncoderCaps caps;
     caps.encoders.avc = {true, true, true};
@@ -967,7 +1002,7 @@ void ConsoleWorkerWireTest::roundTripsControlGeneration()
 // OPT-067 (wire 16): the six clipboard records.
 void ConsoleWorkerWireTest::clipboardRecordsRoundTripAndAreBounded()
 {
-    QCOMPARE(ProtocolVersion, quint16(24));
+    QCOMPARE(ProtocolVersion, quint16(25));
     QCOMPARE(int(LastKind), int(Kind::FilePushState));
     const ClipboardPolicy policy{7, 42, true, false, true, false};
     const ClipboardOffer offer{3, 1};
@@ -1407,7 +1442,7 @@ void ConsoleWorkerWireTest::clipboardHtmlGatesAreStrict()
 void ConsoleWorkerWireTest::protocolVersionIsTwenty()
 {
     // The paired broker and worker must agree; a wire 20 record (no files kind) from an old peer is refused at the hello.
-    QCOMPARE(ProtocolVersion, quint16(24));
+    QCOMPARE(ProtocolVersion, quint16(25));
     QCOMPARE(int(LastClipboardKind), int(ClipboardKind::Files));
 }
 
@@ -1707,7 +1742,7 @@ void ConsoleWorkerWireTest::fileGatesAreStrict()
 // worker still on wire 22 (an offer always had a format) is refused as a whole.
 void ConsoleWorkerWireTest::clearedClipboardOfferRoundTripsAndWireTwentyTwoIsRefused()
 {
-    QCOMPARE(ProtocolVersion, quint16(24));
+    QCOMPARE(ProtocolVersion, quint16(25));
     Deframer d;
     d.feed(frame(ClipboardOffer{7, 0}));
     const auto record = d.next();

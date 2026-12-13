@@ -268,17 +268,18 @@ bool ConsoleWorkerEndpoint::setPointerCapture(const QJsonObject &request)
     return m_worker->write(ConsoleWorkerWire::frame(ConsoleWorkerWire::Kind::PointerCapture, QJsonDocument(request).toJson(QJsonDocument::Compact))) >= 0;
 }
 
-bool ConsoleWorkerEndpoint::setDisplayPolicy(bool active, bool wakeEnabled)
+bool ConsoleWorkerEndpoint::setDisplayPolicy(bool active, bool wakeEnabled, bool connected)
 {
     wakeEnabled &= active;
+    connected |= active;
     if (m_stopRequested) return false;
-    if (m_displayPolicy && m_displayPolicy->active == active && m_displayPolicy->wakeEnabled == wakeEnabled) return true;
+    if (m_displayPolicy && m_displayPolicy->active == active && m_displayPolicy->wakeEnabled == wakeEnabled && m_displayPolicy->connected == connected) return true;
     const auto revision = m_displayPolicy ? m_displayPolicy->revision + 1 : quint64(1);
     if (!revision) {
         stopWorker(); // Never wrap and replay a stale grant.
         return false;
     }
-    m_displayPolicy = ConsoleWorkerWire::DisplayPolicy{revision, active, wakeEnabled};
+    m_displayPolicy = ConsoleWorkerWire::DisplayPolicy{revision, active, wakeEnabled, connected};
     if (!m_authenticated || !m_worker) return true; // Desired state only, no pre-auth bytes.
     return m_worker->write(ConsoleWorkerWire::frame(*m_displayPolicy)) >= 0;
 }
