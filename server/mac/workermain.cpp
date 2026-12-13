@@ -204,6 +204,7 @@ int main(int argc, char **argv)
                                                    KRdp::ConsoleWorkerWire::EncoderCaps{probe.encoders, false, probe.renderNode});
         worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
         worker->setLoginWindow(loginWindow);
+        worker->setFirstPictureSettleMs(loginWindow ? 1500 : 0);
         if (loginWindow && realInput) {
             worker->setLoginWindowConsoleWatch([] { return KRdp::loginWindowOnConsole(); }, 500);
             worker->setInputFactory(makeInput);

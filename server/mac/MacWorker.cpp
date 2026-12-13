@@ -38,6 +38,13 @@ MacWorker::MacWorker(std::unique_ptr<FrameSource> source, std::unique_ptr<InputS
     connect(&m_consoleWatch, &QTimer::timeout, this, [this] { watchConsole(); });
     m_idleRetry.setSingleShot(true);
     m_idleRetry.setInterval(IdleRetryMs);
+    m_settleTimer.setSingleShot(true);
+    connect(&m_settleTimer, &QTimer::timeout, this, [this] {
+        if (m_finished) return;
+        m_pictureSettled = true;
+        qInfo() << "Screen capture: the size held for" << m_firstPictureSettleMs << "ms; sending pictures";
+        requestPicture(); // the screen may be still: ask the source for a picture now
+    });
     connect(&m_idleRetry, &QTimer::timeout, this, [this] {
         if (m_finished || !m_idleWaiting) return;
         m_idleWaiting = false;
@@ -206,6 +213,7 @@ bool MacWorker::openEncoder(const FrameSource::Geometry &geometry)
                 this,
                 [this, epoch, codec, size, data, keyFrame] {
                     if (epoch != m_encoderEpoch || m_finished) return;
+                    if (m_loginWindow && m_consoleDoubt) return; // the login window may have left the console: no picture goes out
                     if (data.isEmpty()) {
                         pictureLost("lost a picture");
                         return;
@@ -241,6 +249,24 @@ bool MacWorker::openEncoder(const FrameSource::Geometry &geometry)
 void MacWorker::capture(CVPixelBufferRef image, const FrameSource::Geometry &geometry)
 {
     if (m_finished) return;
+    if (m_firstPictureSettleMs > 0 && !m_pictureSettled) {
+        const qint64 held = m_settleClock.isValid() ? m_settleClock.elapsed() : 0;
+        switch (settleDecision(m_settleGeometry, geometry, held, m_firstPictureSettleMs)) {
+        case SettleDecision::Restart:
+            m_settleGeometry = geometry;
+            m_settleClock.restart();
+            m_settleTimer.start(m_firstPictureSettleMs);
+            return; // nothing is encoded or sent while the size may still change
+        case SettleDecision::Wait:
+            return;
+        case SettleDecision::Send:
+            m_pictureSettled = true;
+            m_settleTimer.stop();
+            break;
+        }
+    }
+    // Review Focus 3: from the first bad console read a client at the login window gets no picture, as it gets no input.
+    if (m_loginWindow && m_consoleDoubt) return;
     m_idleLogged = false;
     m_idleWaiting = false;
     m_viewerRetryUsed = false;
@@ -435,6 +461,8 @@ void MacWorker::watchConsole()
             m_input = m_inputFactory();
             m_inputClosed = false;
         }
+        m_encoder->requestKeyFrame(); // pictures dropped while in doubt left a gap the client must not decode across
+        requestPicture();
         return;
     }
     if (!m_consoleDoubt) {
@@ -455,6 +483,7 @@ void MacWorker::finish(int exitCode)
     m_heartbeat.stop();
     m_permissionTimer.stop();
     m_idleRetry.stop();
+    m_settleTimer.stop();
     m_source->stop();
     m_encoder->close();
     m_input->releaseAll();

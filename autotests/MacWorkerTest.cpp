@@ -11,6 +11,7 @@
 
 #include "ConsoleWorkerEndpoint.h"
 #include "LocalPair.h"
+#include "CaptureSettle.h"
 #include "LoginWindowGate.h"
 #include "MacConsoleSeat.h"
 #include "MacWorkerGate.h"
@@ -85,17 +86,17 @@ public:
     }
     void stop() override { stopped = true; }
     void resend() override { ++resends; }
-    void deliver()
+    void deliver(int width = 640, int height = 480, QRect points = QRect(100, 50, 320, 240))
     {
         const void *keys[] = {kCVPixelBufferIOSurfacePropertiesKey};
         CFDictionaryRef empty = CFDictionaryCreate(nullptr, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         const void *values[] = {empty};
         CFDictionaryRef attributes = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         CVPixelBufferRef buffer = nullptr;
-        CVPixelBufferCreate(nullptr, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &buffer);
+        CVPixelBufferCreate(nullptr, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &buffer);
         CFRelease(attributes);
         CFRelease(empty);
-        frame(buffer, Geometry{QSize(640, 480), QRect(100, 50, 320, 240), QStringLiteral("Controlled")});
+        frame(buffer, Geometry{QSize(width, height), points, QStringLiteral("Controlled")});
         CVPixelBufferRelease(buffer);
     }
 };
@@ -354,6 +355,145 @@ private Q_SLOTS:
         QTest::qWait(150);
         QCOMPARE(opened, 1); // not again while the answer stays good
         QCOMPARE(finished->size(), 0);
+    }
+
+    // R8-2: the first sample of a fresh login window is 960x540 for about 2 s. No client ever hears of it.
+    void theLoginWindowWorkerSendsNothingUntilTheSizeHasSettled()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        auto *controlled = source.get();
+        Rig rig({}, std::move(source), {}, [](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setFirstPictureSettleMs(300);
+        }, 0);
+        QTRY_VERIFY(controlled->starts >= 1);
+        controlled->deliver(960, 540, QRect(0, 0, 960, 540));
+        QTest::qWait(100);
+        controlled->deliver(1920, 1080, QRect(0, 0, 1920, 1080)); // the size changed before the settle time was over: the wait starts again
+        QTest::qWait(200);
+        QVERIFY(!rig.lastFrame()); // 300 ms have not passed since the change
+        QTRY_COMPARE_WITH_TIMEOUT(controlled->resends, 1, 1000); // settled: the worker asks the source for a picture
+        controlled->deliver(1920, 1080, QRect(0, 0, 1920, 1080));
+        QTRY_VERIFY(rig.lastFrame());
+        QCOMPARE(rig.lastFrame()->size, QSize(1920, 1080));
+        for (const auto &record : rig.records) {
+            if (const auto outputs = Wire::outputs(record)) {
+                QCOMPARE(outputs->monitors.first().geometry.size(), QSize(1920, 1080)); // 960x540 was never described
+            }
+        }
+    }
+
+    // A size change after the first picture still reopens the encoder and describes the new size before its first picture.
+    void aSizeChangeAfterTheFirstPictureReopensTheEncoder()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        auto *controlled = source.get();
+        auto encoder = std::make_unique<FakeEncoder>();
+        auto *fake = encoder.get();
+        Rig rig(std::move(encoder), std::move(source));
+        QTRY_VERIFY(controlled->starts >= 1);
+        controlled->deliver(960, 540, QRect(0, 0, 960, 540));
+        QTRY_VERIFY(rig.lastFrame());
+        QCOMPARE(rig.lastFrame()->size, QSize(960, 540));
+        controlled->deliver(1920, 1080, QRect(0, 0, 1920, 1080));
+        QTRY_COMPARE(fake->opens, 2);
+        QTRY_COMPARE(rig.lastFrame()->size, QSize(1920, 1080));
+        QVERIFY(rig.lastFrame()->isKeyFrame);
+        bool described = false;
+        for (const auto &record : rig.records) {
+            if (const auto outputs = Wire::outputs(record); outputs && outputs->monitors.first().geometry.size() == QSize(1920, 1080)) described = true;
+        }
+        QVERIFY(described);
+    }
+
+    // The pure settle rule: sizes over time in, decision out.
+    void theSettleRuleIsPure_data()
+    {
+        QTest::addColumn<bool>("hadPrevious");
+        QTest::addColumn<QSize>("previous");
+        QTest::addColumn<QSize>("now");
+        QTest::addColumn<qint64>("heldMs");
+        QTest::addColumn<int>("settleMs");
+        QTest::addColumn<int>("expected");
+        const int send = int(SettleDecision::Send), wait = int(SettleDecision::Wait), restart = int(SettleDecision::Restart);
+        QTest::newRow("off") << false << QSize() << QSize(960, 540) << qint64(0) << 0 << send;
+        QTest::newRow("first picture starts the wait") << false << QSize() << QSize(960, 540) << qint64(0) << 1500 << restart;
+        QTest::newRow("same size, too early") << true << QSize(960, 540) << QSize(960, 540) << qint64(1499) << 1500 << wait;
+        QTest::newRow("same size, long enough") << true << QSize(960, 540) << QSize(960, 540) << qint64(1500) << 1500 << send;
+        QTest::newRow("size changed") << true << QSize(960, 540) << QSize(1920, 1080) << qint64(1400) << 1500 << restart;
+    }
+    void theSettleRuleIsPure()
+    {
+        QFETCH(bool, hadPrevious);
+        QFETCH(QSize, previous);
+        QFETCH(QSize, now);
+        QFETCH(qint64, heldMs);
+        QFETCH(int, settleMs);
+        QFETCH(int, expected);
+        std::optional<FrameSource::Geometry> before;
+        if (hadPrevious) before = FrameSource::Geometry{previous, QRect(QPoint(0, 0), previous), QStringLiteral("D")};
+        const FrameSource::Geometry current{now, QRect(QPoint(0, 0), now), QStringLiteral("D")};
+        QCOMPARE(int(settleDecision(before, current, heldMs, settleMs)), expected);
+    }
+
+    // Ruling T6-3: from the first bad console read no picture goes to the broker. A good read lets pictures flow again.
+    void noPictureLeavesAfterTheLoginWindowIsDoubted()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        auto *controlled = source.get();
+        int badReads = 0; // the next N reads say the login window left
+        int reopened = 0;
+        InputLog reopenedLog;
+        Rig rig({}, std::move(source), {}, [&](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowConsoleWatch([&badReads] { return badReads > 0 ? (--badReads, false) : true; }, 500);
+            worker.setInputFactory([&]() -> std::unique_ptr<InputSink> { ++reopened; return std::make_unique<FakeInput>(reopenedLog); });
+        }, 0);
+        auto frames = [&rig] {
+            rig.pump();
+            return int(std::count_if(rig.records.cbegin(), rig.records.cend(), [](const auto &r) { return Wire::videoFrame(r).has_value(); }));
+        };
+        QTRY_VERIFY(controlled->starts >= 1);
+        controlled->deliver();
+        QTRY_VERIFY(frames() >= 1);
+        const int before = frames();
+        badReads = 1; // one bad read, then good again
+        QTRY_COMPARE(rig.input.closes, 1); // the first bad read closed the input
+        controlled->deliver();
+        controlled->deliver();
+        QTest::qWait(100);
+        QCOMPARE(frames(), before); // zero pictures after the first bad read
+        QTRY_COMPARE(reopened, 1);
+        controlled->deliver();
+        QTRY_VERIFY(frames() > before); // pictures flow again
+    }
+
+    void noPictureLeavesWhenTheLoginWindowIsGone()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        auto *controlled = source.get();
+        bool onConsole = true;
+        Rig rig({}, std::move(source), {}, [&](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowConsoleWatch([&onConsole] { return onConsole; }, 20);
+        }, 0);
+        auto frames = [&rig] {
+            rig.pump();
+            return int(std::count_if(rig.records.cbegin(), rig.records.cend(), [](const auto &r) { return Wire::videoFrame(r).has_value(); }));
+        };
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        QTRY_VERIFY(controlled->starts >= 1);
+        controlled->deliver();
+        QTRY_VERIFY(frames() >= 1);
+        const int before = frames();
+        onConsole = false;
+        QTRY_COMPARE(rig.input.closes, 1);
+        controlled->deliver(); // between the first and the second bad read
+        QTRY_COMPARE(finished.size(), 1); // the second bad read ends the worker
+        QCOMPARE(finished.first().first().toInt(), 0);
+        controlled->deliver();
+        QTest::qWait(50);
+        QCOMPARE(frames(), before);
     }
 
     void theLoginWindowWorkerEndsItsInputWhenTheBrokerStopsIt()

@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 
+#include "CaptureSettle.h"
 #include "ConsoleWorkerOutbox.h"
 #include "ConsoleWorkerWire.h"
 #include "DisplayWakePolicy.h"
@@ -82,6 +83,12 @@ public:
      * (an uncached console read each time). Anything but Go ends the worker at once with the matching exit code; nothing is sent or captured.
      */
     void setLoginWindowGate(std::function<LoginWindowGate(bool atCapture)> gate) { m_gate = std::move(gate); }
+
+    /**
+     * With a value above 0 nothing is encoded or sent until the capture size has been the same for that long; then the source is asked for a
+     * picture again (R8-2: the login window reports 960x540 for about 2 s). The login-window worker uses 1500, the user worker 0. Before start().
+     */
+    void setFirstPictureSettleMs(int milliseconds) { m_firstPictureSettleMs = milliseconds; }
 
     /** After a DisplayPolicy was seen and nobody watches, a capture that gave up is tried again after this long instead of ending the worker (Ruling R6). */
     static constexpr int IdleRetryMs = 2000;
@@ -163,6 +170,11 @@ private:
     bool m_loginWindow = false;
     bool m_inputClosed = false;
     bool m_consoleDoubt = false; // a read said the login window left; the next one decides
+    int m_firstPictureSettleMs = 0;
+    bool m_pictureSettled = false;
+    std::optional<FrameSource::Geometry> m_settleGeometry;
+    QElapsedTimer m_settleClock; // since the settle geometry last changed
+    QTimer m_settleTimer;
     bool m_started = false;
     bool m_pointerRefusalLogged = false;
     bool m_finished = false;
