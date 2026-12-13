@@ -97,5 +97,5 @@ krdp_mac_test(MacSessionGuardTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/Session
 krdp_mac_test(MacSessionLockStateTest)
 krdp_mac_test(MacLoginWindowProbeGuardTest)
 krdp_mac_test(LwprobeRouteTest LINK Qt6::Gui)
-krdp_mac_test(MacLwprobeInputTest LINK Qt6::Gui)
+krdp_mac_test(MacLoginWindowInputTest LINK Qt6::Gui)
 krdp_mac_test(MacSystemTest LINK KRdpMacSystem)

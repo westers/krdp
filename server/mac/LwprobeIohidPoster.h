@@ -17,7 +17,7 @@ namespace KRdp
  */
 void lwprobePrepareWorker();
 
-/** Is the login-window helper this worker's poster: route switched on, root, nobody signed in (LwprobeInput::useLoginWindowHelper). */
+/** Is the login-window helper this worker's poster: route switched on, root, nobody signed in. */
 bool lwprobeLoginWindowInputSelected();
 
 /**
@@ -29,6 +29,6 @@ std::unique_ptr<EventPoster> makeLwprobeIohidPoster();
 
 /** argv is `<self> --lw-input-helper <fd>`. */
 bool wantsLwprobeInputHelper(int argc, char **argv);
-/** The helper's whole life; returns its exit code (LwprobeInput::HelperExit). Calls no window-server API. */
+/** The helper's whole life; returns its exit code (LoginWindowInput::HelperExit). Calls no window-server API. */
 int runLwprobeInputHelper(int argc, char **argv);
 }

@@ -33,14 +33,15 @@
 #include <cstring>
 
 #include "ConsoleSessionUid.h"
-#include "LwprobeInputProtocol.h"
+#include "LoginWindowInputProtocol.h"
+#include "LoginWindowProbeGuard.h"
 #include "LwprobeRoute.h"
 
 namespace KRdp
 {
 namespace
 {
-using namespace LwprobeInput;
+using namespace LoginWindowInput;
 
 constexpr int WaitForConsoleMs = 120000;
 constexpr int SettleMs = 3000; ///< the probe's lesson: no window-server call right as the login window appears
@@ -310,7 +311,7 @@ bool lwprobeLoginWindowInputSelected()
         name = QString::fromCFString(console);
         CFRelease(console);
     }
-    return useLoginWindowHelper(LwprobeRoute::enabled(), uint(::geteuid()), name, uint(uid));
+    return ::geteuid() == 0 && consoleIsLoginWindow(name, uint(uid)); // the route switch is on (checked above)
 }
 
 std::unique_ptr<EventPoster> makeLwprobeIohidPoster()

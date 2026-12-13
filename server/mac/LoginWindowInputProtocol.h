@@ -1,21 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Steve Westers
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
-// Throwaway test route for the login-window plan A (task A5); removed at the end of plan B.
-// Pure parts (no Apple header) of the login-window input path: what the worker sends its input helper, how it decodes it, when
-// the path is chosen, and the two rate limits. Everything here is marked "lwprobe: removed in plan B" as a whole.
+// Pure parts (no Apple header) of the login-window input path: what the worker sends its input helper and how it decodes it,
+// the helper's answers, the held-input tracker, the two-signal console check and the two rate limits.
 #pragma once
 
 #include <QByteArray>
 #include <QString>
 #include <QtGlobal>
 
+#include <algorithm>
 #include <optional>
+#include <vector>
 
 #include "InputPlanner.h"
-#include "LoginWindowProbeGuard.h"
-#include "LwprobeRoute.h"
+#include "ConsoleSessionEntry.h"
 
-namespace KRdp::LwprobeInput
+namespace KRdp::LoginWindowInput
 {
 /** One request from the worker to its helper: a fixed 20-byte frame (magic, type, down, button, keyCode, pad, flags, x, y), little endian. */
 struct Message
@@ -148,13 +148,108 @@ inline bool isModifierKeyCode(quint16 code)
     }
 }
 
-/**
- * Is the login-window input helper the poster of this worker? Only with the route switched on, as root, with nobody signed in
- * (the same two-signal-free test the probe's console lookup gives: no name or "loginwindow", uid 0). Anything else keeps CGEventPoster.
- */
-inline bool useLoginWindowHelper(bool routeOn, uint effectiveUid, const QString &consoleUser, uint consoleUid)
+/** The helper's one-byte answers: posted, or refused by the kernel (the console user id changed). */
+inline constexpr quint8 AckByte = 0x06;
+inline constexpr quint8 NackByte = 0x15;
+/** The parent waits this long for an answer before it replaces the helper. */
+inline constexpr int AckTimeoutMs = 400;
+/** The console state is read at most this often per post. */
+inline constexpr int ConsoleCheckMs = 100;
+
+/** A coordinate as the 16-bit value the kernel event takes: out of range saturates, it never wraps. */
+inline qint16 clampToInt16(qint32 value)
 {
-    return routeOn && effectiveUid == 0 && consoleIsLoginWindow(consoleUser, consoleUid);
+    return qint16(std::clamp<qint32>(value, -32768, 32767));
+}
+
+/**
+ * What is believed to be pressed. The parent keeps one across helpers: a helper that dies or hangs with a key down leaves it
+ * down for the whole Mac, so the next helper first posts these releases. The helper keeps one too and releases on its way out.
+ * Order of events does not matter: a repeated down counts once, an up without a down is ignored.
+ */
+class HeldInput
+{
+public:
+    void note(const Message &message)
+    {
+        switch (message.type) {
+        case Message::Type::Key:
+            m_keys.erase(std::remove(m_keys.begin(), m_keys.end(), message.keyCode), m_keys.end());
+            if (message.down) m_keys.push_back(message.keyCode);
+            break;
+        case Message::Type::Button:
+            if (message.button < 2) m_button[message.button] = message.down;
+            m_x = message.x;
+            m_y = message.y;
+            break;
+        case Message::Type::Pointer:
+            m_x = message.x;
+            m_y = message.y;
+            break;
+        case Message::Type::Scroll:
+            break;
+        }
+    }
+
+    /** Buttons first (at the last pointer position), then keys newest first, every modifier flag cleared. */
+    std::vector<Message> releases() const
+    {
+        std::vector<Message> out;
+        for (quint8 button = 0; button < 2; ++button) {
+            if (!m_button[button]) continue;
+            Message up;
+            up.type = Message::Type::Button;
+            up.down = false;
+            up.button = button;
+            up.keyCode = 1;
+            up.x = m_x;
+            up.y = m_y;
+            out.push_back(up);
+        }
+        for (auto it = m_keys.rbegin(); it != m_keys.rend(); ++it) {
+            Message up;
+            up.type = Message::Type::Key;
+            up.down = false;
+            up.keyCode = *it;
+            up.flags = 0;
+            out.push_back(up);
+        }
+        return out;
+    }
+
+    bool empty() const { return m_keys.empty() && !m_button[0] && !m_button[1]; }
+    void clear()
+    {
+        m_keys.clear();
+        m_button[0] = m_button[1] = false;
+    }
+
+private:
+    std::vector<quint16> m_keys;
+    bool m_button[2] = {false, false};
+    qint32 m_x = 0;
+    qint32 m_y = 0;
+};
+
+/** Two independent signals about who owns the console: the system configuration store and the registry's IOConsoleUsers. */
+struct ConsoleView
+{
+    QString scName;
+    uint scUid = 0;
+    std::optional<ConsoleSessionEntry> session;
+};
+
+/**
+ * True only while BOTH signals say the login window is on the console. Anything missing or unreadable (no session entry, no
+ * uid or gid) is "no". Typing continues only then: at sign-in the root worker lives a short time after the console moved to the
+ * user, and the password's last characters must never reach the user's desktop.
+ */
+inline bool loginWindowStillOnConsole(const ConsoleView &view)
+{
+    const bool storeSaysLoginWindow = (view.scName.isEmpty() || view.scName == QLatin1String("loginwindow")) && view.scUid == 0;
+    const bool registrySaysLoginWindow = view.session && view.session->onConsole && !view.session->loginDone
+        && consoleSessionIdProblem(*view.session) == nullptr;
+    return storeSaysLoginWindow && registrySaysLoginWindow;
 }
 
 /** At most one yes per \a intervalMs (the caller passes a monotonic clock): the helper restart (5 s) and the log lines. */

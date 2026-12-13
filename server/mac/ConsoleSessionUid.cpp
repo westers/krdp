@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Steve Westers
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
-// Throwaway for the login-window plan A; removed in plan B. Moved here unchanged (but for the log callback) from LoginWindowProbe.cpp.
+// The console session as the registry reports it (IOConsoleUsers). No window-server call.
 #include "ConsoleSessionUid.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -51,6 +51,11 @@ std::vector<ConsoleSessionEntry> readConsoleUsers()
     }
     CFRelease(property);
     return entries;
+}
+
+bool consoleSessionPresent()
+{
+    return selectConsoleSession(readConsoleUsers()).has_value();
 }
 
 bool waitForConsoleSession(int timeoutMs)

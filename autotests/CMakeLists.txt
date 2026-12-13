@@ -511,11 +511,11 @@ target_include_directories(LwprobeRouteTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CM
 target_link_libraries(LwprobeRouteTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
 add_test(NAME LwprobeRouteTest COMMAND LwprobeRouteTest)
 set_tests_properties(LwprobeRouteTest PROPERTIES TIMEOUT 60)
-add_executable(MacLwprobeInputTest MacLwprobeInputTest.cpp)
-target_include_directories(MacLwprobeInputTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/server/mac)
-target_link_libraries(MacLwprobeInputTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
-add_test(NAME MacLwprobeInputTest COMMAND MacLwprobeInputTest)
-set_tests_properties(MacLwprobeInputTest PROPERTIES TIMEOUT 60)
+add_executable(MacLoginWindowInputTest MacLoginWindowInputTest.cpp)
+target_include_directories(MacLoginWindowInputTest PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/server/mac)
+target_link_libraries(MacLoginWindowInputTest PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
+add_test(NAME MacLoginWindowInputTest COMMAND MacLoginWindowInputTest)
+set_tests_properties(MacLoginWindowInputTest PROPERTIES TIMEOUT 60)
 
 # The future persistent console broker uses this state machine to revoke the
 # outgoing adapter before an SDDM/Plasma worker can be replaced.
