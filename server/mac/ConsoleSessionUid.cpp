@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 // The console session as the registry reports it (IOConsoleUsers). No window-server call.
 #include "ConsoleSessionUid.h"
+#include "PrivilegeDrop.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -86,15 +87,29 @@ int dropToConsoleUid(const std::function<void(const QString &)> &log)
         log(QStringLiteral("stage=drop-not-needed"));
         return 0;
     }
-    int failure = 0;
-    if (::setgroups(1, &gid) != 0) failure = errno; // still root here: the supplementary groups are replaced by the one gid
-    else if (::setgid(gid) != 0) failure = errno;
-    else if (::setuid(uid) != 0) failure = errno;
-    log(QStringLiteral("stage=dropped uid=%1 gid=%2 rc=%3")
-                    .arg(uid).arg(gid).arg(failure == 0 ? QStringLiteral("ok") : QString::fromLocal8Bit(::strerror(failure))));
-    if (failure != 0) return 6;
-    const bool verified = ::getuid() == uid && ::geteuid() == uid && ::getgid() == gid && ::getegid() == gid;
-    log(QStringLiteral("stage=dropped-verified uid=%1 euid=%2 gid=%3 egid=%4 match=%5").arg(::getuid()).arg(::geteuid()).arg(::getgid()).arg(::getegid()).arg(verified ? 1 : 0));
-    return verified ? 0 : 6;
+    PrivilegeCalls sys;
+    sys.setgroupsTo = [](gid_t g) { return ::setgroups(1, &g); };
+    sys.setgidTo = [](gid_t g) { return ::setgid(g); };
+    sys.setuidTo = [](uid_t u) { return ::setuid(u); };
+    sys.seteuidTo = [](uid_t u) { return ::seteuid(u); };
+    sys.getuid = [] { return ::getuid(); };
+    sys.geteuid = [] { return ::geteuid(); };
+    sys.getgid = [] { return ::getgid(); };
+    sys.getegid = [] { return ::getegid(); };
+    sys.groups = [] {
+        gid_t list[64];
+        const int count = ::getgroups(64, list);
+        return count < 0 ? std::vector<gid_t>{gid_t(-1), gid_t(-1)} : std::vector<gid_t>(list, list + count); // unreadable never matches
+    };
+    sys.lastError = [] { return errno; };
+    switch (dropPrivileges(uid, gid, sys, log)) {
+    case DropResult::Ok:
+        return 0;
+    case DropResult::CallFailed:
+        return 6;
+    case DropResult::NotVerified:
+        return 10; // ExitDropUnverified
+    }
+    return 6;
 }
 }

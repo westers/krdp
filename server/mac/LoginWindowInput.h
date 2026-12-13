@@ -13,7 +13,8 @@ namespace KRdp
  * that runs as the on-console session's user id and posts through IOHIDPostEvent: the kernel accepts nothing else at the login
  * window (R8-7). The helper is watched (400 ms answer time), replaced when it hangs or the console user id changes, and its
  * held keys are released. Nothing is posted once the login window has left the console. Logs carry event kinds and return codes only.
- * The logic is LoginWindowInputPoster.h (tested on Hal and the Mac); this is its wiring to the real system.
+ * An idle helper lives until the next event or until the poster is destroyed; the worker mode (Task 6) must destroy the poster at
+ * hand-over to a user's session and when it ends. The logic is LoginWindowInputPoster.h (tested on Hal and the Mac); this is its wiring to the real system.
  */
 std::unique_ptr<EventPoster> makeLoginWindowIohidPoster();
 

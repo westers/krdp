@@ -506,7 +506,7 @@ add_test(NAME MacLoginWindowProbeGuardTest COMMAND MacLoginWindowProbeGuardTest)
 set_tests_properties(MacLoginWindowProbeGuardTest PROPERTIES TIMEOUT 60)
 
 # The login-window input path (plan B task 5): the helper's loop, and the worker-side poster against fake helper processes.
-foreach(name MacLoginWindowInputLoopTest MacLoginWindowPosterTest)
+foreach(name MacLoginWindowInputLoopTest MacLoginWindowPosterTest MacPrivilegeDropTest)
     add_executable(${name} ${name}.cpp)
     target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/server/mac)
     target_link_libraries(${name} PRIVATE Qt6::Test Qt6::Core Qt6::Gui)

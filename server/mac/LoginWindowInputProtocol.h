@@ -43,6 +43,7 @@ enum HelperExit : int
     ExitOpenFailed = 7,
     ExitConsoleChanged = 8, ///< a post returned kIOReturnNotPrivileged: the console uid changed, restart to read it again
     ExitParentGone = 9,
+    ExitDropUnverified = 10, ///< the privilege drop did not verify (root could be regained, ids or groups differ): nothing was posted
 };
 
 inline void put32(QByteArray &out, quint32 value)
@@ -151,7 +152,11 @@ inline bool isModifierKeyCode(quint16 code)
 /** The helper's one-byte answers: posted, or refused by the kernel (the console user id changed). */
 inline constexpr quint8 AckByte = 0x06;
 inline constexpr quint8 NackByte = 0x15;
-/** The parent waits this long for an answer before it replaces the helper. */
+/** The helper's one-byte "ready": sent once, after the console wait, the privilege drop and the HID open. */
+inline constexpr quint8 ReadyByte = 0x52;
+/** The parent waits this long for ReadyByte after starting a helper (a start waits for the console and opens the HID system). */
+inline constexpr int HelperStartTimeoutMs = 3000;
+/** The parent waits this long for an answer to one post before it replaces the helper. */
 inline constexpr int AckTimeoutMs = 400;
 /** The console state is read at most this often per post. */
 inline constexpr int ConsoleCheckMs = 100;

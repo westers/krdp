@@ -24,7 +24,7 @@ bool waitForConsoleSession(int timeoutMs);
 /**
  * Becomes the on-console session's gid/uid (setgroups, setgid, setuid, then verifies all four ids). The kernel accepts
  * IOHIDPostEvent only from that uid. \a log gets one line per stage, never a password. Returns 0 = go on (dropped, or already
- * that uid), 5 = no console session or an unusable id, 6 = the drop failed or did not verify.
+ * that uid), 5 = no console session or an unusable id, 6 = a drop call failed, 10 = the drop did not verify (ids, group list, or root could be regained; see PrivilegeDrop.h).
  */
 int dropToConsoleUid(const std::function<void(const QString &)> &log);
 }

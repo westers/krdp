@@ -23,12 +23,23 @@ using namespace KRdp::LoginWindowInput;
 
 namespace
 {
-enum class Mode { Ack, Nack, Hang, HangIgnoringTerm, DieAfterFirstFrame };
+enum class Mode { Ack, Nack, Hang, HangIgnoringTerm, DieAfterFirstFrame, SlowStart, NoReady, WrongByte };
 
 /** The child of a fake helper. Only async-signal-safe calls after fork. Every frame it reads is copied to \a record. */
 [[noreturn]] void fakeHelper(int fd, int record, Mode mode)
 {
     ::signal(SIGTERM, mode == Mode::HangIgnoringTerm ? SIG_IGN : SIG_DFL); // QtTest installs a handler that runs gdb
+    if (mode == Mode::NoReady) for (;;) ::pause();
+    if (mode == Mode::WrongByte) {
+        const quint8 wrong = AckByte;
+        [[maybe_unused]] const ssize_t w = ::write(fd, &wrong, 1);
+        for (;;) ::pause();
+    }
+    if (mode == Mode::SlowStart) ::usleep(600 * 1000);
+    {
+        const quint8 ready = ReadyByte;
+        [[maybe_unused]] const ssize_t r = ::write(fd, &ready, 1);
+    }
     for (;;) {
         char buffer[FrameSize];
         int have = 0;
@@ -41,6 +52,9 @@ enum class Mode { Ack, Nack, Hang, HangIgnoringTerm, DieAfterFirstFrame };
         const quint8 ack = AckByte;
         const quint8 nack = NackByte;
         switch (mode) {
+        case Mode::SlowStart:
+        case Mode::NoReady:
+        case Mode::WrongByte:
         case Mode::Ack: {
             [[maybe_unused]] const ssize_t a = ::write(fd, &ack, 1);
             break;
@@ -241,7 +255,7 @@ private Q_SLOTS:
         rig.poster->post(plannedKey(1, true));
         rig.poster->post(plannedKey(1, false));
         rig.poster->post(plannedKey(2, true));
-        QCOMPARE(rig.consoleReads, 3); // clock never moved: a cached answer would be 1
+        QCOMPARE(rig.consoleReads, 4); // clock never moved: a cached answer would be 1. The first event reads twice (the post, then the helper start)
     }
 
     void pointerMovesMayUseAReadNoOlderThan100Ms()
@@ -251,13 +265,14 @@ private Q_SLOTS:
         PlannedEvent move;
         move.kind = PlannedEvent::Kind::MouseMove;
         move.point = QPointF(10, 20);
-        rig.poster->post(move);
+        rig.poster->post(move); // reads for the post and, uncached, before the helper starts
+        QCOMPARE(rig.consoleReads, 2);
         rig.now += 50;
         rig.poster->post(move);
-        QCOMPARE(rig.consoleReads, 1);
+        QCOMPARE(rig.consoleReads, 2); // 50 ms old: cached
         rig.now += 60; // 110 ms since the read
         rig.poster->post(move);
-        QCOMPARE(rig.consoleReads, 2);
+        QCOMPARE(rig.consoleReads, 3);
     }
 
     void aRefusedPostThenAConsoleThatMovedStartsNoSecondHelper()
@@ -267,7 +282,7 @@ private Q_SLOTS:
         rig.build();
         // The first (fresh) read says login window; by the time the helper answers "not privileged" the console is a user's.
         rig.onRead = [&rig] {
-            if (rig.consoleReads >= 2) rig.onConsole = false;
+            if (rig.consoleReads >= 3) rig.onConsole = false; // read 1: the post, 2: before the helper starts, 3: before the retry
         };
         rig.poster->post(plannedKey(12, true));
         QCOMPARE(rig.spawns, 1); // no helper was started as the new console uid
@@ -463,6 +478,8 @@ private Q_SLOTS:
                 victim = ::fork();
                 if (victim == 0) {
                     ::close(pair[0]);
+                    const quint8 ready = ReadyByte;
+                    [[maybe_unused]] const ssize_t r = ::write(pair[1], &ready, 1);
                     for (;;) ::pause();
                 }
                 ::close(pair[1]);
@@ -481,6 +498,137 @@ private Q_SLOTS:
         process.reapAbandoned();
         QCOMPARE(process.abandonedCount(), 0);
         QVERIFY(processIsGone(victim));
+    }
+
+
+    // ---- fix round 1 ----
+
+    void aPointerEventAfterAHelperDiedStartsNoHelperWhenTheConsoleMovedInsideTheCacheWindow()
+    {
+        Rig rig;
+        rig.build();
+        PlannedEvent move;
+        move.kind = PlannedEvent::Kind::MouseMove;
+        move.point = QPointF(5, 6);
+        rig.poster->post(move); // t=1000: helper 0 starts
+        rig.now = 6990;
+        rig.poster->post(move); // the cache is refreshed with a yes at 6990; helper 0 is alive and answers
+        ::kill(rig.pids[0], SIGKILL); // it dies
+        ::usleep(50 * 1000);
+        rig.onConsole = false; // sign-in: the console is the user's
+        rig.now = 7000; // the cached yes is 10 ms old and the 5 s restart limit (from t=1000) is over
+        rig.poster->post(move);
+        QCOMPARE(rig.spawns, 1); // no helper was started as the new console uid
+        QVERIFY(processIsGone(rig.pids[0]));
+    }
+
+    void aSlowStartInsideTheStartLimitWorksAndThePostWindowStaysShort()
+    {
+        Rig rig;
+        rig.modes = {Mode::SlowStart};
+        rig.build();
+        QElapsedTimer timer;
+        timer.start();
+        rig.poster->post(plannedKey(12, true));
+        QVERIFY2(timer.elapsed() >= 500, qPrintable(QString::number(timer.elapsed()))); // 600 ms start, longer than the 400 ms post window
+        QCOMPARE(int(rig.received(0).size()), 1);
+        QVERIFY(!processIsGone(rig.pids[0]));
+    }
+
+    void noReadyByteIsAFailedStartAndTheHelperIsKilledAndReaped()
+    {
+        Rig rig;
+        rig.modes = {Mode::NoReady, Mode::Ack};
+        rig.timings.startMs = 200;
+        rig.build();
+        rig.poster->post(plannedKey(12, true));
+        QCOMPARE(rig.spawns, 1);
+        QVERIFY(processIsGone(rig.pids[0]));
+        QVERIFY(rig.logs.join(QLatin1Char('\n')).contains(QStringLiteral("did not become ready")));
+        rig.now += 1000; // the restart limit as before
+        rig.poster->post(plannedKey(12, false));
+        QCOMPARE(rig.spawns, 1);
+        rig.now += 5000;
+        rig.poster->post(plannedKey(13, true));
+        QCOMPARE(rig.spawns, 2);
+        QCOMPARE(int(rig.received(1).size()), 1);
+    }
+
+    void aHelperThatSendsSomethingOtherThanReadyIsKilled()
+    {
+        Rig rig;
+        rig.modes = {Mode::WrongByte};
+        rig.build();
+        rig.poster->post(plannedKey(12, true));
+        QCOMPARE(rig.spawns, 1);
+        QVERIFY(processIsGone(rig.pids[0]));
+        QCOMPARE(int(rig.received(0).size()), 0);
+    }
+
+    void droppedEventsAreCountedByKindAndTheResumeIsLogged()
+    {
+        Rig rig;
+        rig.modes = {Mode::DieAfterFirstFrame, Mode::Ack};
+        rig.build();
+        rig.poster->post(plannedKey(40, true)); // lost
+        rig.now += 100;
+        rig.poster->post(plannedKey(41, true)); // restart limit: dropped
+        PlannedEvent click;
+        click.kind = PlannedEvent::Kind::MouseButton;
+        click.down = true;
+        click.point = QPointF(8, 9);
+        rig.poster->post(click); // dropped
+        rig.now += 6000;
+        rig.poster->post(plannedKey(42, true)); // delivery resumes
+        const QString all = rig.logs.join(QLatin1Char('\n'));
+        QVERIFY2(all.contains(QStringLiteral("not delivered so far: key 1")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("delivery resumed after dropping key 2, button 1")), qPrintable(all));
+        for (const char *secret : {"40", "41", "42"}) {
+            for (const QString &line : std::as_const(rig.logs)) {
+                if (line.contains(QStringLiteral("pid"))) continue;
+                QVERIFY2(!line.contains(QLatin1String(secret)), qPrintable(line));
+            }
+        }
+    }
+
+    void theConsoleLeftLineIsLoggedOncePerTransition()
+    {
+        Rig rig;
+        rig.build();
+        rig.poster->post(plannedKey(1, true));
+        rig.onConsole = false;
+        rig.poster->post(plannedKey(2, true));
+        rig.poster->post(plannedKey(3, true));
+        rig.now += 100;
+        rig.poster->post(plannedKey(4, true));
+        const auto count = [&rig] {
+            int n = 0;
+            for (const QString &line : std::as_const(rig.logs)) n += line.contains(QStringLiteral("no longer on the console")) ? 1 : 0;
+            return n;
+        };
+        QCOMPARE(count(), 1);
+        rig.onConsole = true;
+        rig.now += 100; // everything below happens inside one 5 s log throttle window
+        rig.poster->post(plannedKey(5, true));
+        rig.onConsole = false;
+        rig.now += 10;
+        rig.poster->post(plannedKey(6, true));
+        QCOMPARE(count(), 2); // a new transition logs again, even inside the general log throttle
+    }
+
+    void theHelperGetsAMinimalEnvironmentAndTheDocumentedArguments()
+    {
+        const auto environment = helperEnvironment();
+        QVERIFY(std::find(environment.begin(), environment.end(), "QT_ENABLE_REGEXP_JIT=0") != environment.end());
+        QCOMPARE(int(environment.size()), 2);
+        for (const std::string &entry : environment) {
+            QVERIFY(entry.rfind("HOME=", 0) != 0);
+            QVERIFY(entry.rfind("PATH=", 0) == 0 || entry.rfind("QT_ENABLE_REGEXP_JIT=", 0) == 0);
+        }
+        const auto arguments = helperArguments("/x/farside-worker", 7);
+        QCOMPARE(int(arguments.size()), 3);
+        QCOMPARE(arguments[1], std::string("--login-window-input-helper"));
+        QCOMPARE(arguments[2], std::string("7"));
     }
 
     // ---- Review Focus 5: no key code, character or position in a log line ----

@@ -83,8 +83,15 @@ std::optional<SpawnedHelper> spawnHelper()
         return std::nullopt;
     }
     const QByteArray exe = selfPath().toLocal8Bit();
-    const QByteArray fdText = QByteArray::number(pair[1]);
-    char *args[] = {const_cast<char *>(exe.constData()), const_cast<char *>("--login-window-input-helper"), const_cast<char *>(fdText.constData()), nullptr};
+    // The helper gets its own minimal environment, not the worker's (helperEnvironment()).
+    const std::vector<std::string> argumentStrings = helperArguments(exe.toStdString(), pair[1]);
+    const std::vector<std::string> environmentStrings = helperEnvironment();
+    std::vector<char *> args;
+    for (const std::string &text : argumentStrings) args.push_back(const_cast<char *>(text.c_str()));
+    args.push_back(nullptr);
+    std::vector<char *> environment;
+    for (const std::string &text : environmentStrings) environment.push_back(const_cast<char *>(text.c_str()));
+    environment.push_back(nullptr);
     posix_spawnattr_t attributes;
     posix_spawn_file_actions_t actions;
     ::posix_spawnattr_init(&attributes);
@@ -92,7 +99,7 @@ std::optional<SpawnedHelper> spawnHelper()
     ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
     for (const int inherited : {0, 1, 2, pair[1]}) ::posix_spawn_file_actions_addinherit_np(&actions, inherited);
     pid_t pid = 0;
-    const int spawned = exe.isEmpty() ? EINVAL : ::posix_spawn(&pid, exe.constData(), &actions, &attributes, args, *_NSGetEnviron());
+    const int spawned = exe.isEmpty() ? EINVAL : ::posix_spawn(&pid, exe.constData(), &actions, &attributes, args.data(), environment.data());
     ::posix_spawn_file_actions_destroy(&actions);
     ::posix_spawnattr_destroy(&attributes);
     ::close(pair[1]);
@@ -246,6 +253,7 @@ int runLoginWindowInputHelper(int argc, char **argv)
         return ExitOpenFailed;
     }
     log(QStringLiteral("ready as uid %1").arg(::getuid()));
+    if (!sendReady(fd)) return ExitParentGone; // the parent judges the start by this byte
     // Defence in depth: the helper asks too, before every post (and every release), and leaves when the login window is gone.
     HidPort hidPort{hid};
     const auto console = [] { return loginWindowStillOnConsole(readConsoleView()); };

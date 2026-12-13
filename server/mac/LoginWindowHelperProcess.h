@@ -18,6 +18,7 @@
 #include <cstring>
 #include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "LoginWindowInputProtocol.h"
@@ -32,12 +33,25 @@ struct SpawnedHelper
     pid_t pid = 0;
     int fd = -1; ///< the worker's end of the socket pair: non-blocking, close-on-exec
 };
+/** The helper's argv: `<self> --login-window-input-helper <fd>`. */
+inline std::vector<std::string> helperArguments(const std::string &self, int fd)
+{
+    return {self, "--login-window-input-helper", std::to_string(fd)};
+}
+
+/** The helper's whole environment: what it needs and nothing of the worker's (no HOME, no tokens, no Qt plugin paths). */
+inline std::vector<std::string> helperEnvironment()
+{
+    return {"QT_ENABLE_REGEXP_JIT=0", "PATH=/usr/bin:/bin:/usr/sbin:/sbin"};
+}
+
 /** Starts one helper; nothing but 0, 1, 2 and the helper's end of the pair may cross the exec. Empty when it could not be started. */
 using HelperSpawner = std::function<std::optional<SpawnedHelper>()>;
 using WaitPid = std::function<pid_t(pid_t, int *, int)>;
 
 struct HelperTimings
 {
+    int startMs = HelperStartTimeoutMs; ///< no ready byte in this long after the spawn: the start failed
     int ackMs = AckTimeoutMs; ///< no answer in this long: the helper is lost
     int termWaitMs = 200; ///< a polite stop waits this long after SIGTERM before SIGKILL
     int killWaitMs = 2000; ///< after SIGKILL the helper is waited for this long; then it is remembered and reaped later
@@ -81,7 +95,22 @@ public:
         if (!spawned || spawned->pid <= 0 || spawned->fd < 0) return false;
         m_pid = spawned->pid;
         m_fd = spawned->fd;
-        return true;
+        // A start (console wait, privilege drop, HID open) is judged by its own limit, not by the 400 ms of a post.
+        pollfd waiting{m_fd, POLLIN, 0};
+        int ready = 0;
+        do {
+            ready = ::poll(&waiting, 1, m_timings.startMs);
+        } while (ready < 0 && errno == EINTR);
+        quint8 byte = 0;
+        if (ready <= 0) {
+            m_log(QStringLiteral("the helper did not become ready within %1 ms").arg(m_timings.startMs));
+        } else if (::read(m_fd, &byte, 1) != 1 || byte != ReadyByte) {
+            m_log(QStringLiteral("the helper ended or sent something else instead of ready"));
+        } else {
+            return true;
+        }
+        stop(How::Kill);
+        return false;
     }
 
     /** Sends one frame and waits up to ackMs for the one-byte answer. A bad answer, a short write or silence is Lost. */

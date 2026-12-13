@@ -16,6 +16,13 @@ namespace KRdp::LoginWindowInput
 {
 inline constexpr quint32 NotPrivileged = 0xe00002c1; ///< kIOReturnNotPrivileged: the console uid is not ours (any more)
 
+/** The helper's "ready": written once, after the console wait, the privilege drop and the HID open, before the first frame is read. */
+inline bool sendReady(int fd)
+{
+    const quint8 byte = ReadyByte;
+    return ::write(fd, &byte, 1) == 1;
+}
+
 /** Reads exactly \a size bytes; false at the end of the stream, on an error, or when \a stop became set during an interrupted read. */
 inline bool readFully(int fd, char *buffer, int size, const volatile sig_atomic_t &stop)
 {
