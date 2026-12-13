@@ -21,7 +21,6 @@
 
 #include "BrokerLink.h"
 #include "CGEventPoster.h"
-#include "ConsoleSessionUid.h"
 #include "EncoderSupport.h"
 #include "InputSourceChoice.h"
 #include "LoginWindowInput.h"
@@ -150,7 +149,6 @@ int main(int argc, char **argv)
     const bool useCapture = sourceName == QLatin1String("capture");
     const bool realInput = KRdp::usesRealInput(sourceName); // only capture ever posts input
 
-    const KRdp::EncoderSupport::Probe &probe = KRdp::EncoderSupport::probe();
     std::unique_ptr<KRdp::MacWorker> worker;
     QTimer retry;
     retry.setInterval(1000);
@@ -169,22 +167,31 @@ int main(int argc, char **argv)
         qInfo() << "Input: events are posted to this Mac through CGEvent";
         return std::make_unique<KRdp::PlannedInputSink>(KRdp::makeCGEventPoster(), KRdp::makeMacInputEnvironment());
     };
-    // The login window's worker makes no window-server call until the login window is on the console, and then waits a little more (R3a).
-    bool consoleReady = !loginWindow;
+    // The login window's worker makes no window-server call until the LOGIN WINDOW is on the console (two signals, read uncached on every
+    // attempt), and then waits a little more (R3a). A user on the console ends it cleanly: it never captures a user's desktop.
     bool waitingLogged = false;
     QElapsedTimer settle;
     constexpr qint64 LoginWindowSettleMs = 3000;
     const auto attempt = [&] {
-        if (!consoleReady) {
-            if (!KRdp::consoleSessionPresent()) {
+        if (loginWindow) {
+            const KRdp::LoginWindowGate gate = KRdp::readLoginWindowGate(false);
+            if (gate == KRdp::LoginWindowGate::UserOwnsConsole) {
+                qInfo() << "A user owns the console; the login-window worker ends without greeting";
+                retry.stop();
+                QCoreApplication::exit(KRdp::LoginWindowExit::UserOwnsConsole);
+                return;
+            }
+            if (gate != KRdp::LoginWindowGate::Go) {
+                settle.invalidate(); // the settle time counts from the last time the login window was NOT confirmed
                 if (!std::exchange(waitingLogged, true)) qInfo() << "Waiting for the login window to be on the console";
                 return;
             }
             if (!settle.isValid()) settle.start();
-            if (settle.elapsed() < LoginWindowSettleMs) return;
-            consoleReady = true;
-            qInfo() << "The login window is on the console";
+            if (settle.elapsed() < LoginWindowSettleMs) return; // no window-server call right as the login window appears (R3a)
         }
+        // The encoder probe is VideoToolbox only (no window-server connection). R5 (probe-results.md): "the hardware-required VideoToolbox
+        // encoder opens and encodes H.264 and HEVC at the login window, 30 of 30 frames each". It runs here, after the console wait.
+        const KRdp::EncoderSupport::Probe &probe = KRdp::EncoderSupport::probe();
         QString error;
         const int fd = KRdp::BrokerLink::connectToBroker(parser.value(directoryOption), 0, &error);
         if (fd < 0) {
@@ -197,7 +204,11 @@ int main(int argc, char **argv)
                                                    KRdp::ConsoleWorkerWire::EncoderCaps{probe.encoders, false, probe.renderNode});
         worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
         worker->setLoginWindow(loginWindow);
-        if (loginWindow && realInput) worker->setLoginWindowConsoleWatch([] { return KRdp::loginWindowOnConsole(); }, 500);
+        if (loginWindow && realInput) {
+            worker->setLoginWindowConsoleWatch([] { return KRdp::loginWindowOnConsole(); }, 500);
+            worker->setInputFactory(makeInput);
+            worker->setLoginWindowGate([](bool atCapture) { return KRdp::readLoginWindowGate(atCapture); }); // uncached, at both points
+        }
         if (KRdp::guardsRealScreen(sourceName)) { // only the worker with the real screen wakes or locks this Mac
             KRdp::SessionGuard::Options options;
             options.lockOnDisconnect = KRdp::lockAllowed(*seat, *lockOnDisconnect);

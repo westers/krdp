@@ -65,7 +65,7 @@ target_link_libraries(KRdpMacSystem PUBLIC Qt6::Core
 # Throwaway login-window probe (plan A), removed at the end of plan B. Compiled as Objective-C++ for SCShareableContent.
 # The login-window input path: the console-uid code and the real system under the helper and its poster.
 krdp_server_library(KRdpMacLoginWindowInput ConsoleSessionUid.cpp LoginWindowInput.cpp)
-target_link_libraries(KRdpMacLoginWindowInput PUBLIC KRdpMacWorker Qt6::Core "-framework IOKit" "-framework CoreFoundation" "-framework SystemConfiguration")
+target_link_libraries(KRdpMacLoginWindowInput PUBLIC KRdpMacWorker Qt6::Core "-framework ApplicationServices" "-framework IOKit" "-framework CoreFoundation" "-framework SystemConfiguration")
 add_executable(farside-worker MACOSX_BUNDLE workermain.cpp LoginWindowProbe.cpp)
 set_source_files_properties(LoginWindowProbe.cpp PROPERTIES COMPILE_OPTIONS "-x;objective-c++;-fobjc-arc")
 

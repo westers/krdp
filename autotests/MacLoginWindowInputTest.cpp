@@ -5,10 +5,29 @@
 
 #include <limits>
 
+#include "LoginWindowGate.h"
 #include "LoginWindowInputProtocol.h"
 
 using namespace KRdp;
 using namespace KRdp::LoginWindowInput;
+
+namespace
+{
+KRdp::LoginWindowInput::ConsoleView loginWindowView()
+{
+    KRdp::LoginWindowInput::ConsoleView view;
+    view.storeReadable = true;
+    view.scName = QString();
+    view.scUid = 0;
+    KRdp::ConsoleSessionEntry entry;
+    entry.onConsole = true;
+    entry.uid = 88;
+    entry.gid = 88;
+    entry.loginDone = false;
+    view.session = entry;
+    return view;
+}
+}
 
 class MacLoginWindowInputTest : public QObject
 {
@@ -435,7 +454,41 @@ private Q_SLOTS:
         QVERIFY(limit.allow(10000));
         QCOMPARE(RestartIntervalMs, qint64(5000));
     }
+
+    // ---- the login-window worker's gate ----
+    void theLoginWindowOnTheConsoleWithDisplaysGoes()
+    {
+        QCOMPARE(KRdp::loginWindowGate(loginWindowView(), std::nullopt), KRdp::LoginWindowGate::Go);
+        QCOMPARE(KRdp::loginWindowGate(loginWindowView(), 1u), KRdp::LoginWindowGate::Go);
+    }
+    void noDisplaysIsItsOwnAnswerOnlyWhenAsked()
+    {
+        QCOMPARE(KRdp::loginWindowGate(loginWindowView(), 0u), KRdp::LoginWindowGate::NoDisplays);
+        QCOMPARE(KRdp::loginWindowGate(loginWindowView(), std::nullopt), KRdp::LoginWindowGate::Go);
+        QVERIFY(KRdp::LoginWindowExit::NoDisplays != 0 && KRdp::LoginWindowExit::NoDisplays != 1 && KRdp::LoginWindowExit::NoDisplays != 2);
+    }
+    void aUserOnTheConsoleIsNeverTheLoginWindow()
+    {
+        KRdp::LoginWindowInput::ConsoleView byStore = loginWindowView();
+        byStore.scName = QStringLiteral("steve");
+        byStore.scUid = 501;
+        QCOMPARE(KRdp::loginWindowGate(byStore, 1u), KRdp::LoginWindowGate::UserOwnsConsole);
+        KRdp::LoginWindowInput::ConsoleView byRegistry = loginWindowView();
+        byRegistry.session->loginDone = true;
+        QCOMPARE(KRdp::loginWindowGate(byRegistry, 1u), KRdp::LoginWindowGate::UserOwnsConsole);
+    }
+    void anUnreadableOrMissingConsoleWaits()
+    {
+        KRdp::LoginWindowInput::ConsoleView unreadable = loginWindowView();
+        unreadable.storeReadable = false;
+        QCOMPARE(KRdp::loginWindowGate(unreadable, 1u), KRdp::LoginWindowGate::Wait);
+        KRdp::LoginWindowInput::ConsoleView none = loginWindowView();
+        none.session.reset();
+        QCOMPARE(KRdp::loginWindowGate(none, 1u), KRdp::LoginWindowGate::Wait);
+        QCOMPARE(KRdp::loginWindowGate(KRdp::LoginWindowInput::ConsoleView{}, 1u), KRdp::LoginWindowGate::Wait);
+    }
 };
+
 
 QTEST_GUILESS_MAIN(MacLoginWindowInputTest)
 #include "MacLoginWindowInputTest.moc"

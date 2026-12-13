@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "EventPoster.h"
+#include "LoginWindowGate.h"
 
 namespace KRdp
 {
@@ -17,6 +18,12 @@ namespace KRdp
  * hand-over to a user's session and when it ends. The logic is LoginWindowInputPoster.h (tested on Hal and the Mac); this is its wiring to the real system.
  */
 std::unique_ptr<EventPoster> makeLoginWindowIohidPoster();
+
+/**
+ * An uncached read of both console signals (and, with \a askDisplays, the number of active displays this process sees) reduced to the
+ * worker's decision (LoginWindowGate.h). No window-server connection is made; CGGetActiveDisplayList only counts.
+ */
+LoginWindowGate readLoginWindowGate(bool askDisplays);
 
 /** One fresh read of both console signals: true only while the login window is on the console (the worker's hand-over check). No window-server call. */
 bool loginWindowOnConsole();

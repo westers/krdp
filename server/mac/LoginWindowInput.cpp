@@ -4,6 +4,7 @@
 // Everything with logic is in LoginWindowInputPoster.h, LoginWindowHelperProcess.h and LoginWindowInputLoop.h (tested without a Mac).
 #include "LoginWindowInput.h"
 
+#include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/hidsystem/IOHIDLib.h>
@@ -219,6 +220,17 @@ std::unique_ptr<EventPoster> makeLoginWindowIohidPoster()
     deps.log = [](const QString &line) { qWarning().noquote() << line; };
     deps.sleepMs = [](int ms) { QThread::msleep(ulong(ms)); };
     return std::make_unique<LoginWindowInputPoster>(std::move(deps));
+}
+
+LoginWindowGate readLoginWindowGate(bool askDisplays)
+{
+    std::optional<unsigned> displays;
+    if (askDisplays) {
+        CGDirectDisplayID active[16];
+        uint32_t count = 0;
+        displays = CGGetActiveDisplayList(16, active, &count) == kCGErrorSuccess ? count : 0u;
+    }
+    return loginWindowGate(readConsoleView(), displays);
 }
 
 bool loginWindowOnConsole()

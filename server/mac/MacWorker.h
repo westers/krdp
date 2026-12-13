@@ -19,6 +19,7 @@
 #include "DisplayWakePolicy.h"
 #include "FrameSource.h"
 #include "InputSink.h"
+#include "LoginWindowGate.h"
 #include "Permissions.h"
 #include "SessionGuard.h"
 #include "VtEncoder.h"
@@ -62,15 +63,25 @@ public:
     void setLoginWindow(bool loginWindow) { m_loginWindow = loginWindow; }
 
     /**
-     * Login-window worker only: \a stillOnConsole is asked every \a intervalMs (the real one reads both console signals). The first time it
-     * says no, the input path is closed (the idle input helper must not outlive the login window). The worker itself ends when the broker stops it.
-     * Before start().
+     * Login-window worker only: \a stillOnConsole is asked every \a intervalMs (the real one is an uncached read of both console signals).
+     * The first no closes the input path at once (the idle input helper must not outlive the login window). The next read decides: yes
+     * opens a fresh input path through setInputFactory() and the worker lives; no ends the worker with exit code 0 (the broker's hand-over
+     * expects the old worker to go). Before start().
      */
     void setLoginWindowConsoleWatch(std::function<bool()> stillOnConsole, int intervalMs = 500)
     {
         m_consoleCheck = std::move(stillOnConsole);
         m_consoleWatch.setInterval(intervalMs);
     }
+
+    /** Makes a fresh input path after the watch closed one on a read that proved wrong. Without one, input stays off. */
+    void setInputFactory(std::function<std::unique_ptr<InputSink>()> factory) { m_inputFactory = std::move(factory); }
+
+    /**
+     * Login-window worker only: asked with false right before the worker greets the broker and with true right before each capture start
+     * (an uncached console read each time). Anything but Go ends the worker at once with the matching exit code; nothing is sent or captured.
+     */
+    void setLoginWindowGate(std::function<LoginWindowGate(bool atCapture)> gate) { m_gate = std::move(gate); }
 
     /** After a DisplayPolicy was seen and nobody watches, a capture that gave up is tried again after this long instead of ending the worker (Ruling R6). */
     static constexpr int IdleRetryMs = 2000;
@@ -111,6 +122,8 @@ private:
     void requestPicture();
     void finish(int exitCode);
     void watchConsole();
+    /** False (and the worker is ending) when the gate says anything but Go. */
+    bool gateAllows(bool atCapture);
     void pictureLost(const char *what);
 
     std::unique_ptr<FrameSource> m_source;
@@ -145,8 +158,11 @@ private:
     bool m_idleLogged = false; // the one log line of this idle period was written
     QTimer m_consoleWatch; // login window only
     std::function<bool()> m_consoleCheck;
+    std::function<std::unique_ptr<InputSink>()> m_inputFactory;
+    std::function<LoginWindowGate(bool)> m_gate;
     bool m_loginWindow = false;
     bool m_inputClosed = false;
+    bool m_consoleDoubt = false; // a read said the login window left; the next one decides
     bool m_started = false;
     bool m_pointerRefusalLogged = false;
     bool m_finished = false;

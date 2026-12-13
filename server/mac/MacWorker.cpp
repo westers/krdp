@@ -69,6 +69,7 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
         ::close(int(socketDescriptor));
         return false;
     }
+    if (!gateAllows(false)) return true; // a user owns the console: no greeting at all
     if (m_guard) m_guard->recoverFromCrash(); // the last worker died during a session: lock the Mac now, whatever the permissions say
     m_clock.start();
     const QString sessionId = m_loginWindow ? LoginWindowSeat::sessionId() : MacConsoleSeat::sessionId(uid);
@@ -93,8 +94,31 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
     return true;
 }
 
+bool MacWorker::gateAllows(bool atCapture)
+{
+    if (!m_gate) return true;
+    switch (m_gate(atCapture)) {
+    case LoginWindowGate::Go:
+        return true;
+    case LoginWindowGate::UserOwnsConsole:
+        qInfo() << "A user owns the console; the login-window worker does not greet or capture and ends";
+        finish(LoginWindowExit::UserOwnsConsole);
+        return false;
+    case LoginWindowGate::Wait:
+        qInfo() << "The login window is not confirmed on the console; the login-window worker does not greet or capture and ends";
+        finish(LoginWindowExit::UserOwnsConsole);
+        return false;
+    case LoginWindowGate::NoDisplays:
+        qInfo() << "This process sees no display (not in the console session?); the login-window worker ends with exit code" << LoginWindowExit::NoDisplays;
+        finish(LoginWindowExit::NoDisplays);
+        return false;
+    }
+    return false;
+}
+
 void MacWorker::startSource()
 {
+    if (!gateAllows(true)) return;
     m_startedIdle = m_guard && m_policySeen && !m_displayPolicy.current().active;
     m_source->start(
         m_frameRate,
@@ -395,14 +419,32 @@ void MacWorker::applyDisplayPolicy(const ConsoleWorkerWire::DisplayPolicy &polic
     }
 }
 
-/** Login window only: once it is no longer on the console, input ends for good (Review Focus 3); the helper goes with it. */
+/**
+ * Login window only (Review Focus 3). The first read that says "not the login window" stops input at once; the next read decides: still
+ * not, the worker ends (exit 0, as at the live sign-in); back again, a fresh input path opens (one unreadable read must not kill a healthy session).
+ */
 void MacWorker::watchConsole()
 {
-    if (m_finished || m_inputClosed || !m_consoleCheck || m_consoleCheck()) return;
-    m_consoleWatch.stop();
-    m_inputClosed = true;
-    qInfo() << "The login window is no longer on the console; input has ended";
-    m_input->close();
+    if (m_finished || !m_consoleCheck) return;
+    const bool onConsole = m_consoleCheck();
+    if (onConsole) {
+        if (!m_consoleDoubt) return;
+        m_consoleDoubt = false;
+        qInfo() << "The login window is on the console again; input resumes";
+        if (m_inputFactory) {
+            m_input = m_inputFactory();
+            m_inputClosed = false;
+        }
+        return;
+    }
+    if (!m_consoleDoubt) {
+        m_consoleDoubt = true;
+        if (!std::exchange(m_inputClosed, true)) m_input->close();
+        qInfo() << "The login window is not confirmed on the console; input has stopped";
+        return;
+    }
+    qInfo() << "The login window is no longer on the console; the login-window worker ends";
+    finish(0);
 }
 
 void MacWorker::finish(int exitCode)

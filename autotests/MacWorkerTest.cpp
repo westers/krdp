@@ -11,6 +11,7 @@
 
 #include "ConsoleWorkerEndpoint.h"
 #include "LocalPair.h"
+#include "LoginWindowGate.h"
 #include "MacConsoleSeat.h"
 #include "MacWorkerGate.h"
 #include "MacWorker.h"
@@ -319,21 +320,40 @@ private Q_SLOTS:
         QCOMPARE(hello->uid, 0u);
     }
 
-    // Review Focus 3: the moment the login window is not on the console the input path (and with it the helper) ends, once.
-    void theInputPathEndsWhenTheLoginWindowLeavesTheConsole()
+    // Review Focus 3: the first false read ends input at once; the same answer on a second read ends the worker (exit 0).
+    void theLoginWindowLeavingTheConsoleEndsInputThenTheWorker()
     {
-        bool onConsole = true;
-        Rig rig({}, {}, {}, [&onConsole](MacWorker &worker) {
+        QList<bool> reads{true, true, false, false};
+        std::unique_ptr<QSignalSpy> finished;
+        Rig rig({}, {}, {}, [&](MacWorker &worker) {
             worker.setLoginWindow(true);
-            worker.setLoginWindowConsoleWatch([&onConsole] { return onConsole; }, 20);
+            worker.setLoginWindowConsoleWatch([&reads] { return reads.size() > 1 ? reads.takeFirst() : reads.first(); }, 20);
+            finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
         }, 0);
-        QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
-        QTest::qWait(120);
-        QCOMPARE(rig.input.closes, 0); // still the login window: the helper may idle
-        onConsole = false;
-        QTRY_COMPARE(rig.input.closes, 1);
-        QTest::qWait(120);
-        QCOMPARE(rig.input.closes, 1); // once, not on every tick
+        QTRY_COMPARE(finished->size(), 1);
+        QCOMPARE(finished->first().first().toInt(), 0);
+        QCOMPARE(rig.input.closes, 1); // once, by the first false read; the end does not close again
+        QVERIFY(rig.input.releases >= 1);
+    }
+
+    // One unreadable read does not kill a healthy session: input stays off in between, then a fresh input path is opened.
+    void oneBadReadThenGoodReopensInputAndTheWorkerLives()
+    {
+        QList<bool> reads{true, false, true};
+        InputLog reopenedLog;
+        int opened = 0;
+        std::unique_ptr<QSignalSpy> finished;
+        Rig rig({}, {}, {}, [&](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowConsoleWatch([&reads] { return reads.size() > 1 ? reads.takeFirst() : reads.first(); }, 20);
+            worker.setInputFactory([&]() -> std::unique_ptr<InputSink> { ++opened; return std::make_unique<FakeInput>(reopenedLog); });
+            finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
+        }, 0);
+        QTRY_COMPARE(opened, 1);
+        QCOMPARE(rig.input.closes, 1);
+        QTest::qWait(150);
+        QCOMPARE(opened, 1); // not again while the answer stays good
+        QCOMPARE(finished->size(), 0);
     }
 
     void theLoginWindowWorkerEndsItsInputWhenTheBrokerStopsIt()
@@ -344,13 +364,32 @@ private Q_SLOTS:
             QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
             rig.broker.write(Wire::frame(Wire::Kind::Stop));
             QTRY_COMPARE(finished.size(), 1);
-            QVERIFY(rig.input.closes >= 1);
+            QCOMPARE(rig.input.closes, 1);
         }
         Rig lost({}, {}, {}, [](MacWorker &worker) { worker.setLoginWindow(true); }, 0); // the broker vanishes
         QSignalSpy finished(lost.worker.get(), &MacWorker::finished);
         lost.broker.abort();
         QTRY_COMPARE(finished.size(), 1);
-        QVERIFY(lost.input.closes >= 1);
+        QCOMPARE(lost.input.closes, 1);
+    }
+
+    // Input closed by the watch, then the broker stops: still exactly one close, no crash.
+    void watchClosedThenStopClosesOnce()
+    {
+        QList<bool> reads{false, true, true, true};
+        InputLog reopenedLog;
+        int opened = 0;
+        Rig rig({}, {}, {}, [&](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowConsoleWatch([&reads] { return reads.size() > 1 ? reads.takeFirst() : reads.first(); }, 30);
+            worker.setInputFactory([&]() -> std::unique_ptr<InputSink> { ++opened; return std::make_unique<FakeInput>(reopenedLog); });
+        }, 0);
+        QTRY_COMPARE(rig.input.closes, 1);
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        rig.broker.write(Wire::frame(Wire::Kind::Stop)); // before or after the reopen: either way one close per input
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(rig.input.closes, 1); // the first input was closed by the watch only
+        QCOMPARE(reopenedLog.closes, opened); // a reopened input is closed once by the end, never twice
     }
 
     void aUserWorkerNeverAsksAboutTheLoginWindow()
@@ -374,26 +413,104 @@ private Q_SLOTS:
         QCOMPARE(rig.input.closes, 1);
     }
 
-    // A failed picture or start can only end a worker through finish(); the log of the hand-over carries no key, text or position.
-    void theHandOverLogLineNamesNoInput()
+    // ---- the gate: a login-window worker never greets or captures a user's desktop ----
+    void aUserOnTheConsoleBeforeTheGreetingMeansNoGreetingAndACleanExit()
     {
-        QStringList lines;
-        static QStringList *sink;
-        sink = &lines;
-        const auto previous = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &message) { sink->append(message); });
-        bool onConsole = true;
+        std::unique_ptr<QSignalSpy> finished;
+        int asks = 0;
+        Rig rig({}, {}, {}, [&](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowGate([&asks](bool) { ++asks; return LoginWindowGate::UserOwnsConsole; });
+            finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
+        }, 0);
+        QCOMPARE(finished->size(), 1);
+        QCOMPARE(finished->first().first().toInt(), LoginWindowExit::UserOwnsConsole);
+        QCOMPARE(asks, 1);
+        rig.pump();
+        QVERIFY(rig.records.isEmpty()); // no Hello, nothing at all
+    }
+
+    void aUserWhoTakesTheConsoleBeforeCaptureStopsTheCapture()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        std::unique_ptr<QSignalSpy> finished;
+        QList<bool> atCapture;
+        Rig rig({}, std::move(source), {}, [&](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowGate([&atCapture](bool capture) {
+                atCapture.append(capture);
+                return capture ? LoginWindowGate::UserOwnsConsole : LoginWindowGate::Go; // the console changes between the two reads
+            });
+            finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
+        }, 0);
+        QCOMPARE(atCapture, (QList<bool>{false, true}));
+        QCOMPARE(controlled->starts, 0); // capture never started
+        QCOMPARE(finished->size(), 1);
+        QCOMPARE(finished->first().first().toInt(), LoginWindowExit::UserOwnsConsole);
+    }
+
+    void noDisplaysAtCaptureEndsWithTheDocumentedCode()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        std::unique_ptr<QSignalSpy> finished;
+        Rig rig({}, std::move(source), {}, [&](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowGate([](bool capture) { return capture ? LoginWindowGate::NoDisplays : LoginWindowGate::Go; });
+            finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
+        }, 0);
+        QCOMPARE(controlled->starts, 0);
+        QCOMPARE(finished->size(), 1);
+        QCOMPARE(finished->first().first().toInt(), LoginWindowExit::NoDisplays);
+        QVERIFY(LoginWindowExit::NoDisplays > 2);
+    }
+
+    void aLoginWindowOnTheConsoleGreetsAndCaptures()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        Rig rig({}, std::move(source), {}, [](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowGate([](bool) { return LoginWindowGate::Go; });
+        }, 0);
+        QTRY_VERIFY(rig.saw(Wire::Kind::Hello));
+        QCOMPARE(controlled->starts, 1);
+    }
+
+    // Review Focus 5: nothing the hand-over logs names a key, a character or a position.
+    void theHandOverLogNamesNoInput()
+    {
+        static QStringList lines;
+        lines.clear();
+        struct HandlerGuard {
+            QtMessageHandler previous = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &message) { lines.append(message); });
+            ~HandlerGuard() { qInstallMessageHandler(previous); }
+        } guard;
+        QList<bool> reads{true, false, false};
+        std::unique_ptr<QSignalSpy> finished;
         {
-            Rig rig({}, {}, {}, [&onConsole](MacWorker &worker) {
+            Rig rig({}, {}, {}, [&](MacWorker &worker) {
                 worker.setLoginWindow(true);
-                worker.setLoginWindowConsoleWatch([&onConsole] { return onConsole; }, 20);
+                worker.setLoginWindowConsoleWatch([&reads] { return reads.size() > 1 ? reads.takeFirst() : reads.first(); }, 20);
+                finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
             }, 0);
             QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
-            onConsole = false;
-            QTRY_COMPARE(rig.input.closes, 1);
+            Wire::Input key;
+            key.type = Wire::Input::Type::Key;
+            key.eventType = QEvent::KeyPress;
+            key.nativeScanCode = 31415;
+            key.position = QPointF(27182, 16180);
+            rig.broker.write(Wire::frame(Wire::ControlState{1, true}));
+            rig.broker.write(Wire::frame(key));
+            QTRY_COMPARE(finished->size(), 1);
         }
-        qInstallMessageHandler(previous);
         const QString all = lines.join(u'\n');
         QVERIFY2(all.contains(QStringLiteral("login window is no longer on the console")), qPrintable(all));
+        for (const QString &forbidden : {QStringLiteral("31415"), QStringLiteral("27182"), QStringLiteral("16180"), QStringLiteral("scan"), QStringLiteral("keycode"),
+                                         QStringLiteral("Key"), QStringLiteral("text="), QStringLiteral("position")}) {
+            QVERIFY2(!all.contains(forbidden), qPrintable(forbidden + QStringLiteral(" in: ") + all));
+        }
     }
 
     void stopAndALostBrokerEndIt()
