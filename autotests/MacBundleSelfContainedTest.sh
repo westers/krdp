@@ -4,11 +4,12 @@
 # The root-run Farside binaries (the broker and the worker app) must load no library from outside their own bundle folder
 # and the macOS system folders, so no folder a normal user can write (Homebrew, /usr/local, a build tree, a home folder) is
 # ever searched. Independent of farside-services.sh (it uses its own otool reading) so a bug there cannot hide a bug here.
-# Usage: MacBundleSelfContainedTest.sh <folder holding farside-console-host and farside-worker.app> [farside-services.sh]   (macOS only)
-# With the script it also runs its check-libs on the folder: both readings of the build must agree.
+# Usage: MacBundleSelfContainedTest.sh <folder holding farside-console-host and farside-worker.app> [farside-services.sh [farside-bundle.sh]]   (macOS only)
+# A third argument (farside-bundle.sh) adds the re-run check. With the script it also runs its check-libs on the folder: both readings of the build must agree.
 set -euo pipefail
 bin=${1:?usage: MacBundleSelfContainedTest.sh <bin folder> [farside-services.sh]}
 services=${2:-}
+bundler=${3:-}
 fail=0
 bad() { echo "FAIL: $*" >&2; fail=1; }
 
@@ -53,6 +54,34 @@ scan "$bin/farside-console-host" "$bin/Frameworks"; count=$((count + 1))
 scan_tree "$bin/Frameworks" "$bin/Frameworks"
 scan_tree "$bin/farside-worker.app" "$bin/farside-worker.app/Contents/Frameworks"
 
+# Qt searches nothing outside the bundle: qt.conf is in place, and the real binaries (told to look elsewhere through the environment)
+# print only folders inside the build folder. Run from the built binaries: a path under Homebrew, /usr/local or a home folder fails.
+[ -f "$bin/qt.conf" ] || bad "no qt.conf beside the broker"
+[ -f "$bin/farside-worker.app/Contents/Resources/qt.conf" ] || bad "no qt.conf in the worker bundle"
+binreal=$(realpath "$bin")
+check_paths() {   # <label> <command...>
+    local label=$1 out line p
+    shift
+    out=$(QT_PLUGIN_PATH=/opt/homebrew/share/qt/plugins QT_QPA_PLATFORM_PLUGIN_PATH=/usr/local/plugins OPENSSL_CONF=/opt/homebrew/etc/openssl@3/openssl.cnf OPENSSL_MODULES=/opt/homebrew/lib "$@" --print-library-paths 2>&1) || { bad "$label --print-library-paths failed: $out"; return; }
+    [ -n "$out" ] || bad "$label printed no library paths"
+    while IFS= read -r line; do
+        case "$line" in
+            "env OPENSSL_CONF /dev/null"|"env OPENSSL_MODULES /var/empty"|"env OPENSSL_ENGINES /var/empty") continue ;;   # the bundled libcrypto must not read Homebrew's openssl.cnf
+            env\ *) bad "$label: the OpenSSL environment is not pinned: $line"; continue ;;
+            library-path\ *|plugins-path\ *) p=${line#* } ;;
+            *) bad "$label printed an unexpected line: $line"; continue ;;
+        esac
+        case "$p" in
+            "$binreal"/*|"$bin"/*) ;;
+            *) bad "$label: Qt would search $p, outside the bundle" ;;
+        esac
+    done <<EOT
+$out
+EOT
+}
+check_paths "the broker" "$bin/farside-console-host"
+check_paths "the worker" "$bin/farside-worker.app/Contents/MacOS/farside-worker"
+
 # No symbolic link may leave its bundle or be absolute (a root copy must not follow a link into a user folder).
 while IFS= read -r l; do
     t=$(readlink "$l")
@@ -71,6 +100,22 @@ done < <(find "$bin/Frameworks" -type f)
 
 if [ -n "$services" ]; then
     FARSIDE_BUILD="$bin" FARSIDE_OWNER_HOME="$HOME" "$services" check-libs >/dev/null || bad "farside-services.sh check-libs refuses this build"
+fi
+
+# Running the bundling step again on an already bundled broker is a clean no-op (on a copy: the build folder is not touched).
+if [ -n "$bundler" ]; then
+    work=$(mktemp -d)
+    trap 'rm -rf -- "${work:?}"' EXIT
+    cp -R "$bin/Frameworks" "$work/Frameworks"
+    cp "$bin/farside-console-host" "$work/farside-console-host"
+    before=$(cd "$work" && find Frameworks farside-console-host -type f -exec cksum {} + | sort | cksum)
+    if ! out=$(/bin/bash "$bundler" --dest "$work/Frameworks" --rpath @executable_path/Frameworks "$work/farside-console-host" 2>&1); then
+        bad "re-running the bundler on a bundled tree failed: $out"
+    else
+        case "$out" in *"already bundled"*) ;; *) bad "re-run did not say it was a no-op: $out" ;; esac
+        after=$(cd "$work" && find Frameworks farside-console-host -type f -exec cksum {} + | sort | cksum)
+        [ "$before" = "$after" ] || bad "re-running the bundler changed the bundled files"
+    fi
 fi
 
 [ "$fail" = 0 ] || exit 1

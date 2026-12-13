@@ -4,6 +4,7 @@
 // one is there that expects it.
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include "QtPluginPin.h"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QSocketNotifier>
@@ -104,7 +105,10 @@ int main(int argc, char **argv)
     if (::setrlimit(RLIMIT_CORE, &noCore) != 0) qWarning("cannot disable core files: %s", std::strerror(errno));
     // A timestamp on every line: the live gate reads its timings (idle period, lock delay, flaps) from worker.log. Mac worker only.
     qSetMessagePattern(QStringLiteral("%{time yyyy-MM-ddTHH:mm:ss.zzz} %{type} %{message}"));
+    KRdp::dropQtPluginEnvironment();
     QCoreApplication application(argc, argv);
+    KRdp::pinQtLibraryPaths(QStringLiteral("../PlugIns")); // inside farside-worker.app, never Homebrew or QT_PLUGIN_PATH
+    if (KRdp::printLibraryPathsIfAsked(argc, argv)) return 0;
     application.setApplicationName(QStringLiteral("farside-worker"));
     QCommandLineParser parser;
     parser.addHelpOption();
@@ -173,6 +177,7 @@ int main(int argc, char **argv)
     // The login window's worker makes no window-server call until the LOGIN WINDOW is on the console (two signals, read uncached on every
     // attempt), and then waits a little more (R3a). A user on the console ends it cleanly: it never captures a user's desktop.
     bool waitingLogged = false;
+    bool noDisplayLogged = false;
     // L5: the broker closed on a worker before it said anything (it did not expect one yet): stay alive and try again, 1 s, 2 s, then 5 s,
     // instead of waiting out launchd's 10 s throttle. Capture does not start for such a try (MacWorker::setBrokerGraceMs).
     constexpr int BrokerGraceMs = 250;
@@ -196,7 +201,7 @@ int main(int argc, char **argv)
             }
         }
         if (loginWindow) {
-            const KRdp::LoginWindowGate gate = KRdp::readLoginWindowGate(false);
+            const KRdp::LoginWindowGate gate = KRdp::readLoginWindowGate(true); // asks for displays too: no display means wait, not exit
             backoff.observe(int(gate), 0);
             if (gate == KRdp::LoginWindowGate::UserOwnsConsole) {
                 qInfo() << "A user owns the console; the login-window worker ends without greeting";
@@ -204,11 +209,17 @@ int main(int argc, char **argv)
                 QCoreApplication::exit(KRdp::LoginWindowExit::UserOwnsConsole);
                 return;
             }
+            if (gate == KRdp::LoginWindowGate::NoDisplays) {
+                settle.invalidate();
+                if (!std::exchange(noDisplayLogged, true)) qInfo() << "No display yet; the login-window worker waits for one";
+                return;
+            }
             if (gate != KRdp::LoginWindowGate::Go) {
                 settle.invalidate(); // the settle time counts from the last time the login window was NOT confirmed
                 if (!std::exchange(waitingLogged, true)) qInfo() << "Waiting for the login window to be on the console";
                 return;
             }
+            if (std::exchange(noDisplayLogged, false)) qInfo() << "A display is up; the login-window worker goes on";
             if (!settle.isValid()) settle.start();
             if (settle.elapsed() < LoginWindowSettleMs) return; // no window-server call right as the login window appears (R3a)
         }
@@ -263,7 +274,11 @@ int main(int argc, char **argv)
                 backoff.accepted();
             }
             if (KRdp::retryAfterFinish(worker->finishReason())) {
-                if (!std::exchange(refusalLogged, true)) qInfo() << "The broker did not accept this worker yet; trying again";
+                if (worker->finishReason() == KRdp::FinishReason::NoDisplays) {
+                    if (!std::exchange(noDisplayLogged, true)) qInfo() << "No display at capture time; the login-window worker waits for one";
+                } else if (!std::exchange(refusalLogged, true)) {
+                    qInfo() << "The broker did not accept this worker yet; trying again";
+                }
                 backoff.refused(clock.elapsed());
                 QTimer::singleShot(0, &application, [&] {
                     worker.reset();

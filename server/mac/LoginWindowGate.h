@@ -14,14 +14,16 @@ enum class LoginWindowGate {
     Go, ///< the login window is on the console (and, when asked, a display is visible)
     Wait, ///< the console cannot be read or has no session yet: do not greet, do not capture, end cleanly (launchd starts a fresh worker)
     UserOwnsConsole, ///< a user owns the console: never greet, never capture a user's desktop, end cleanly
-    NoDisplays, ///< this process sees no display (an ssh or other non-console context): end with LoginWindowExit::NoDisplays
+    NoDisplays, ///< this process sees no display yet (the login screen is not up, or an ssh context): the worker WAITS and keeps polling, it never exits for this
 };
 
-/** Exit codes of the login-window worker mode beyond 0 (clean), 1 (failure) and 2 (usage, not root). */
+/**
+ * Exit codes of the login-window worker mode: 0 is the one normal end (a user owns the console, or the login window left); launchd does not
+ * restart it. 1 is a failure and 2 is usage or not root (only a broken plist causes it). "No displays" is not an exit: the worker waits.
+ */
 namespace LoginWindowExit
 {
 inline constexpr int UserOwnsConsole = 0; ///< a clean end: the console is not (or no longer) the login window's
-inline constexpr int NoDisplays = 75; ///< no display visible to this process: not in the console session (EX_TEMPFAIL)
 }
 
 /**

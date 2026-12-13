@@ -687,7 +687,7 @@ private Q_SLOTS:
         QCOMPARE(finished->first().first().toInt(), LoginWindowExit::UserOwnsConsole);
     }
 
-    void noDisplaysAtCaptureEndsWithTheDocumentedCode()
+    void noDisplaysAtCaptureIsAWaitNotAnExit()
     {
         auto source = std::make_unique<ControlledSource>();
         ControlledSource *controlled = source.get();
@@ -699,8 +699,8 @@ private Q_SLOTS:
         }, 0);
         QCOMPARE(controlled->starts, 0);
         QCOMPARE(finished->size(), 1);
-        QCOMPARE(finished->first().first().toInt(), LoginWindowExit::NoDisplays);
-        QVERIFY(LoginWindowExit::NoDisplays > 2);
+        QCOMPARE(finished->first().first().toInt(), 0);
+        QVERIFY(retryAfterFinish(rig.worker->finishReason())); // the process polls again; launchd never sees a non-zero exit
     }
 
     void aLoginWindowOnTheConsoleGreetsAndCaptures()

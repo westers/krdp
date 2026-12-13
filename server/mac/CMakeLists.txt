@@ -82,6 +82,8 @@ if(FARSIDE_CODESIGN_KEYCHAIN)
 endif()
 set(_farside_bundle ${CMAKE_SOURCE_DIR}/scripts/mac/farside-bundle.sh)
 add_custom_command(TARGET farside-worker POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:farside-worker>/Resources
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/worker-qt.conf $<TARGET_BUNDLE_CONTENT_DIR:farside-worker>/Resources/qt.conf
     COMMAND /bin/bash ${_farside_bundle} --dest $<TARGET_BUNDLE_CONTENT_DIR:farside-worker>/Frameworks
             --rpath @executable_path/../Frameworks ${_farside_bundle_sign} $<TARGET_FILE:farside-worker>
     COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.worker --options runtime
@@ -90,6 +92,7 @@ add_custom_command(TARGET farside-worker POST_BUILD
 # The broker: identity and identifier only. No hardened runtime and no entitlements (a root process with
 # disable-library-validation would be the risk spec 5 rules out). Its libraries are its own copies in bin/Frameworks.
 add_custom_command(TARGET farside-console-host POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/console-host-qt.conf $<TARGET_FILE_DIR:farside-console-host>/qt.conf
     COMMAND /bin/bash ${_farside_bundle} --dest $<TARGET_FILE_DIR:farside-console-host>/Frameworks
             --rpath @executable_path/Frameworks ${_farside_bundle_sign} $<TARGET_FILE:farside-console-host>
     COMMAND codesign ${_farside_sign} --identifier io.github.westers.farside.console-host $<TARGET_FILE:farside-console-host>

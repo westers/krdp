@@ -61,6 +61,7 @@ private Q_SLOTS:
         QTest::newRow("capture failed for good") << int(FinishReason::CaptureFatal) << false;
         QTest::newRow("the encoder failed") << int(FinishReason::EncoderFailed) << false;
         QTest::newRow("the console gate or watch ended it") << int(FinishReason::ConsoleGate) << false;
+        QTest::newRow("no display at capture: the worker waits") << int(FinishReason::NoDisplays) << true;
     }
     void aWorkerRetriesOnlyAfterABrokerRefusal()
     {
@@ -70,7 +71,7 @@ private Q_SLOTS:
     }
     void theTableCoversEveryFinishReason()
     {
-        QCOMPARE(int(KRdp::FinishReason::LastReason) + 1, 9); // the nine rows of the table above: a new reason needs a row
+        QCOMPARE(int(KRdp::FinishReason::LastReason) + 1, 10); // the ten rows of the table above: a new reason needs a row
     }
 
     void theRetryBackOffIsOneTwoThenFiveSeconds()

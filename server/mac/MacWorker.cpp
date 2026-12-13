@@ -127,8 +127,8 @@ bool MacWorker::gateAllows(bool atCapture)
         finish(LoginWindowExit::UserOwnsConsole, FinishReason::ConsoleGate);
         return false;
     case LoginWindowGate::NoDisplays:
-        qInfo() << "This process sees no display (not in the console session?); the login-window worker ends with exit code" << LoginWindowExit::NoDisplays;
-        finish(LoginWindowExit::NoDisplays, FinishReason::ConsoleGate);
+        qInfo() << "This process sees no display yet; the login-window worker does not capture and waits for one";
+        finish(0, FinishReason::NoDisplays); // retried inside the process (retryAfterFinish), never an exit for launchd
         return false;
     }
     return false;

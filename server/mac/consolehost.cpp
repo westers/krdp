@@ -16,6 +16,7 @@
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include "QtPluginPin.h"
 #include <QSocketNotifier>
 #include <QTimer>
 
@@ -44,7 +45,10 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "farside-console-host: cannot disable core files: %s\n", std::strerror(errno));
         return 1;
     }
+    KRdp::dropQtPluginEnvironment();
     QCoreApplication application(argc, argv);
+    KRdp::pinQtLibraryPaths(QStringLiteral("PlugIns")); // beside the broker, never Homebrew or QT_PLUGIN_PATH
+    if (KRdp::printLibraryPathsIfAsked(argc, argv)) return 0;
     KRdp::installTerminateHandler("farside-console-host");
     KRdp::StallDetector stallDetector(&application);
     stallDetector.start();

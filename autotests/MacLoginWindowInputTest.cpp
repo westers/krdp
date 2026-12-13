@@ -465,7 +465,8 @@ private Q_SLOTS:
     {
         QCOMPARE(KRdp::loginWindowGate(loginWindowView(), 0u), KRdp::LoginWindowGate::NoDisplays);
         QCOMPARE(KRdp::loginWindowGate(loginWindowView(), std::nullopt), KRdp::LoginWindowGate::Go);
-        QVERIFY(KRdp::LoginWindowExit::NoDisplays != 0 && KRdp::LoginWindowExit::NoDisplays != 1 && KRdp::LoginWindowExit::NoDisplays != 2);
+        // No display means the worker waits (it never exits for it): the only exit code of the mode is the clean 0.
+        QCOMPARE(KRdp::LoginWindowExit::UserOwnsConsole, 0);
     }
     void aUserOnTheConsoleIsNeverTheLoginWindow()
     {

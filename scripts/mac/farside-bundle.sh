@@ -75,6 +75,40 @@ EOF
     esac
 }
 
+# Proof: nothing but system libraries and @rpath names is left in a file (no absolute path, no foreign rpath).
+bad=0
+check_file() {
+    local ref rp
+    while IFS= read -r ref; do
+        case "$ref" in ""|/usr/lib/*|/System/*|@rpath/*) ;; *) echo "farside-bundle: $1 still names $ref" >&2; bad=1 ;; esac
+    done <<EOF
+$(refs_of "$1")
+EOF
+    while IFS= read -r rp; do
+        case "$rp" in ""|@loader_path*|@executable_path*) ;; *) echo "farside-bundle: $1 still has the rpath $rp" >&2; bad=1 ;; esac
+    done <<EOF
+$(rpaths_of "$1")
+EOF
+}
+
+# Idempotent: an executable that is already bundled (every library a system one or @rpath, only the bundle rpath) and whose libraries
+# are in the destination is left alone. Running the step again without a fresh link is then a no-op, not a failure.
+already=1
+for f in "${ROOTS[@]}"; do
+    while IFS= read -r ref; do
+        case "$ref" in ""|/usr/lib/*|/System/*) ;; @rpath/*) [ -e "$DEST/${ref#@rpath/}" ] || already=0 ;; *) already=0 ;; esac
+    done <<EOF
+$(refs_of "$f")
+EOF
+    [ "$(rpaths_of "$f")" = "$ROOT_RPATH" ] || already=0
+done
+if [ "$already" = 1 ]; then
+    for f in "${ROOTS[@]}"; do check_file "$f"; done
+    [ "$bad" = 0 ] || die "already bundled, but not self-contained"
+    echo "farside-bundle: already bundled, nothing to do ($DEST)"
+    exit 0
+fi
+
 SRC=(); REL=(); FWROOT=()
 index_of_rel() { local i; for ((i = 0; i < ${#REL[@]}; i++)); do [ "${REL[$i]}" = "$1" ] && { echo "$i"; return 0; }; done; echo -1; }
 index_of_src() { local i; for ((i = 0; i < ${#SRC[@]}; i++)); do [ "${SRC[$i]}" = "$1" ] && { echo "$i"; return 0; }; done; echo -1; }
@@ -139,7 +173,7 @@ done
 
 # Rewrite one Mach-O file: <copy> <original (resolution context)> <executable folder> <own id or empty> <rpath to add>
 rewrite() {
-    local dst=$1 orig=$2 exedir=$3 id=$4 newrpath=$5 ref got j rp
+    local dst=$1 orig=$2 exedir=$3 id=$4 newrpath=$5 ref got j rp err
     local args=()
     [ -z "$id" ] || args+=(-id "@rpath/$id")
     while IFS= read -r ref; do
@@ -152,14 +186,14 @@ rewrite() {
     done <<EOF
 $(refs_of "$orig")
 EOF
-    if [ ${#args[@]} -gt 0 ]; then install_name_tool "${args[@]}" "$dst" 2>/dev/null || die "install_name_tool failed on $dst"; fi
+    if [ ${#args[@]} -gt 0 ]; then err=$(install_name_tool "${args[@]}" "$dst" 2>&1) || die "install_name_tool failed on $dst: $err"; fi
     while IFS= read -r rp; do
         [ -n "$rp" ] || continue
-        install_name_tool -delete_rpath "$rp" "$dst" 2>/dev/null || die "cannot remove the rpath $rp from $dst"
+        err=$(install_name_tool -delete_rpath "$rp" "$dst" 2>&1) || die "cannot remove the rpath $rp from $dst: $err"
     done <<EOF
 $(rpaths_of "$orig")
 EOF
-    install_name_tool -add_rpath "$newrpath" "$dst" 2>/dev/null || die "cannot add the rpath $newrpath to $dst"
+    err=$(install_name_tool -add_rpath "$newrpath" "$dst" 2>&1) || die "cannot add the rpath $newrpath to $dst: $err"
 }
 
 for f in "${ROOTS[@]}"; do
@@ -174,37 +208,23 @@ done
 
 # Sign inside-out: every dylib, then every framework folder. The caller signs the executables (and the app) last.
 if [ -n "$IDENT" ]; then
+    err=""
     sign=(codesign --force --sign "$IDENT")
     [ -z "$KEYCHAIN" ] || sign+=(--keychain "$KEYCHAIN")
     done_fw=""
     for ((i = 0; i < ${#SRC[@]}; i++)); do
         [ -z "${FWROOT[$i]}" ] || continue
-        "${sign[@]}" "$DEST/${REL[$i]}" 2>/dev/null || die "cannot sign $DEST/${REL[$i]}"
+        err=$("${sign[@]}" "$DEST/${REL[$i]}" 2>&1) || die "cannot sign $DEST/${REL[$i]}: $err"
     done
     for ((i = 0; i < ${#SRC[@]}; i++)); do
         [ -n "${FWROOT[$i]}" ] || continue
         fwname=$(basename "${FWROOT[$i]}")
         case " $done_fw " in *" $fwname "*) continue ;; esac
-        "${sign[@]}" "$DEST/$fwname" 2>/dev/null || die "cannot sign $DEST/$fwname"
+        err=$("${sign[@]}" "$DEST/$fwname" 2>&1) || die "cannot sign $DEST/$fwname: $err"
         done_fw="$done_fw $fwname"
     done
 fi
 
-# Prove the result: nothing but system libraries and @rpath names is left in the roots and in the bundled files.
-bad=0
-check_file() {
-    local ref rp
-    while IFS= read -r ref; do
-        case "$ref" in ""|/usr/lib/*|/System/*|@rpath/*) ;; *) echo "farside-bundle: $1 still names $ref" >&2; bad=1 ;; esac
-    done <<EOF
-$(refs_of "$1")
-EOF
-    while IFS= read -r rp; do
-        case "$rp" in ""|@loader_path*|@executable_path*) ;; *) echo "farside-bundle: $1 still has the rpath $rp" >&2; bad=1 ;; esac
-    done <<EOF
-$(rpaths_of "$1")
-EOF
-}
 for f in "${ROOTS[@]}"; do check_file "$f"; done
 for ((i = 0; i < ${#SRC[@]}; i++)); do check_file "$DEST/${REL[$i]}"; done
 [ "$bad" = 0 ] || die "the result is not self-contained"

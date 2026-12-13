@@ -51,14 +51,15 @@ enum class FinishReason {
     PermissionMissing, ///< macOS has not allowed screen recording or accessibility
     CaptureFatal, ///< screen capture failed for good
     EncoderFailed, ///< the video encoder would not open or kept failing
-    ConsoleGate, ///< the login-window gate or watch ended it (a user owns the console, no displays)
-    LastReason = ConsoleGate,
+    ConsoleGate, ///< the login-window gate or watch ended it (a user owns the console)
+    NoDisplays, ///< the login-window worker saw no display at capture time: it waits in the process and tries again (never an exit)
+    LastReason = NoDisplays,
 };
 
-/** L5: true only for a broker refusal. Permission, capture and encoder failures wait out launchd's throttle as before. */
+/** L5: true for a broker refusal, and for "no display yet" (the login-window worker waits for one). Permission, capture and encoder failures wait out launchd's throttle as before. */
 inline bool retryAfterFinish(FinishReason reason)
 {
-    return reason == FinishReason::BrokerRefused;
+    return reason == FinishReason::BrokerRefused || reason == FinishReason::NoDisplays;
 }
 
 /** How long to wait before the \a refusals-th try after a refusal: 1 s, 2 s, then 5 s steady. */

@@ -107,7 +107,7 @@ find_program(BASH_EXECUTABLE bash)
 if(BASH_EXECUTABLE)
     # The services script test also runs here: plutil lints the three rendered plists for real.
     add_test(NAME MacServicesScriptTest COMMAND ${BASH_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/MacServicesScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh)
+        ${CMAKE_CURRENT_SOURCE_DIR}/MacServicesScriptTest.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh ${CMAKE_SOURCE_DIR}/scripts/mac/farside-bundle.sh)
     set_tests_properties(MacServicesScriptTest PROPERTIES TIMEOUT 60)
     add_test(NAME MacBundleSelfContainedTest COMMAND ${BASH_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/MacBundleSelfContainedTest.sh $<TARGET_FILE_DIR:farside-console-host> ${CMAKE_SOURCE_DIR}/scripts/mac/farside-services.sh)
