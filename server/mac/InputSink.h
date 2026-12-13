@@ -16,5 +16,7 @@ public:
     virtual void inject(const ConsoleWorkerWire::Input &input, const QPointF &position) = 0;
     /** Release every key and button still down. */
     virtual void releaseAll() = 0;
+    /** The worker is done with input (it ended, or the login window left the console): end the input path and everything it started. Safe twice; later input is dropped. */
+    virtual void close() {}
 };
 }

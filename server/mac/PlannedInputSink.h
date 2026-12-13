@@ -32,6 +32,8 @@ public:
     void inject(const ConsoleWorkerWire::Input &input, const QPointF &position) override;
     /** Posts the pending move, then releases every button and key still down. */
     void releaseAll() override;
+    /** Destroys the poster (the login-window poster stops its helper in its destructor). Later input is dropped. */
+    void close() override;
 
     static constexpr qint64 RefusalLogIntervalMs = 2000;
 

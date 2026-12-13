@@ -13,6 +13,11 @@ namespace
 class MacInputEnvironment final : public InputEnvironment
 {
 public:
+    explicit MacInputEnvironment(bool passwordEntry)
+        : m_passwordEntry(passwordEntry)
+    {
+    }
+
     // Main thread only: the Text Input Sources calls belong on the main thread; the worker's input arrives on its main thread (the socket's
     // slot), as the spike's unlock probe did explicitly with dispatch_sync.
     InputContext context() const override
@@ -21,6 +26,7 @@ public:
         NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
         id lockedValue = session[@"CGSSessionScreenIsLocked"];
         result.locked = lockedFromSessionValue(session != nil, lockedValue != nil, [lockedValue boolValue]); // no session: locked
+        if (m_passwordEntry) result.locked = true; // the login window: a password is typed
         result.usLayout = false; // an unknown layout counts as not U.S.: the safe answer at the lock screen
         if (TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource()) {
             NSString *identifier = (__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyInputSourceID);
@@ -31,11 +37,14 @@ public:
     }
 
     bool secureInputEnabled() const override { return IsSecureEventInputEnabled(); }
+
+private:
+    bool m_passwordEntry;
 };
 }
 
-std::shared_ptr<const InputEnvironment> makeMacInputEnvironment()
+std::shared_ptr<const InputEnvironment> makeMacInputEnvironment(bool passwordEntry)
 {
-    return std::make_shared<MacInputEnvironment>();
+    return std::make_shared<MacInputEnvironment>(passwordEntry);
 }
 }

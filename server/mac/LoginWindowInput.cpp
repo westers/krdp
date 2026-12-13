@@ -221,6 +221,11 @@ std::unique_ptr<EventPoster> makeLoginWindowIohidPoster()
     return std::make_unique<LoginWindowInputPoster>(std::move(deps));
 }
 
+bool loginWindowOnConsole()
+{
+    return loginWindowStillOnConsole(readConsoleView());
+}
+
 bool wantsLoginWindowInputHelper(int argc, char **argv)
 {
     return argc == 3 && std::strcmp(argv[1], "--login-window-input-helper") == 0;

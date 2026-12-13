@@ -19,6 +19,10 @@ inline bool lockedFromSessionValue(bool dictionaryPresent, bool keyPresent, bool
     return keyPresent && keyValue;
 }
 
-/** The real environment: session lock state, current keyboard layout and secure-input state of this Mac. Main thread only. */
-std::shared_ptr<const InputEnvironment> makeMacInputEnvironment();
+/**
+ * The real environment: session lock state, current keyboard layout and secure-input state of this Mac. Main thread only.
+ * \a passwordEntry (the login window): the context always reports locked, so the non-U.S. layout refusal and the no-Unicode-text rule
+ * apply as on the lock screen.
+ */
+std::shared_ptr<const InputEnvironment> makeMacInputEnvironment(bool passwordEntry = false);
 }

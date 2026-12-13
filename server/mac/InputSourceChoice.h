@@ -24,6 +24,22 @@ inline bool guardsRealScreen(const QString &sourceName)
     return usesRealInput(sourceName);
 }
 
+/** Which console a worker serves: the signed-in user's desktop or the login window (the root LoginWindow agent). */
+enum class SeatMode { User, LoginWindow };
+
+inline std::optional<SeatMode> parseSeat(const QString &value)
+{
+    if (value == QLatin1String("user")) return SeatMode::User;
+    if (value == QLatin1String("login-window")) return SeatMode::LoginWindow;
+    return std::nullopt;
+}
+
+/** The lock half of the guard: never at the login window, where a disconnect must not send Ctrl-Cmd-Q into a password field. */
+inline bool lockAllowed(SeatMode seat, bool lockOnDisconnect)
+{
+    return seat == SeatMode::User && lockOnDisconnect;
+}
+
 /** The value of --lock-on-disconnect: true for "on", false for "off", nothing for anything else (the worker then exits 2). */
 inline std::optional<bool> parseLockOnDisconnect(const QString &value)
 {

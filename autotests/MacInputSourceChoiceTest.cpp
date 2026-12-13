@@ -27,6 +27,25 @@ private Q_SLOTS:
         }
     }
 
+    void theSeatIsUserOrLoginWindow()
+    {
+        using KRdp::SeatMode;
+        QCOMPARE(KRdp::parseSeat(QStringLiteral("user")), std::optional<SeatMode>(SeatMode::User));
+        QCOMPARE(KRdp::parseSeat(QStringLiteral("login-window")), std::optional<SeatMode>(SeatMode::LoginWindow));
+        QVERIFY(!KRdp::parseSeat(QStringLiteral("loginwindow")));
+        QVERIFY(!KRdp::parseSeat(QStringLiteral("User")));
+        QVERIFY(!KRdp::parseSeat(QString()));
+    }
+
+    void nothingIsLockedAtTheLoginWindow()
+    {
+        using KRdp::SeatMode;
+        QVERIFY(KRdp::lockAllowed(SeatMode::User, true));
+        QVERIFY(!KRdp::lockAllowed(SeatMode::User, false));
+        QVERIFY(!KRdp::lockAllowed(SeatMode::LoginWindow, true)); // whatever --lock-on-disconnect says
+        QVERIFY(!KRdp::lockAllowed(SeatMode::LoginWindow, false));
+    }
+
     void onlyCaptureWakesAndLocksThisMac()
     {
         QVERIFY(KRdp::guardsRealScreen(QStringLiteral("capture")));

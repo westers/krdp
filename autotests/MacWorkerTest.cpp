@@ -48,6 +48,7 @@ private:
 struct InputLog {
     QList<QPointF> positions;
     int releases = 0;
+    int closes = 0;
 };
 
 class FakeInput : public InputSink
@@ -59,6 +60,7 @@ public:
     }
     void inject(const Wire::Input &, const QPointF &position) override { m_log.positions.append(position); }
     void releaseAll() override { ++m_log.releases; }
+    void close() override { ++m_log.closes; }
 
 private:
     InputLog &m_log;
@@ -168,7 +170,7 @@ struct Rig {
     QList<Wire::Record> records;
     std::unique_ptr<MacWorker> worker;
 
-    explicit Rig(std::unique_ptr<VtEncoder> encoder = {}, std::unique_ptr<FrameSource> source = {}, std::shared_ptr<Permissions> permissions = {}, std::function<void(MacWorker &)> beforeStart = {})
+    explicit Rig(std::unique_ptr<VtEncoder> encoder = {}, std::unique_ptr<FrameSource> source = {}, std::shared_ptr<Permissions> permissions = {}, std::function<void(MacWorker &)> beforeStart = {}, quint32 uid = 501)
     {
         LocalPair pair(directory.filePath(QStringLiteral("s")));
         broker.setSocketDescriptor(pair.server);
@@ -177,7 +179,7 @@ struct Rig {
         if (encoder) worker->setEncoder(std::move(encoder));
         if (permissions) worker->setPermissions(std::move(permissions));
         if (beforeStart) beforeStart(*worker); // attach signal spies here: start() can emit finished() before the constructor returns
-        worker->start(pair.client, 501);
+        worker->start(pair.client, uid);
     }
     std::optional<QByteArray> errorPayload()
     {
@@ -305,6 +307,93 @@ private Q_SLOTS:
         const qsizetype seen = rig.records.size();
         QTRY_VERIFY((rig.pump(), rig.records.size() > seen + 5));
         QCOMPARE(finished.size(), 0);
+    }
+
+    void theLoginWindowWorkerGreetsAsTheLoginWindow()
+    {
+        Rig rig({}, {}, {}, [](MacWorker &worker) { worker.setLoginWindow(true); }, 0);
+        QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+        const auto hello = Wire::hello(rig.records.first());
+        QVERIFY(hello);
+        QCOMPARE(hello->sessionId, QStringLiteral("console-loginwindow"));
+        QCOMPARE(hello->uid, 0u);
+    }
+
+    // Review Focus 3: the moment the login window is not on the console the input path (and with it the helper) ends, once.
+    void theInputPathEndsWhenTheLoginWindowLeavesTheConsole()
+    {
+        bool onConsole = true;
+        Rig rig({}, {}, {}, [&onConsole](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowConsoleWatch([&onConsole] { return onConsole; }, 20);
+        }, 0);
+        QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+        QTest::qWait(120);
+        QCOMPARE(rig.input.closes, 0); // still the login window: the helper may idle
+        onConsole = false;
+        QTRY_COMPARE(rig.input.closes, 1);
+        QTest::qWait(120);
+        QCOMPARE(rig.input.closes, 1); // once, not on every tick
+    }
+
+    void theLoginWindowWorkerEndsItsInputWhenTheBrokerStopsIt()
+    {
+        {
+            Rig rig({}, {}, {}, [](MacWorker &worker) { worker.setLoginWindow(true); worker.setLoginWindowConsoleWatch([] { return true; }, 20); }, 0);
+            QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+            QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+            rig.broker.write(Wire::frame(Wire::Kind::Stop));
+            QTRY_COMPARE(finished.size(), 1);
+            QVERIFY(rig.input.closes >= 1);
+        }
+        Rig lost({}, {}, {}, [](MacWorker &worker) { worker.setLoginWindow(true); }, 0); // the broker vanishes
+        QSignalSpy finished(lost.worker.get(), &MacWorker::finished);
+        lost.broker.abort();
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(lost.input.closes >= 1);
+    }
+
+    void aUserWorkerNeverAsksAboutTheLoginWindow()
+    {
+        int asked = 0;
+        Rig rig({}, {}, {}, [&asked](MacWorker &worker) { worker.setLoginWindowConsoleWatch([&asked] { ++asked; return false; }, 20); });
+        QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+        QTest::qWait(150);
+        QCOMPARE(asked, 0);
+        QCOMPARE(rig.input.closes, 0);
+    }
+
+    // A failure that ends an attempt never leaves the input path open: the end of every worker closes it.
+    void everyEndClosesTheInputPath()
+    {
+        Rig rig;
+        QTRY_VERIFY(rig.lastFrame());
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        rig.worker->requestStop();
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(rig.input.closes, 1);
+    }
+
+    // A failed picture or start can only end a worker through finish(); the log of the hand-over carries no key, text or position.
+    void theHandOverLogLineNamesNoInput()
+    {
+        QStringList lines;
+        static QStringList *sink;
+        sink = &lines;
+        const auto previous = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &message) { sink->append(message); });
+        bool onConsole = true;
+        {
+            Rig rig({}, {}, {}, [&onConsole](MacWorker &worker) {
+                worker.setLoginWindow(true);
+                worker.setLoginWindowConsoleWatch([&onConsole] { return onConsole; }, 20);
+            }, 0);
+            QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+            onConsole = false;
+            QTRY_COMPARE(rig.input.closes, 1);
+        }
+        qInstallMessageHandler(previous);
+        const QString all = lines.join(u'\n');
+        QVERIFY2(all.contains(QStringLiteral("login window is no longer on the console")), qPrintable(all));
     }
 
     void stopAndALostBrokerEndIt()

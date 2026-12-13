@@ -10,6 +10,7 @@
 
 #include <unistd.h>
 
+#include "LoginWindowSeat.h"
 #include "MacConsoleSeat.h"
 #include "MacWorkerGate.h"
 
@@ -33,6 +34,8 @@ MacWorker::MacWorker(std::unique_ptr<FrameSource> source, std::unique_ptr<InputS
     connect(&m_heartbeat, &QTimer::timeout, this, [this] { m_outbox.heartbeat(); });
     m_permissionTimer.setInterval(PermissionRecheckMs);
     connect(&m_permissionTimer, &QTimer::timeout, this, [this] { recheckPermissions(); });
+    m_consoleWatch.setInterval(500);
+    connect(&m_consoleWatch, &QTimer::timeout, this, [this] { watchConsole(); });
     m_idleRetry.setSingleShot(true);
     m_idleRetry.setInterval(IdleRetryMs);
     connect(&m_idleRetry, &QTimer::timeout, this, [this] {
@@ -68,7 +71,9 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
     }
     if (m_guard) m_guard->recoverFromCrash(); // the last worker died during a session: lock the Mac now, whatever the permissions say
     m_clock.start();
-    m_outbox.hello({MacConsoleSeat::sessionId(uid), uid, MacWorkerGate::helloToken()});
+    const QString sessionId = m_loginWindow ? LoginWindowSeat::sessionId() : MacConsoleSeat::sessionId(uid);
+    m_outbox.hello({sessionId, uid, MacWorkerGate::helloToken()});
+    if (m_loginWindow && m_consoleCheck) m_consoleWatch.start();
     m_outbox.caps(m_caps);
     m_heartbeat.start();
     if (m_permissions) {
@@ -390,16 +395,28 @@ void MacWorker::applyDisplayPolicy(const ConsoleWorkerWire::DisplayPolicy &polic
     }
 }
 
+/** Login window only: once it is no longer on the console, input ends for good (Review Focus 3); the helper goes with it. */
+void MacWorker::watchConsole()
+{
+    if (m_finished || m_inputClosed || !m_consoleCheck || m_consoleCheck()) return;
+    m_consoleWatch.stop();
+    m_inputClosed = true;
+    qInfo() << "The login window is no longer on the console; input has ended";
+    m_input->close();
+}
+
 void MacWorker::finish(int exitCode)
 {
     if (m_finished) return;
     m_finished = true;
+    m_consoleWatch.stop();
     m_heartbeat.stop();
     m_permissionTimer.stop();
     m_idleRetry.stop();
     m_source->stop();
     m_encoder->close();
     m_input->releaseAll();
+    if (!std::exchange(m_inputClosed, true)) m_input->close(); // no input helper outlives the worker
     m_socket.disconnectFromServer();
     if (!m_guard) {
         Q_EMIT finished(exitCode);

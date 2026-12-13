@@ -20,6 +20,15 @@ private Q_SLOTS:
         QVERIFY(lockedFromSessionValue(true, true, true));
     }
 
+    // At the login window a password is typed: the context says locked whatever this process sees, so the non-U.S. layout refusal and the
+    // no-Unicode-text rule apply as on the lock screen.
+    void passwordEntryReportsLockedWhatEverTheSession()
+    {
+        const auto environment = makeMacInputEnvironment(true);
+        QVERIFY(environment);
+        QVERIFY(environment->context().locked);
+    }
+
     // The state is only read. What it is depends on the Mac and the session this runs in, so the test pins only that
     // reading twice in a row agrees and never crashes (an ssh session has no window server: the layout may be unknown).
     void readingTheStateIsStableAndNeverPrompts()

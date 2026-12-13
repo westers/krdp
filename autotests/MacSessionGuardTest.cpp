@@ -4,6 +4,7 @@
 #include <QTest>
 
 #include "MacSessionFakes.h"
+#include "NullSessionMarker.h"
 #include "SessionGuard.h"
 
 using namespace KRdp;
@@ -227,6 +228,27 @@ private Q_SLOTS:
         QCOMPARE(locked.size(), 0);
         QVERIFY(!rig.marker->content.has_value());
         QVERIFY(!rig.guard->sessionOpen());
+    }
+
+    // The login-window worker: lock switched off by lockAllowed(), no marker file. A disconnect wakes and holds, then releases, and never locks.
+    void theLoginWindowGuardNeverLocksAndKeepsNoMarker()
+    {
+        auto power = std::make_shared<FakePower>();
+        auto session = std::make_shared<FakeSession>();
+        SessionGuard::Options options = fast();
+        options.lockOnDisconnect = false;
+        auto marker = std::make_unique<NullSessionMarker>();
+        const NullSessionMarker &markerView = *marker;
+        SessionGuard guard(power, session, std::move(marker), options);
+        QSignalSpy locked(&guard, &SessionGuard::locked);
+        guard.setViewerPolicy(true, true);
+        QVERIFY(!markerView.read().has_value()); // nothing written, nothing to read back
+        guard.setViewerPolicy(false, false);
+        QTest::qWait(1200);
+        QCOMPARE(session->requests, 0);
+        QCOMPARE(locked.size(), 0);
+        QCOMPARE(power->calls, (QStringList{u"wake"_s, u"hold"_s, u"release"_s}));
+        QVERIFY(!markerView.read().has_value());
     }
 
     void aFailedMarkerWriteDoesNotStopTheSession()

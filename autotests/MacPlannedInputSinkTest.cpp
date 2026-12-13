@@ -27,6 +27,23 @@ private:
     QList<PlannedEvent> &m_log;
 };
 
+/** Says when it is destroyed: the real login-window poster stops its helper in its destructor. */
+class MortalPoster final : public EventPoster
+{
+public:
+    MortalPoster(QList<PlannedEvent> &log, bool &destroyed)
+        : m_log(log)
+        , m_destroyed(destroyed)
+    {
+    }
+    ~MortalPoster() override { m_destroyed = true; }
+    void post(const PlannedEvent &event) override { m_log.append(event); }
+
+private:
+    QList<PlannedEvent> &m_log;
+    bool &m_destroyed;
+};
+
 class FakeEnvironment final : public InputEnvironment
 {
 public:
@@ -100,6 +117,35 @@ class MacPlannedInputSinkTest : public QObject
 {
     Q_OBJECT
 private Q_SLOTS:
+    // Review Focus 3: close() ends the poster (and with it a login-window input helper); nothing is posted afterwards, nothing crashes.
+    void closeDestroysThePosterAndLaterInputIsDropped()
+    {
+        QList<PlannedEvent> log;
+        bool destroyed = false;
+        auto environment = std::make_shared<FakeEnvironment>();
+        PlannedInputSink sink(std::make_unique<MortalPoster>(log, destroyed), environment);
+        Wire::Input input;
+        input.type = Wire::Input::Type::Key;
+        input.eventType = QEvent::KeyPress;
+        input.nativeScanCode = 46;
+        sink.inject(input, QPointF());
+        const qsizetype posted = log.size();
+        QVERIFY(posted > 0);
+        QVERIFY(!destroyed);
+        sink.close();
+        QVERIFY(destroyed);
+        sink.close(); // twice is safe
+        input.eventType = QEvent::KeyRelease;
+        sink.inject(input, QPointF());
+        Wire::Input move;
+        move.type = Wire::Input::Type::Mouse;
+        move.eventType = QEvent::MouseMove;
+        sink.inject(move, QPointF(10, 10));
+        sink.releaseAll();
+        QTest::qWait(20); // a queued pointer move flushes into nothing
+        QCOMPARE(log.size(), posted);
+    }
+
     void keysArePostedInOrderWithTheModifierFlags()
     {
         Rig rig;

@@ -18,6 +18,9 @@ namespace KRdp
  */
 std::unique_ptr<EventPoster> makeLoginWindowIohidPoster();
 
+/** One fresh read of both console signals: true only while the login window is on the console (the worker's hand-over check). No window-server call. */
+bool loginWindowOnConsole();
+
 /** argv is `<self> --login-window-input-helper <fd>`. */
 bool wantsLoginWindowInputHelper(int argc, char **argv);
 /** The helper's whole life; returns its exit code (LoginWindowInput::HelperExit). Calls no window-server API. */

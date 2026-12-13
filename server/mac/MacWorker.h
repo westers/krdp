@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -57,6 +58,20 @@ public:
      */
     void setSessionGuard(std::shared_ptr<SessionGuard> guard) { m_guard = std::move(guard); }
 
+    /** The login window's worker: the Hello carries LoginWindowSeat::sessionId() and uid 0. Before start(). */
+    void setLoginWindow(bool loginWindow) { m_loginWindow = loginWindow; }
+
+    /**
+     * Login-window worker only: \a stillOnConsole is asked every \a intervalMs (the real one reads both console signals). The first time it
+     * says no, the input path is closed (the idle input helper must not outlive the login window). The worker itself ends when the broker stops it.
+     * Before start().
+     */
+    void setLoginWindowConsoleWatch(std::function<bool()> stillOnConsole, int intervalMs = 500)
+    {
+        m_consoleCheck = std::move(stillOnConsole);
+        m_consoleWatch.setInterval(intervalMs);
+    }
+
     /** After a DisplayPolicy was seen and nobody watches, a capture that gave up is tried again after this long instead of ending the worker (Ruling R6). */
     static constexpr int IdleRetryMs = 2000;
     /** Tests only: a shorter or longer retry interval. */
@@ -95,6 +110,7 @@ private:
     /** Asks the source for a picture on the next turn of the event loop (never from inside capture()). */
     void requestPicture();
     void finish(int exitCode);
+    void watchConsole();
     void pictureLost(const char *what);
 
     std::unique_ptr<FrameSource> m_source;
@@ -127,6 +143,10 @@ private:
     bool m_startedIdle = false; // the capture start in progress began while nobody watched (an idle retry)
     bool m_viewerRetryUsed = false; // the one immediate retry for a viewer who arrived during an idle start is spent
     bool m_idleLogged = false; // the one log line of this idle period was written
+    QTimer m_consoleWatch; // login window only
+    std::function<bool()> m_consoleCheck;
+    bool m_loginWindow = false;
+    bool m_inputClosed = false;
     bool m_started = false;
     bool m_pointerRefusalLogged = false;
     bool m_finished = false;

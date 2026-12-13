@@ -5,6 +5,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QSocketNotifier>
 #include <QTextStream>
 #include <QTimer>
@@ -20,6 +21,7 @@
 
 #include "BrokerLink.h"
 #include "CGEventPoster.h"
+#include "ConsoleSessionUid.h"
 #include "EncoderSupport.h"
 #include "InputSourceChoice.h"
 #include "LoginWindowInput.h"
@@ -30,6 +32,7 @@
 #include "PlannedInputSink.h"
 #include "FileSessionMarker.h"
 #include "MacSystem.h"
+#include "NullSessionMarker.h"
 #include "SessionGuard.h"
 #include "ScreenCaptureKitSource.h"
 #include "TestPatternSource.h"
@@ -91,6 +94,8 @@ int main(int argc, char **argv)
     }
     // The login-window input helper is a child of this binary: it does nothing else and touches no window-server API.
     if (KRdp::wantsLoginWindowInputHelper(argc, argv)) return KRdp::runLoginWindowInputHelper(argc, argv);
+    // A root worker (the login window's) must not run JIT-compiled regular expressions: set before Qt reads it.
+    if (::geteuid() == 0) qputenv("QT_ENABLE_REGEXP_JIT", "0");
     // The worker's memory holds the screen: no core files.
     ::signal(SIGPIPE, SIG_IGN); // a vanished broker is a write error, not a signal death
     const rlimit noCore{0, 0};
@@ -114,6 +119,9 @@ int main(int argc, char **argv)
     const QCommandLineOption grantOption(QStringLiteral("request-permissions"),
                                          QStringLiteral("Ask macOS for the first missing permission, print the state and exit."));
     parser.addOption(grantOption);
+    const QCommandLineOption seatOption(QStringLiteral("seat"), QStringLiteral("Which console this worker serves: user or login-window."),
+                                        QStringLiteral("name"), QStringLiteral("user"));
+    parser.addOption(seatOption);
     parser.process(application);
 
     if (parser.isSet(grantOption)) return grantRun(); // before the encoder probe and before any worker exists
@@ -129,6 +137,16 @@ int main(int argc, char **argv)
         qCritical().noquote() << "Unknown --lock-on-disconnect" << lockValue << "(on or off)";
         return 2;
     }
+    const auto seat = KRdp::parseSeat(parser.value(seatOption));
+    if (!seat) {
+        qCritical().noquote() << "Unknown --seat" << parser.value(seatOption) << "(user or login-window)";
+        return 2;
+    }
+    const bool loginWindow = *seat == KRdp::SeatMode::LoginWindow;
+    if (loginWindow && ::geteuid() != 0) {
+        qCritical("--seat login-window needs a root worker (the LoginWindow LaunchAgent)");
+        return 2;
+    }
     const bool useCapture = sourceName == QLatin1String("capture");
     const bool realInput = KRdp::usesRealInput(sourceName); // only capture ever posts input
 
@@ -142,12 +160,31 @@ int main(int argc, char **argv)
         return std::make_unique<KRdp::TestPatternSource>();
     };
     // Real input only with real capture: a test-pattern worker (the tests, old scripts) never moves this Mac's pointer.
-    const auto makeInput = [realInput]() -> std::unique_ptr<KRdp::InputSink> {
+    const auto makeInput = [realInput, loginWindow]() -> std::unique_ptr<KRdp::InputSink> {
         if (!realInput) return std::make_unique<LoggingInput>();
+        if (loginWindow) {
+            qInfo() << "Input: events are posted to the login window through IOHIDPostEvent from a helper";
+            return std::make_unique<KRdp::PlannedInputSink>(KRdp::makeLoginWindowIohidPoster(), KRdp::makeMacInputEnvironment(true));
+        }
         qInfo() << "Input: events are posted to this Mac through CGEvent";
         return std::make_unique<KRdp::PlannedInputSink>(KRdp::makeCGEventPoster(), KRdp::makeMacInputEnvironment());
     };
+    // The login window's worker makes no window-server call until the login window is on the console, and then waits a little more (R3a).
+    bool consoleReady = !loginWindow;
+    bool waitingLogged = false;
+    QElapsedTimer settle;
+    constexpr qint64 LoginWindowSettleMs = 3000;
     const auto attempt = [&] {
+        if (!consoleReady) {
+            if (!KRdp::consoleSessionPresent()) {
+                if (!std::exchange(waitingLogged, true)) qInfo() << "Waiting for the login window to be on the console";
+                return;
+            }
+            if (!settle.isValid()) settle.start();
+            if (settle.elapsed() < LoginWindowSettleMs) return;
+            consoleReady = true;
+            qInfo() << "The login window is on the console";
+        }
         QString error;
         const int fd = KRdp::BrokerLink::connectToBroker(parser.value(directoryOption), 0, &error);
         if (fd < 0) {
@@ -159,14 +196,16 @@ int main(int argc, char **argv)
         worker = std::make_unique<KRdp::MacWorker>(makeSource(), makeInput(),
                                                    KRdp::ConsoleWorkerWire::EncoderCaps{probe.encoders, false, probe.renderNode});
         worker->setPermissions(std::shared_ptr<KRdp::Permissions>(KRdp::Permissions::system().release()));
+        worker->setLoginWindow(loginWindow);
+        if (loginWindow && realInput) worker->setLoginWindowConsoleWatch([] { return KRdp::loginWindowOnConsole(); }, 500);
         if (KRdp::guardsRealScreen(sourceName)) { // only the worker with the real screen wakes or locks this Mac
             KRdp::SessionGuard::Options options;
-            options.lockOnDisconnect = *lockOnDisconnect;
-            worker->setSessionGuard(std::make_shared<KRdp::SessionGuard>(
-                KRdp::makeMacDisplayPower(), KRdp::makeMacScreenSession(),
-                std::make_unique<KRdp::FileSessionMarker>(QDir::homePath() + QStringLiteral("/Library/Application Support/Farside/session-open")),
-                options));
-            qInfo().noquote() << "Wake and lock: lock on disconnect is" << lockValue;
+            options.lockOnDisconnect = KRdp::lockAllowed(*seat, *lockOnDisconnect);
+            std::unique_ptr<KRdp::SessionMarker> marker;
+            if (loginWindow) marker = std::make_unique<KRdp::NullSessionMarker>(); // no home folder, no marker, no recovery lock
+            else marker = std::make_unique<KRdp::FileSessionMarker>(QDir::homePath() + QStringLiteral("/Library/Application Support/Farside/session-open"));
+            worker->setSessionGuard(std::make_shared<KRdp::SessionGuard>(KRdp::makeMacDisplayPower(), KRdp::makeMacScreenSession(), std::move(marker), options));
+            qInfo().noquote() << "Wake and lock: lock on disconnect is" << (loginWindow ? QStringLiteral("off (login window: never)") : lockValue);
         }
         QObject::connect(worker.get(), &KRdp::MacWorker::finished, &application, [&application](int code) {
             // A pause before launchd restarts us, so a refusing broker is not hammered.

@@ -70,7 +70,7 @@ void PlannedInputSink::inject(const ConsoleWorkerWire::Input &input, const QPoin
             queueMove(event);
         } else {
             flushMove(); // whatever comes next must not overtake the move before it
-            m_poster->post(event);
+            if (m_poster) m_poster->post(event);
         }
     }
 }
@@ -100,13 +100,21 @@ void PlannedInputSink::flushMove()
 {
     if (!m_pendingMove) return;
     const PlannedEvent move = *std::exchange(m_pendingMove, std::nullopt);
-    m_poster->post(move);
+    if (m_poster) m_poster->post(move);
 }
 
 void PlannedInputSink::releaseAll()
 {
     flushMove();
-    for (const PlannedEvent &event : m_planner.releaseAll()) m_poster->post(event);
+    for (const PlannedEvent &event : m_planner.releaseAll()) {
+        if (m_poster) m_poster->post(event);
+    }
+}
+
+void PlannedInputSink::close()
+{
+    m_pendingMove.reset();
+    m_poster.reset(); // an idle login-window helper must not outlive the login window
 }
 
 void PlannedInputSink::noteRefusal(Refusal refusal, qint64 now)
