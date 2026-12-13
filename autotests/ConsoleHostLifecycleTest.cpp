@@ -1056,33 +1056,43 @@ private Q_SLOTS:
 
     void aHandOverThatNeverCompletesRefusesTheClientWithAClearMessage()
     {
-        QTemporaryDir runtime;
-        Server server;
-        FakeLauncher launcher;
-        ConsoleHostController host(&server, launcher.functions(), runtime.path());
-        host.setOwnerOnly(true);
-        host.setLoginWindowUids([] { return QSet<quint32>{Me}; });
-        host.setWorkerReadyLimit(60);
-        host.setHandOverReadyLimit(400);
-        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
-        QList<quint32> refused;
-        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
-        QList<QJsonObject> sent;
-        host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
-        host.m_controlChannelOf = [](RdpConnection *) { return true; };
-        host.setSeatSessions({loginWindowSession()});
-        RdpConnection client(&server, -1);
-        host.addClient(&client);
-        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
-        host.apply(host.m_handoff.workerReady(launcher.launches.last().target));
-        host.workerExited(launcher.launches.last().socket);
-        host.setSeatSessions({user(QStringLiteral("console-501"), Me)});
-        QTest::qWait(200);
-        QVERIFY(refused.isEmpty()); // inside the hand-over limit
-        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 2000);
-        const QJsonObject end = sessionEndOf(sent);
-        QCOMPARE(end.value(QStringLiteral("reason")).toString(), QStringLiteral("unavailable"));
-        QVERIFY(end.value(QStringLiteral("message")).toString().contains(QStringLiteral("hand")));
+        for (const bool seatFirst : {false, true}) {
+            QTemporaryDir runtime;
+            Server server;
+            FakeLauncher launcher;
+            ConsoleHostController host(&server, launcher.functions(), runtime.path());
+            host.setOwnerOnly(true);
+            host.setLoginWindowUids([] { return QSet<quint32>{Me}; });
+            host.setWorkerReadyLimit(60);
+            host.setHandOverReadyLimit(1500);
+            host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+            QList<quint32> refused;
+            host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+            QList<QJsonObject> sent;
+            host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+            host.m_controlChannelOf = [](RdpConnection *) { return true; };
+            host.setSeatSessions({loginWindowSession()});
+            RdpConnection client(&server, -1);
+            host.addClient(&client);
+            Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+            host.apply(host.m_handoff.workerReady(launcher.launches.last().target));
+            if (seatFirst) {
+                host.setSeatSessions({user(QStringLiteral("console-501"), Me)});
+                host.workerExited(launcher.launches.last().socket);
+            } else {
+                host.workerExited(launcher.launches.last().socket);
+                host.setSeatSessions({user(QStringLiteral("console-501"), Me)});
+            }
+            QTest::qWait(300); // five times the ordinary limit
+            QVERIFY(refused.isEmpty()); // inside the hand-over limit
+            QVERIFY(!host.m_inputEnabled);
+            QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 5000);
+            QVERIFY(!host.m_inputEnabled);
+            const QJsonObject end = sessionEndOf(sent);
+            QCOMPARE(end.value(QStringLiteral("reason")).toString(), QStringLiteral("unavailable"));
+            QCOMPARE(end.value(QStringLiteral("message")).toString(),
+                     QStringLiteral("the computer did not hand its screen over in time after the sign-in or logout; connect again"));
+        }
     }
 
     // Review Focus 4: a user seat that never changed hands keeps the ordinary limit, whatever the hand-over limit is.
@@ -1174,6 +1184,148 @@ private Q_SLOTS:
         QTRY_COMPARE(refused.size(), 1);
         QCOMPARE(refused.first(), quint32(ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES));
         QVERIFY(!host.m_control.admitted(clientId));
+    }
+
+    // Review Focus 4: the user's worker reports ready before the old login-window worker has gone: it is not served, two workers never run.
+    void aUserWorkerThatIsReadyBeforeTheOldOneHasGoneIsNotServedYet()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setOwnerOnly(true);
+        host.setLoginWindowUids([] { return QSet<quint32>{Me}; });
+        host.setWorkerReadyLimit(60);
+        host.setHandOverReadyLimit(1500);
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({loginWindowSession()});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        const auto clientId = host.m_clients.back()->id;
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        const auto loginWindow = launcher.launches.last().target;
+        host.apply(host.m_handoff.workerReady(loginWindow));
+        host.setSeatSessions({user(QStringLiteral("console-501"), Me)});
+        QVERIFY(host.m_handoff.draining());
+        ConsoleHandoff::Target userTarget = host.m_handoff.wantedTarget();
+        QCOMPARE(userTarget.kind, ConsoleHandoff::Target::Kind::User);
+        host.apply(host.m_handoff.workerReady(userTarget)); // too early: the old worker is still there
+        QVERIFY(!host.m_inputEnabled);
+        QCOMPARE(launcher.launches.size(), 1);
+        QVERIFY(!host.m_handoff.activeTarget().valid()); // nothing serves while the old worker drains
+        host.workerExited(launcher.launches.last().socket);
+        QCOMPARE(launcher.launches.size(), 2);
+        QCOMPARE(launcher.launches.last().target.kind, ConsoleHandoff::Target::Kind::User);
+        host.apply(host.m_handoff.workerReady(launcher.launches.last().target));
+        QVERIFY(host.m_inputEnabled);
+        QCOMPARE(host.m_handoff.activeTarget().kind, ConsoleHandoff::Target::Kind::User);
+        QVERIFY(host.m_control.admitted(clientId));
+        QTest::qWait(300);
+        QVERIFY(refused.isEmpty());
+    }
+
+    // The brief's logout case: an account that is not on the allow-list is refused at the seat change to the login window.
+    void aLogoutRefusesAnAccountThatIsNotOnTheAllowList()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setOwnerOnly(true);
+        host.setLoginWindowUids([] { return QSet<quint32>{}; });
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({user(QStringLiteral("console-501"), Me)});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        const auto clientId = host.m_clients.back()->id;
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        QVERIFY(host.m_control.admitted(clientId));
+        host.apply(host.m_handoff.workerReady(launcher.launches.last().target));
+        host.setSeatSessions({loginWindowSession()});
+        QTRY_COMPARE(refused.size(), 1);
+        QCOMPARE(refused.first(), quint32(ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES));
+        QVERIFY(!host.m_control.admitted(clientId));
+    }
+
+    // A hand-over that was abandoned must not leave the long limit and the hand-over text for the next client.
+    void aLeftHandOverDoesNotLeakIntoALaterClientAtAPlainFailingSeat()
+    {
+        for (const bool clientLeaves : {true, false}) {
+            QTemporaryDir runtime;
+            Server server;
+            FakeLauncher launcher;
+            ConsoleHostController host(&server, launcher.functions(), runtime.path());
+            host.setOwnerOnly(true);
+            host.setLoginWindowUids([] { return QSet<quint32>{Me}; });
+            host.setWorkerReadyLimit(60);
+            host.setHandOverReadyLimit(5000);
+            host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+            QList<quint32> refused;
+            host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+            QList<QJsonObject> sent;
+            host.m_recordSent = [&sent](RdpConnection *, const QJsonObject &record) { sent.append(record); };
+            host.m_controlChannelOf = [](RdpConnection *) { return true; };
+            host.setSeatSessions({loginWindowSession()});
+            RdpConnection first(&server, -1);
+            host.addClient(&first);
+            Q_EMIT first.stateChanged(RdpConnection::State::Streaming);
+            host.apply(host.m_handoff.workerReady(launcher.launches.last().target));
+            host.workerExited(launcher.launches.last().socket);
+            host.setSeatSessions({user(QStringLiteral("console-501"), Me)});
+            QVERIFY(host.m_handOver);
+            if (clientLeaves) {
+                Q_EMIT first.stateChanged(RdpConnection::State::Closed);
+                QVERIFY(host.m_clients.empty());
+            } else {
+                host.m_readyDeadline.setInterval(0);
+                host.workerReadyDeadlineElapsed(); // the limit fires
+                QTRY_COMPARE(refused.size(), 1);
+            }
+            QVERIFY(!host.m_handOver);
+            sent.clear();
+            const int before = refused.size();
+            RdpConnection second(&server, -1);
+            host.addClient(&second);
+            Q_EMIT second.stateChanged(RdpConnection::State::Streaming);
+            QTRY_COMPARE_WITH_TIMEOUT(refused.size(), before + 1, 2000); // the plain 60 ms limit, not 5 s
+            QCOMPARE(sessionEndOf(sent).value(QStringLiteral("message")).toString(),
+                     QStringLiteral("the screen of this computer cannot be captured right now"));
+        }
+    }
+
+    // One deadline per hand-over: a seat that flaps cannot push the refusal out.
+    void aFlappingSeatDoesNotExtendTheHandOverWait()
+    {
+        QTemporaryDir runtime;
+        Server server;
+        FakeLauncher launcher;
+        ConsoleHostController host(&server, launcher.functions(), runtime.path());
+        host.setOwnerOnly(true);
+        host.setLoginWindowUids([] { return QSet<quint32>{Me}; });
+        host.setWorkerReadyLimit(60);
+        host.setHandOverReadyLimit(1500);
+        host.setUidResolver([](RdpConnection *) -> std::optional<quint32> { return Me; });
+        QList<quint32> refused;
+        host.setRefuse([&refused](RdpConnection *, quint32 errorInfo) { refused.append(errorInfo); });
+        host.setSeatSessions({loginWindowSession()});
+        RdpConnection client(&server, -1);
+        host.addClient(&client);
+        Q_EMIT client.stateChanged(RdpConnection::State::Streaming);
+        host.apply(host.m_handoff.workerReady(launcher.launches.last().target));
+        host.workerExited(launcher.launches.last().socket);
+        QElapsedTimer sinceFirstChange;
+        host.setSeatSessions({user(QStringLiteral("console-501"), Me)});
+        sinceFirstChange.start();
+        for (int i = 0; i < 6; ++i) { // flap every 400 ms: 2.4 s, well past one limit
+            QTest::qWait(400);
+            host.setSeatSessions({(i % 2) ? user(QStringLiteral("console-501"), Me) : user(QStringLiteral("console-502"), Me)});
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000);
+        QVERIFY2(sinceFirstChange.elapsed() < 2600, qPrintable(QString::number(sinceFirstChange.elapsed())));
     }
 
     void aLogoutHandsTheClientBackToTheLoginWindowIfItsAccountIsListed()

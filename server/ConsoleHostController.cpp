@@ -711,7 +711,8 @@ void ConsoleHostController::setSeatSessions(const QList<ConsoleSeat::Session> &s
     enforceAdmission();
     // A seat change with an admitted client attached is a hand-over: the client stays, and the new worker gets the long limit.
     const bool stillAdmitted = std::any_of(m_clients.cbegin(), m_clients.cend(), [this](const auto &client) { return m_control.admitted(client->id); });
-    if (stillAdmitted && ConsoleHandoff::targetFor(m_sessions) != m_handoff.wantedTarget()) {
+    // One deadline per hand-over: only the first change restarts a running wait, so a flapping seat cannot extend it.
+    if (stillAdmitted && !m_handOver && ConsoleHandoff::targetFor(m_sessions) != m_handoff.wantedTarget()) {
         m_handOver = true;
         if (m_readyDeadline.isActive()) {
             m_readyDeadline.start(readyLimitNow()); // a wait that began with the ordinary limit gets the long one
@@ -901,6 +902,7 @@ void ConsoleHostController::workerReadyDeadlineElapsed()
     if (!m_workerRefusal.isEmpty()) {
         refuseWaitingClients(m_workerRefusal, m_workerRefusalCode);
     } else if (m_handOver) {
+        m_handOver = false; // this hand-over is over; the next client at a failing seat gets the plain limit and text
         refuseWaitingClients(u"the computer did not hand its screen over in time after the sign-in or logout; connect again"_s, u"unavailable"_s);
     } else {
         refuseWaitingClients(u"the screen of this computer cannot be captured right now"_s, u"unavailable"_s);
@@ -2401,6 +2403,9 @@ void ConsoleHostController::removeClient(RdpConnection *connection, ConsoleContr
     }
     if (removed.empty()) {
         return;
+    }
+    if (std::none_of(m_clients.cbegin(), m_clients.cend(), [this](const auto &client) { return m_control.admitted(client->id); })) {
+        m_handOver = false; // nobody is waiting for the hand-over any more
     }
     for (const auto &client : removed) {
         logViewCounters(*client, "client left");
