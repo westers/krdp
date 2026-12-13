@@ -51,16 +51,49 @@ enum class FinishReason {
     PermissionMissing, ///< macOS has not allowed screen recording or accessibility
     CaptureFatal, ///< screen capture failed for good
     EncoderFailed, ///< the video encoder would not open or kept failing
-    ConsoleGate, ///< the login-window gate or watch ended it (a user owns the console)
+    ConsoleGate, ///< the login-window gate or watch ended it because a user owns the console (both signals say so)
     NoDisplays, ///< the login-window worker saw no display at capture time: it waits in the process and tries again (never an exit)
-    LastReason = NoDisplays,
+    ConsoleUnconfirmed, ///< the login-window gate could not confirm the login window at the greeting or at capture start: wait in the process
+    ConsoleUnreadable, ///< the console watch read "not the login window" twice and no user was confirmed: stop input and frames, exit 1
+    LastReason = ConsoleUnreadable,
 };
 
-/** L5: true for a broker refusal, and for "no display yet" (the login-window worker waits for one). Permission, capture and encoder failures wait out launchd's throttle as before. */
+/** L5: true for a broker refusal, for "no display yet" and for "console not confirmed yet" (the login-window worker waits). Permission, capture and encoder failures wait out launchd's throttle as before. */
 inline bool retryAfterFinish(FinishReason reason)
 {
-    return reason == FinishReason::BrokerRefused || reason == FinishReason::NoDisplays;
+    return reason == FinishReason::BrokerRefused || reason == FinishReason::NoDisplays || reason == FinishReason::ConsoleUnconfirmed;
 }
+
+/**
+ * The exit code a worker ends the process with, or nothing when it retries inside the process (retryAfterFinish). The user worker's plist
+ * restarts it always. The LoginWindow plist restarts only after a NON-ZERO exit, so there 0 means "do not come back": it is used only when
+ * a user owns the console (this launch has nothing left to do) and for SIGTERM. Every other end while the login window may still be up
+ * exits 1, so launchd starts a worker again after its throttle and the remote owner is never left without one.
+ */
+inline std::optional<int> workerExitCode(SeatMode seat, FinishReason reason)
+{
+    if (retryAfterFinish(reason)) return std::nullopt;
+    if (seat == SeatMode::User) {
+        switch (reason) {
+        case FinishReason::Requested:
+        case FinishReason::BrokerStopped:
+        case FinishReason::ConsoleGate:
+            return 0;
+        default:
+            return 1;
+        }
+    }
+    switch (reason) {
+    case FinishReason::Requested:
+    case FinishReason::ConsoleGate:
+        return 0;
+    default:
+        return 1;
+    }
+}
+
+/** How often the login-window worker re-reads the console while a client is attached: input and frames stop within about this long of the console moving to a user. */
+inline constexpr int LoginWindowWatchMs = 100;
 
 /** How long to wait before the \a refusals-th try after a refusal: 1 s, 2 s, then 5 s steady. */
 inline int refusalBackOffMs(int refusals)

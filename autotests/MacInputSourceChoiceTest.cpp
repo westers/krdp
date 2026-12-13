@@ -62,6 +62,8 @@ private Q_SLOTS:
         QTest::newRow("the encoder failed") << int(FinishReason::EncoderFailed) << false;
         QTest::newRow("the console gate or watch ended it") << int(FinishReason::ConsoleGate) << false;
         QTest::newRow("no display at capture: the worker waits") << int(FinishReason::NoDisplays) << true;
+        QTest::newRow("the login window is not confirmed: the worker waits") << int(FinishReason::ConsoleUnconfirmed) << true;
+        QTest::newRow("the watch saw no login window and no user") << int(FinishReason::ConsoleUnreadable) << false;
     }
     void aWorkerRetriesOnlyAfterABrokerRefusal()
     {
@@ -71,7 +73,66 @@ private Q_SLOTS:
     }
     void theTableCoversEveryFinishReason()
     {
-        QCOMPARE(int(KRdp::FinishReason::LastReason) + 1, 10); // the ten rows of the table above: a new reason needs a row
+        QCOMPARE(int(KRdp::FinishReason::LastReason) + 1, 12); // the twelve rows of the table above: a new reason needs a row
+    }
+
+    // B7: which exit code for which end. The LoginWindow plist restarts only after a non-zero exit, so there 0 means "do not come back".
+    void everyEndHasItsExitCodeAtTheLoginWindow_data()
+    {
+        using KRdp::FinishReason;
+        QTest::addColumn<int>("reason");
+        QTest::addColumn<int>("code"); // -1: no exit, the process retries
+        QTest::newRow("SIGTERM at sign-in") << int(FinishReason::Requested) << 0;
+        QTest::newRow("a user owns the console") << int(FinishReason::ConsoleGate) << 0;
+        QTest::newRow("the broker said stop") << int(FinishReason::BrokerStopped) << 1;
+        QTest::newRow("the broker refused") << int(FinishReason::BrokerRefused) << -1;
+        QTest::newRow("the broker went away") << int(FinishReason::BrokerLost) << 1;
+        QTest::newRow("an invalid record") << int(FinishReason::InvalidRecord) << 1;
+        QTest::newRow("a permission is missing") << int(FinishReason::PermissionMissing) << 1;
+        QTest::newRow("capture failed") << int(FinishReason::CaptureFatal) << 1;
+        QTest::newRow("the encoder failed") << int(FinishReason::EncoderFailed) << 1;
+        QTest::newRow("no display") << int(FinishReason::NoDisplays) << -1;
+        QTest::newRow("the login window is not confirmed") << int(FinishReason::ConsoleUnconfirmed) << -1;
+        QTest::newRow("unreadable twice, no user confirmed") << int(FinishReason::ConsoleUnreadable) << 1;
+    }
+    void everyEndHasItsExitCodeAtTheLoginWindow()
+    {
+        QFETCH(int, reason);
+        QFETCH(int, code);
+        const auto got = KRdp::workerExitCode(KRdp::SeatMode::LoginWindow, KRdp::FinishReason(reason));
+        QCOMPARE(got.has_value() ? *got : -1, code);
+        // Only a user on the console, or SIGTERM, may be the exit launchd does not undo.
+        if (got && *got == 0) {
+            QVERIFY(KRdp::FinishReason(reason) == KRdp::FinishReason::Requested || KRdp::FinishReason(reason) == KRdp::FinishReason::ConsoleGate);
+        }
+    }
+
+    void theUserWorkerKeepsItsExitCodes_data()
+    {
+        using KRdp::FinishReason;
+        QTest::addColumn<int>("reason");
+        QTest::addColumn<int>("code");
+        QTest::newRow("requested") << int(FinishReason::Requested) << 0;
+        QTest::newRow("the broker said stop") << int(FinishReason::BrokerStopped) << 0;
+        QTest::newRow("the broker went away") << int(FinishReason::BrokerLost) << 1;
+        QTest::newRow("invalid record") << int(FinishReason::InvalidRecord) << 1;
+        QTest::newRow("permission") << int(FinishReason::PermissionMissing) << 1;
+        QTest::newRow("capture") << int(FinishReason::CaptureFatal) << 1;
+        QTest::newRow("encoder") << int(FinishReason::EncoderFailed) << 1;
+        QTest::newRow("refused") << int(FinishReason::BrokerRefused) << -1;
+        QTest::newRow("no display") << int(FinishReason::NoDisplays) << -1;
+    }
+    void theUserWorkerKeepsItsExitCodes()
+    {
+        QFETCH(int, reason);
+        QFETCH(int, code);
+        const auto got = KRdp::workerExitCode(KRdp::SeatMode::User, KRdp::FinishReason(reason));
+        QCOMPARE(got.has_value() ? *got : -1, code);
+    }
+
+    void theLoginWindowWatchIsOneHundredMilliseconds()
+    {
+        QCOMPARE(KRdp::LoginWindowWatchMs, 100);
     }
 
     void theRetryBackOffIsOneTwoThenFiveSeconds()

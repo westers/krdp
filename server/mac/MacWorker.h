@@ -67,10 +67,10 @@ public:
     /**
      * Login-window worker only: \a stillOnConsole is asked every \a intervalMs (the real one is an uncached read of both console signals).
      * The first no closes the input path at once (the idle input helper must not outlive the login window). The next read decides: yes
-     * opens a fresh input path through setInputFactory() and the worker lives; no ends the worker with exit code 0 (the broker's hand-over
-     * expects the old worker to go). Before start().
+     * opens a fresh input path through setInputFactory() and the worker lives; no ends the worker: exit 0 when the gate (setLoginWindowGate) confirms a user owns
+     * the console, otherwise exit 1 (workerExitCode) so launchd starts a fresh login-window worker. Before start().
      */
-    void setLoginWindowConsoleWatch(std::function<bool()> stillOnConsole, int intervalMs = 500)
+    void setLoginWindowConsoleWatch(std::function<bool()> stillOnConsole, int intervalMs = LoginWindowWatchMs)
     {
         m_consoleCheck = std::move(stillOnConsole);
         m_consoleWatch.setInterval(intervalMs);

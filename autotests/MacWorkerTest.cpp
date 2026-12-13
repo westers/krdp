@@ -47,6 +47,13 @@ private:
     TestPatternSource m_pattern{QSize(640, 480)};
 };
 
+/** A gate that says Go for the greeting and the capture start (two asks), then \a later: what the console watch hears on its second bad read. */
+std::function<LoginWindowGate(bool)> goTwiceThen(LoginWindowGate later)
+{
+    auto asked = std::make_shared<int>(0);
+    return [asked, later](bool) { return ++*asked <= 2 ? LoginWindowGate::Go : later; };
+}
+
 struct InputLog {
     QList<QPointF> positions;
     int releases = 0;
@@ -426,10 +433,12 @@ private Q_SLOTS:
         Rig rig({}, {}, {}, [&](MacWorker &worker) {
             worker.setLoginWindow(true);
             worker.setLoginWindowConsoleWatch([&reads] { return reads.size() > 1 ? reads.takeFirst() : reads.first(); }, 20);
+            worker.setLoginWindowGate(goTwiceThen(LoginWindowGate::UserOwnsConsole)); // a user is confirmed at the second bad read: the one exit 0
             finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
         }, 0);
         QTRY_COMPARE(finished->size(), 1);
         QCOMPARE(finished->first().first().toInt(), 0);
+        QCOMPARE(rig.worker->finishReason(), FinishReason::ConsoleGate);
         QCOMPARE(rig.input.closes, 1); // once, by the first false read; the end does not close again
         QVERIFY(rig.input.releases >= 1);
     }
@@ -573,6 +582,7 @@ private Q_SLOTS:
         Rig rig({}, std::move(source), {}, [&](MacWorker &worker) {
             worker.setLoginWindow(true);
             worker.setLoginWindowConsoleWatch([&onConsole] { return onConsole; }, 20);
+            worker.setLoginWindowGate(goTwiceThen(LoginWindowGate::UserOwnsConsole));
         }, 0);
         auto frames = [&rig] {
             rig.pump();
@@ -591,6 +601,100 @@ private Q_SLOTS:
         controlled->deliver();
         QTest::qWait(50);
         QCOMPARE(frames(), before);
+    }
+
+    // ---- final fix wave, B7: the LoginWindow plist restarts only after a non-zero exit ----
+
+    void twoUnreadableConsoleReadsStopInputAndFramesAndExitOne()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        auto *controlled = source.get();
+        bool onConsole = true;
+        std::unique_ptr<QSignalSpy> finished;
+        Rig rig({}, std::move(source), {}, [&](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowConsoleWatch([&onConsole] { return onConsole; }, 20);
+            worker.setLoginWindowGate(goTwiceThen(LoginWindowGate::Wait)); // no user is confirmed: unreadable, or the signals disagree
+            finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
+        }, 0);
+        QTRY_VERIFY(controlled->starts >= 1);
+        onConsole = false;
+        QTRY_COMPARE(finished->size(), 1);
+        QCOMPARE(finished->first().first().toInt(), 1); // launchd starts a worker again; exit 0 would leave the login window without one
+        QCOMPARE(rig.worker->finishReason(), FinishReason::ConsoleUnreadable);
+        QCOMPARE(rig.input.closes, 1);
+    }
+
+    void aLoginWindowWorkerWithoutAGateNeverExitsZeroOnTheWatch()
+    {
+        std::unique_ptr<QSignalSpy> finished;
+        Rig rig({}, {}, {}, [&](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowConsoleWatch([] { return false; }, 20);
+            finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
+        }, 0);
+        QTRY_COMPARE(finished->size(), 1);
+        QCOMPARE(finished->first().first().toInt(), 1);
+    }
+
+    void aBrokerStopAtTheLoginWindowExitsOneButAUserWorkerStillExitsZero()
+    {
+        {
+            Rig rig({}, {}, {}, [](MacWorker &worker) { worker.setLoginWindow(true); }, 0);
+            QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+            QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+            rig.broker.write(Wire::frame(Wire::Kind::Stop));
+            QTRY_COMPARE(finished.size(), 1);
+            QCOMPARE(finished.first().first().toInt(), 1);
+            QCOMPARE(rig.worker->finishReason(), FinishReason::BrokerStopped);
+        }
+        Rig user; // the user worker's plist restarts it always: unchanged
+        QSignalSpy finished(user.worker.get(), &MacWorker::finished);
+        user.broker.write(Wire::frame(Wire::Kind::Stop));
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toInt(), 0);
+    }
+
+    void aLostBrokerAtTheLoginWindowExitsOne()
+    {
+        Rig rig({}, {}, {}, [](MacWorker &worker) { worker.setLoginWindow(true); }, 0);
+        QSignalSpy finished(rig.worker.get(), &MacWorker::finished);
+        rig.broker.abort();
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toInt(), 1);
+    }
+
+    void aGateThatCannotConfirmTheLoginWindowWaitsInTheProcessInsteadOfEnding()
+    {
+        for (const bool atCapture : {false, true}) {
+            auto source = std::make_unique<ControlledSource>();
+            ControlledSource *controlled = source.get();
+            std::unique_ptr<QSignalSpy> finished;
+            Rig rig({}, std::move(source), {}, [&](MacWorker &worker) {
+                worker.setLoginWindow(true);
+                worker.setLoginWindowGate([atCapture](bool capture) { return capture == atCapture ? LoginWindowGate::Wait : LoginWindowGate::Go; });
+                finished = std::make_unique<QSignalSpy>(&worker, &MacWorker::finished);
+            }, 0);
+            QCOMPARE(controlled->starts, 0); // never captured
+            QCOMPARE(finished->size(), 1);
+            QCOMPARE(rig.worker->finishReason(), FinishReason::ConsoleUnconfirmed);
+            QVERIFY(retryAfterFinish(rig.worker->finishReason())); // the process asks again; this is not an exit that launchd would not undo
+        }
+    }
+
+    // ---- B8: the watch runs at the interval it is given (the product gives 100 ms) ----
+
+    void theConsoleWatchRunsAtTheConfiguredInterval()
+    {
+        int reads = 0;
+        Rig rig({}, {}, {}, [&reads](MacWorker &worker) {
+            worker.setLoginWindow(true);
+            worker.setLoginWindowConsoleWatch([&reads] { ++reads; return true; }, LoginWindowWatchMs);
+        }, 0);
+        QTRY_VERIFY(rig.saw(Wire::Kind::Ready));
+        reads = 0;
+        QTest::qWait(560);
+        QVERIFY2(reads >= 4 && reads <= 6, qPrintable(QString::number(reads))); // about one per 100 ms; a 500 ms timer would give one
     }
 
     void theLoginWindowWorkerEndsItsInputWhenTheBrokerStopsIt()

@@ -249,7 +249,7 @@ int main(int argc, char **argv)
         worker->setLoginWindow(loginWindow);
         worker->setFirstPictureSettleMs(loginWindow ? 1500 : 0);
         if (loginWindow && realInput) {
-            worker->setLoginWindowConsoleWatch([] { return KRdp::loginWindowOnConsole(); }, 500);
+            worker->setLoginWindowConsoleWatch([] { return KRdp::loginWindowOnConsole(); }, KRdp::LoginWindowWatchMs);
             worker->setInputFactory(makeInput);
             worker->setLoginWindowGate([](bool atCapture) { return KRdp::readLoginWindowGate(atCapture); }); // uncached, at both points
         }
@@ -270,6 +270,14 @@ int main(int argc, char **argv)
             if (KRdp::retryAfterFinish(worker->finishReason())) {
                 if (worker->finishReason() == KRdp::FinishReason::NoDisplays) {
                     if (!std::exchange(noDisplayLogged, true)) qInfo() << "No display at capture time; the login-window worker waits for one";
+                } else if (worker->finishReason() == KRdp::FinishReason::ConsoleUnconfirmed) {
+                    // The attempt loop reads the gate again every second: it exits 0 only when a user owns the console and waits otherwise.
+                    if (!std::exchange(waitingLogged, true)) qInfo() << "Waiting for the login window to be on the console";
+                    QTimer::singleShot(0, &application, [&] {
+                        worker.reset();
+                        retry.start();
+                    });
+                    return;
                 } else if (!std::exchange(refusalLogged, true)) {
                     qInfo() << "The broker did not accept this worker yet; trying again";
                 }

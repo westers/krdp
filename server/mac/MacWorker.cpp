@@ -123,9 +123,8 @@ bool MacWorker::gateAllows(bool atCapture)
         finish(LoginWindowExit::UserOwnsConsole, FinishReason::ConsoleGate);
         return false;
     case LoginWindowGate::Wait:
-        qInfo() << "The login window is not confirmed on the console; the login-window worker does not greet or capture and ends";
-        finish(LoginWindowExit::UserOwnsConsole, FinishReason::ConsoleGate);
-        return false;
+        qInfo() << "The login window is not confirmed on the console; the login-window worker does not greet or capture and waits";
+        finish(1, FinishReason::ConsoleUnconfirmed); // retried inside the process (retryAfterFinish); never an exit that launchd would not undo
     case LoginWindowGate::NoDisplays:
         qInfo() << "This process sees no display yet; the login-window worker does not capture and waits for one";
         finish(0, FinishReason::NoDisplays); // retried inside the process (retryAfterFinish), never an exit for launchd
@@ -490,13 +489,21 @@ void MacWorker::watchConsole()
         qInfo() << "The login window is not confirmed on the console; input has stopped";
         return;
     }
-    qInfo() << "The login window is no longer on the console; the login-window worker ends";
-    finish(0, FinishReason::ConsoleGate);
+    // Two bad reads. A user is confirmed (both signals say so): this launch has nothing left to do, exit 0. Anything else (unreadable twice, signals that
+    // disagree) stops input and frames and exits 1, so launchd starts a worker again: the remote owner must not be left without a login-window worker.
+    if (m_gate && m_gate(false) == LoginWindowGate::UserOwnsConsole) {
+        qInfo() << "A user owns the console; the login-window worker ends";
+        finish(LoginWindowExit::UserOwnsConsole, FinishReason::ConsoleGate);
+        return;
+    }
+    qInfo() << "The login window is no longer on the console and no user is confirmed; the login-window worker ends and is started again";
+    finish(1, FinishReason::ConsoleUnreadable);
 }
 
 void MacWorker::finish(int exitCode, FinishReason reason)
 {
     if (m_finished) return;
+    if (const auto code = workerExitCode(m_loginWindow ? SeatMode::LoginWindow : SeatMode::User, reason)) exitCode = *code; // the table decides, not the call site
     m_finished = true;
     m_finishReason = reason;
     m_graceTimer.stop();

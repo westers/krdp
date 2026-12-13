@@ -599,6 +599,7 @@ private Q_SLOTS:
         KRdp::LoginWindowInput::ConsoleView user = loginWindowView();
         user.scName = QStringLiteral("alice");
         user.scUid = 501;
+        user.session->loginDone = true; // both signals say a user
         // Wait (console unreadable) and UserOwnsConsole: no display read at all, even when asked.
         KRdp::LoginWindowInput::ConsoleView unreadable = loginWindowView();
         unreadable.storeReadable = false;
@@ -619,10 +620,14 @@ private Q_SLOTS:
         KRdp::LoginWindowInput::ConsoleView byStore = loginWindowView();
         byStore.scName = QStringLiteral("steve");
         byStore.scUid = 501;
-        QCOMPARE(KRdp::loginWindowGate(byStore, 1u), KRdp::LoginWindowGate::UserOwnsConsole);
+        // One signal alone is not enough to end the worker for good: Wait (still no greeting, no capture, no input).
+        QCOMPARE(KRdp::loginWindowGate(byStore, 1u), KRdp::LoginWindowGate::Wait);
         KRdp::LoginWindowInput::ConsoleView byRegistry = loginWindowView();
         byRegistry.session->loginDone = true;
-        QCOMPARE(KRdp::loginWindowGate(byRegistry, 1u), KRdp::LoginWindowGate::UserOwnsConsole);
+        QCOMPARE(KRdp::loginWindowGate(byRegistry, 1u), KRdp::LoginWindowGate::Wait);
+        KRdp::LoginWindowInput::ConsoleView both = byStore;
+        both.session->loginDone = true;
+        QCOMPARE(KRdp::loginWindowGate(both, 1u), KRdp::LoginWindowGate::UserOwnsConsole);
     }
     void anUnreadableOrMissingConsoleWaits()
     {
