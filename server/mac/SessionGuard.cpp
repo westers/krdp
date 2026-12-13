@@ -50,7 +50,7 @@ void SessionGuard::setViewerPolicy(bool active, bool wakeEnabled, bool connected
         finishSession();
         return;
     }
-    m_delay.start(); // the hold stays until the lock is confirmed
+    m_delay.start(); // the lock falls due after the delay; a hold taken while the viewer was watching stays until it is confirmed (none is held when it was not)
 }
 
 void SessionGuard::applyWake(bool enabled)

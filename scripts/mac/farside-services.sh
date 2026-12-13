@@ -438,10 +438,11 @@ install_services() {
     mkdir -p "$ROOT/Library/LaunchDaemons" "$ROOT/Library/LaunchAgents" "$DLOGDIR" "$ALOGDIR"
     chmod 755 "$DLOGDIR"
     if [ -z "$ROOT" ]; then chown "$OWNER" "$ALOGDIR"; chmod 700 "$ALOGDIR"; fi
-    ensure_allow_list
     # A job that is already loaded is booted out first, so the new binaries and plists take effect.
     boot_out "system/$DLABEL"
     boot_out_try "gui/$OWNER_UID/$ALABEL" || die "the daemon system/$DLABEL was already stopped and is not running now; the agent would not stop and the binaries and plists are unchanged. Run install again, or: sudo launchctl bootstrap system $DPLIST"
+    # Past the point where a refusal leaves nothing behind: only now is the allow-list created (a first install).
+    ensure_allow_list
     swap_binaries
     install -m 644 "$INSTALL_SCRATCH/d.plist" "$DPLIST"
     install -m 644 "$INSTALL_SCRATCH/a.plist" "$APLIST"

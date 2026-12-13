@@ -276,7 +276,7 @@ void MacWorker::capture(CVPixelBufferRef image, const FrameSource::Geometry &geo
             break;
         }
     }
-    // Review Focus 3: from the first bad console read a client at the login window gets no picture, as it gets no input.
+    // Nothing may reach a user's desktop: from the first bad console read a client at the login window gets no picture, as it gets no input.
     if (m_loginWindow && m_consoleDoubt) return;
     m_idleLogged = false;
     m_idleWaiting = false;
@@ -465,7 +465,7 @@ void MacWorker::applyDisplayPolicy(const ConsoleWorkerWire::DisplayPolicy &polic
 }
 
 /**
- * Login window only (Review Focus 3). The first read that says "not the login window" stops input at once; the next read decides: still
+ * Login window only; nothing may reach a user's desktop. The first read that says "not the login window" stops input at once; the next read decides: still
  * not, the worker ends (exit 0, as at the live sign-in); back again, a fresh input path opens (one unreadable read must not kill a healthy session).
  */
 void MacWorker::watchConsole()

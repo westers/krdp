@@ -379,6 +379,11 @@ out=$(FAKE_STICKY="$scratch/sticky-forever" FARSIDE_BOOTOUT_TRIES=1 "$script" in
 case "$out" in *"no file was changed and no job was stopped by this run"*) ;; *) fail "first-job message is not exact: $out" ;; esac
 case "$out" in *"nothing was changed"*|*"nothing was written"*) fail "vague claim in the first-job refusal: $out" ;; esac
 [ "$before" = "$(state)" ] || fail "a refusal at the first job changed files"
+# A first install (no allow-list yet) that is refused at the first job does not create the allow-list either.
+mv "$users" "$users.aside" || fail "cannot set the allow-list aside"
+out=$(FAKE_STICKY="$scratch/sticky-forever" FARSIDE_BOOTOUT_TRIES=1 "$script" install 2>&1) && fail "first install passed with a daemon that would not stop"
+[ ! -e "$users" ] || fail "a first install refused at the first job created the allow-list"
+mv "$users.aside" "$users" || fail "cannot put the allow-list back"
 
 # 6f. an existing allow-list is checked before use: a symbolic link (also a dangling one), a directory or a file that group or others can
 # write is refused with the reason, and nothing is written through it.
