@@ -72,11 +72,11 @@ private Q_SLOTS:
         QVERIFY(only.has_value());
         QCOMPARE(*only->uid, qint64(88));
         QCOMPARE(*only->gid, qint64(88));
-        QVERIFY(!only->loginDone);
+        QVERIFY(only->loginDone.has_value() && !*only->loginDone);
         const auto second = selectConsoleSession({{false, 501, 20, true}, {true, 0, 0, true}});
         QVERIFY(second.has_value());
         QCOMPARE(*second->uid, qint64(0));
-        QVERIFY(second->loginDone);
+        QVERIFY(second->loginDone.has_value() && *second->loginDone);
     }
     void consoleSessionFirstOnConsoleEntryWins()
     {

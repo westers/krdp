@@ -320,44 +320,56 @@ private Q_SLOTS:
 
     void theLoginWindowIsStillOnTheConsoleOnlyWhenTwoSignalsAgree_data()
     {
+        // loginDone: 0 = key present and false, 1 = present and true, 2 = key missing or not a boolean
         QTest::addColumn<QString>("name");
         QTest::addColumn<uint>("uid");
+        QTest::addColumn<bool>("storeReadable");
         QTest::addColumn<bool>("haveSession");
         QTest::addColumn<bool>("onConsole");
-        QTest::addColumn<bool>("loginDone");
+        QTest::addColumn<int>("loginDone");
         QTest::addColumn<bool>("haveUid");
         QTest::addColumn<bool>("haveGid");
         QTest::addColumn<bool>("expected");
-        QTest::newRow("login window") << "loginwindow" << 0u << true << true << false << true << true << true;
-        QTest::newRow("empty name") << "" << 0u << true << true << false << true << true << true;
-        QTest::newRow("a user signed in") << "someuser" << 501u << true << true << true << true << true << false;
-        QTest::newRow("name says login window, session says login done") << "loginwindow" << 0u << true << true << true << true << true << false;
-        QTest::newRow("name says user, session says login window") << "someuser" << 501u << true << true << false << true << true << false;
-        QTest::newRow("name says a user with uid 0") << "someuser" << 0u << true << true << false << true << true << false;
-        QTest::newRow("empty name, user uid") << "" << 501u << true << true << false << true << true << false;
-        QTest::newRow("no session entry") << "loginwindow" << 0u << false << false << false << false << false << false;
-        QTest::newRow("session not on console") << "loginwindow" << 0u << true << false << false << true << true << false;
-        QTest::newRow("session uid key missing") << "loginwindow" << 0u << true << true << false << false << true << false;
-        QTest::newRow("session gid key missing") << "loginwindow" << 0u << true << true << false << true << false << false;
-        QTest::newRow("both id keys missing") << "" << 0u << true << true << false << false << false << false;
+        const auto row = [](const char *label, const char *name, uint uid, bool readable, bool session, bool onConsole, int done, bool haveUid, bool haveGid, bool expected) {
+            QTest::newRow(label) << QString::fromLatin1(name) << uid << readable << session << onConsole << done << haveUid << haveGid << expected;
+        };
+        row("login window", "loginwindow", 0, true, true, true, 0, true, true, true);
+        row("empty name", "", 0, true, true, true, 0, true, true, true);
+        row("a user signed in", "someuser", 501, true, true, true, 1, true, true, false);
+        row("name says login window, session says login done", "loginwindow", 0, true, true, true, 1, true, true, false);
+        row("name says user, session says login window", "someuser", 501, true, true, true, 0, true, true, false);
+        row("name says a user with uid 0", "someuser", 0, true, true, true, 0, true, true, false);
+        row("root named user", "root", 0, true, true, true, 0, true, true, false);
+        row("empty name, user uid", "", 501, true, true, true, 0, true, true, false);
+        row("no session entry", "loginwindow", 0, true, false, false, 2, false, false, false);
+        row("session not on console", "loginwindow", 0, true, true, false, 0, true, true, false);
+        row("session uid key missing", "loginwindow", 0, true, true, true, 0, false, true, false);
+        row("session gid key missing", "loginwindow", 0, true, true, true, 0, true, false, false);
+        row("both id keys missing", "", 0, true, true, true, 0, false, false, false);
+        row("login-done key missing or not a boolean", "loginwindow", 0, true, true, true, 2, true, true, false);
+        row("login-done key true", "", 0, true, true, true, 1, true, true, false);
+        row("store read failed, defaults look like the login window", "", 0, false, true, true, 0, true, true, false);
+        row("store read failed and no session", "", 0, false, false, false, 2, false, false, false);
     }
     void theLoginWindowIsStillOnTheConsoleOnlyWhenTwoSignalsAgree()
     {
         QFETCH(QString, name);
         QFETCH(uint, uid);
+        QFETCH(bool, storeReadable);
         QFETCH(bool, haveSession);
         QFETCH(bool, onConsole);
-        QFETCH(bool, loginDone);
+        QFETCH(int, loginDone);
         QFETCH(bool, haveUid);
         QFETCH(bool, haveGid);
         QFETCH(bool, expected);
         ConsoleView view;
         view.scName = name;
         view.scUid = uid;
+        view.storeReadable = storeReadable;
         if (haveSession) {
             ConsoleSessionEntry entry;
             entry.onConsole = onConsole;
-            entry.loginDone = loginDone;
+            if (loginDone != 2) entry.loginDone = loginDone == 1;
             if (haveUid) entry.uid = 88;
             if (haveGid) entry.gid = 88;
             view.session = entry;
@@ -365,11 +377,42 @@ private Q_SLOTS:
         QCOMPARE(loginWindowStillOnConsole(view), expected);
     }
 
+    void aViewNobodyFilledInIsNotTheLoginWindow()
+    {
+        QVERIFY(!loginWindowStillOnConsole(ConsoleView{}));
+    }
+
+    void anUnnotedDownYieldsNoRelease()
+    {
+        HeldInput held; // the caller notes a down only after the helper acknowledged it
+        QVERIFY(held.empty());
+        QVERIFY(held.releases().empty());
+    }
+
+    void buttonsAndKeysReleaseInOrder()
+    {
+        HeldInput held;
+        held.note(keyEvent(20, true));
+        held.note(buttonEvent(1, true, 8, 9));
+        held.note(buttonEvent(0, true, 8, 9));
+        held.note(keyEvent(21, true));
+        const auto releases = held.releases();
+        QCOMPARE(int(releases.size()), 4);
+        QCOMPARE(releases[0].type, Message::Type::Button);
+        QCOMPARE(releases[0].button, quint8(0));
+        QCOMPARE(releases[1].type, Message::Type::Button);
+        QCOMPARE(releases[1].button, quint8(1));
+        QCOMPARE(releases[2].keyCode, quint16(21));
+        QCOMPARE(releases[3].keyCode, quint16(20));
+    }
+
     void aSessionIdOutsideTheRangeIsNotTheLoginWindow()
     {
         ConsoleView view;
+        view.storeReadable = true;
         ConsoleSessionEntry entry;
         entry.onConsole = true;
+        entry.loginDone = false;
         entry.uid = 88;
         entry.gid = 70000;
         view.session = entry;

@@ -45,7 +45,8 @@ std::vector<ConsoleSessionEntry> readConsoleUsers()
             entry.onConsole = flag(CFSTR("kCGSSessionOnConsoleKey"));
             entry.uid = number(CFSTR("kCGSSessionUserIDKey"));
             entry.gid = number(CFSTR("kCGSSessionGroupIDKey"));
-            entry.loginDone = flag(CFSTR("kCGSessionLoginDoneKey"));
+            const CFTypeRef done = CFDictionaryGetValue(dictionary, CFSTR("kCGSessionLoginDoneKey"));
+            if (done && CFGetTypeID(done) == CFBooleanGetTypeID()) entry.loginDone = CFBooleanGetValue(static_cast<CFBooleanRef>(done));
             entries.push_back(entry);
         }
     }
@@ -80,7 +81,7 @@ int dropToConsoleUid(const std::function<void(const QString &)> &log)
     }
     const uid_t uid = uid_t(*session->uid);
     const gid_t gid = gid_t(*session->gid);
-    log(QStringLiteral("console-session uid=%1 gid=%2 login-done=%3").arg(uid).arg(gid).arg(session->loginDone ? 1 : 0));
+    log(QStringLiteral("console-session uid=%1 gid=%2 login-done=%3").arg(uid).arg(gid).arg(session->loginDone ? (*session->loginDone ? 1 : 0) : -1));
     if (uid == ::geteuid()) {
         log(QStringLiteral("stage=drop-not-needed"));
         return 0;

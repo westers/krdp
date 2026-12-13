@@ -16,7 +16,7 @@ struct ConsoleSessionEntry
     bool onConsole = false;
     std::optional<qint64> uid; ///< empty when the key is missing or not an integer number
     std::optional<qint64> gid;
-    bool loginDone = false;
+    std::optional<bool> loginDone; ///< empty when the key is missing or not a boolean
 };
 
 /** The first entry that is on the console, or nothing. */

@@ -170,6 +170,7 @@ inline qint16 clampToInt16(qint32 value)
 class HeldInput
 {
 public:
+    /** The caller notes an event only after the helper acknowledged the post: a down that never reached the kernel needs no release. */
     void note(const Message &message)
     {
         switch (message.type) {
@@ -236,18 +237,19 @@ struct ConsoleView
 {
     QString scName;
     uint scUid = 0;
+    bool storeReadable = false; ///< the store read worked; an unreadable view is never the login window
     std::optional<ConsoleSessionEntry> session;
 };
 
 /**
- * True only while BOTH signals say the login window is on the console. Anything missing or unreadable (no session entry, no
- * uid or gid) is "no". Typing continues only then: at sign-in the root worker lives a short time after the console moved to the
+ * True only while BOTH signals say the login window is on the console. Anything missing or unreadable (the store read failed, no session entry, no
+ * uid, gid or login-done flag) is "no". Typing continues only then: at sign-in the root worker lives a short time after the console moved to the
  * user, and the password's last characters must never reach the user's desktop.
  */
 inline bool loginWindowStillOnConsole(const ConsoleView &view)
 {
-    const bool storeSaysLoginWindow = (view.scName.isEmpty() || view.scName == QLatin1String("loginwindow")) && view.scUid == 0;
-    const bool registrySaysLoginWindow = view.session && view.session->onConsole && !view.session->loginDone
+    const bool storeSaysLoginWindow = view.storeReadable && (view.scName.isEmpty() || view.scName == QLatin1String("loginwindow")) && view.scUid == 0;
+    const bool registrySaysLoginWindow = view.session && view.session->onConsole && view.session->loginDone.has_value() && !*view.session->loginDone
         && consoleSessionIdProblem(*view.session) == nullptr;
     return storeSaysLoginWindow && registrySaysLoginWindow;
 }
