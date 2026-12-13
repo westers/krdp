@@ -4,6 +4,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -134,6 +135,32 @@ private Q_SLOTS:
         QCOMPARE(source.uids(), (QSet<quint32>{501, 502}));
         write(dir, "");
         QVERIFY(source.uids().isEmpty()); // an empty file admits nobody
+    }
+
+    void aSameSizeChangeWithANewMtimeIsReadAgain()
+    {
+        QTemporaryDir dir;
+        const QString path = write(dir, "steve\n");
+        Source source(path, lookup(), ::getuid());
+        QCOMPARE(source.uids(), (QSet<quint32>{501}));
+        write(dir, "Anna.B"); // same size (6 bytes), other account
+        const QByteArray encoded = QFile::encodeName(path);
+        struct timespec times[2] = {{1000000000, 0}, {1000000001, 0}};
+        QCOMPARE(::utimensat(AT_FDCWD, encoded.constData(), times, 0), 0);
+        QCOMPARE(source.uids(), (QSet<quint32>{502}));
+    }
+
+    void namesAreResolvedAgainOnEveryCallWithAnUnchangedFile()
+    {
+        QTemporaryDir dir;
+        const QString path = write(dir, "steve\n");
+        quint32 uid = 501;
+        Source source(path, [&uid](const QString &) -> std::optional<quint32> { return uid; }, ::getuid());
+        QCOMPARE(source.uids(), (QSet<quint32>{501}));
+        uid = 777; // the account was deleted and its name taken by another uid
+        QCOMPARE(source.uids(), (QSet<quint32>{777}));
+        uid = 0; // now root: never admitted
+        QVERIFY(source.uids().isEmpty());
     }
 };
 

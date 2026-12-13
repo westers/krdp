@@ -114,12 +114,13 @@ int main(int argc, char **argv)
     KRdp::ConsoleHostController::WorkerLauncher launcher;
     launcher.signal = [&gate](const QString &name, int signal) { gate.signalWorker(name, signal); };
     launcher.await = [&gate](const auto &target, auto &endpoint, QString *name, QString *why) { return gate.await(target, endpoint, name, why); };
+    KRdp::LoginWindowAllowList::Source allowList(QString::fromLatin1(KRdp::LoginWindowAllowList::DefaultPath), KRdp::LoginWindowAllowList::systemLookup());
     KRdp::ConsoleHostController host(&server, launcher, parser.value(runtimeOption));
     QObject::connect(&gate, &KRdp::MacWorkerGate::workerExited, &host, &KRdp::ConsoleHostController::workerExited, Qt::QueuedConnection);
     KRdp::MacConsoleSeat::Watcher seat;
     QObject::connect(&seat, &KRdp::MacConsoleSeat::Watcher::sessionsChanged, &host, &KRdp::ConsoleHostController::setSeatSessions);
-    KRdp::LoginWindowAllowList::Source allowList(QString::fromLatin1(KRdp::LoginWindowAllowList::DefaultPath), KRdp::LoginWindowAllowList::systemLookup());
     host.setLoginWindowUids([&allowList] { return allowList.uids(); });
+    allowList.uids(); // reads the file once now, so a missing or unsafe list is logged at start
     host.setOwnerOnly(true);
     host.setWorkerReadyLimit(15000);
     host.setHostFeatures({false, false, false, false, false});

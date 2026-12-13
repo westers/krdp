@@ -622,6 +622,8 @@ private Q_SLOTS:
         const auto me = ConsoleHandoff::targetFor({user(QStringLiteral("console-501"), 501)});
         QVERIFY(ownerOnly(me, 501, {}));
         QVERIFY(!ownerOnly(me, 502, {502}));
+        const auto rootSeat = ConsoleHandoff::targetFor({user(QStringLiteral("console-0"), 0)});
+        QVERIFY(!ownerOnly(rootSeat, 0, {0})); // root is never a client, even on a seat that reports uid 0
     }
 
     // The macOS rule: only the user on the console, locked or not, and nobody without one.

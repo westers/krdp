@@ -126,7 +126,10 @@ public:
     QSet<quint32> uids()
     {
         refresh();
-        return m_uids;
+        // Names are resolved on every call: an account can be deleted, created or its uid reused without the file changing.
+        const QSet<quint32> uids = m_problem == FileProblem::None ? resolve(m_names, m_lookup) : QSet<quint32>{};
+        report(uids);
+        return uids;
     }
     FileProblem problem() const { return m_problem; }
 
@@ -160,21 +163,28 @@ private:
         ::close(fd);
         m_stamp = stamp;
         m_haveStamp = true;
-        settle(found, found == FileProblem::None ? resolve(parse(text).names, m_lookup) : QSet<quint32>{});
+        settle(found, found == FileProblem::None ? parse(text).names : QStringList{});
     }
 
-    void settle(FileProblem problem, const QSet<quint32> &uids)
+    void settle(FileProblem problem, const QStringList &names)
     {
-        if (problem != m_problem || uids != m_uids) {
-            if (problem != FileProblem::None) {
-                qWarning().noquote() << "Login window allow-list" << m_path << "is not used:" << describe(problem) << "- nobody is admitted at the login window";
-            } else {
-                qInfo().noquote() << "Login window allow-list read:" << uids.size() << "account(s)";
-            }
-        }
         m_problem = problem;
-        m_uids = uids;
+        m_names = names;
         if (problem != FileProblem::None) m_haveStamp = false;
+    }
+
+    /** Logs the first state and every change of problem or of the number of accounts; never the names. */
+    void report(const QSet<quint32> &uids)
+    {
+        const int count = int(uids.size());
+        if (m_reported && *m_reported == m_problem && m_reportedCount == count) return;
+        m_reported = m_problem;
+        m_reportedCount = count;
+        if (m_problem != FileProblem::None) {
+            qWarning().noquote() << "Login window allow-list" << m_path << "is not used:" << describe(m_problem) << "- nobody is admitted at the login window";
+        } else {
+            qInfo().noquote() << "Login window allow-list read:" << count << "account(s)";
+        }
     }
 
     struct Stamp {
@@ -189,6 +199,8 @@ private:
     Stamp m_stamp;
     bool m_haveStamp = false;
     FileProblem m_problem = FileProblem::Missing;
-    QSet<quint32> m_uids;
+    QStringList m_names;
+    std::optional<FileProblem> m_reported;
+    int m_reportedCount = -1;
 };
 }
