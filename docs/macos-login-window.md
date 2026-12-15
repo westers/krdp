@@ -134,6 +134,10 @@ Only accounts in `/Library/Application Support/Farside/login-window-users`, one 
 
 The client asks for the account password and the broker checks it. The login window then asks for it again. Neither is ever logged. Wrong passwords at the login window count towards macOS's own failed-login rules.
 
+## The pointer
+
+The worker (both seats) tries to read the Mac's live cursor when it starts, once. If that works, it captures the screen without the pointer and sends the cursor's shape to the client, which draws the pointer itself, so the pointer does not lag behind the video. The log says `Cursor: drawn by the client (source: ...)`. If the cursor cannot be read, the pointer stays in the picture and the client shows none of its own, as before; the log says `Cursor: in the picture (...)`. If reads stop working for 2 seconds in a row later, the worker goes back to the picture once and logs it. The trade-off: a second client that only views sees no pointer at all, and a person using the Mac's own mouse is not shown to the remote client (the client draws only its own pointer), the same as on the Linux hosts. Whether the login window can read the cursor is decided by this run-time check on each Mac.
+
 ## Limits
 
 - Home network or VPN only. The broker listens on `FARSIDE_ADDRESS` (default every address).
