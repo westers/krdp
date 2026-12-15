@@ -185,7 +185,7 @@ class FakeCursorReader : public MacCursor::CursorReader
 public:
     QString name() const override { return QStringLiteral("fake"); }
     std::optional<quint64> changeCounter() override { return counter; }
-    std::optional<bool> visible() override { return true; }
+    std::optional<bool> visible() override { return shown; }
     std::optional<MacCursor::RawCursor> read() override
     {
         if (!works) return std::nullopt;
@@ -198,6 +198,7 @@ public:
         return cursor;
     }
     bool works = true;
+    bool shown = true;
     quint64 counter = 1;
 };
 
@@ -1113,6 +1114,37 @@ private Q_SLOTS:
         QTest::qWait(300);
         QCOMPARE(controlled->showsCursor, (QList<bool>{false, true}));
         QCOMPARE(cursorShapes(rig).size(), sent);
+    }
+
+    void aPointerMoveShowsTheCursorAgainWhileMacOsKeepsItHidden()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        auto reader = std::make_unique<FakeCursorReader>();
+        FakeCursorReader *fake = reader.get();
+        Rig rig({}, std::move(source), {}, [&](MacWorker &worker) { worker.setCursorReader(std::move(reader)); });
+        controlled->deliver();
+        QTRY_VERIFY(rig.saw(Wire::Kind::Cursor));
+        rig.broker.write(Wire::frame(Wire::ControlState{1, true}));
+        QTest::qWait(100); // visible is seen
+        fake->shown = false; // the user typed
+        QTRY_COMPARE(cursorShapes(rig).last().type, Wire::CursorShape::Type::Hidden);
+        const int before = cursorShapes(rig).size();
+        Wire::Input press; // a button press and a wheel turn are not moves
+        press.type = Wire::Input::Type::Mouse;
+        press.eventType = QEvent::MouseButtonPress;
+        press.position = QPointF(200, 100);
+        rig.broker.write(Wire::frame(press));
+        Wire::Input wheel = press;
+        wheel.type = Wire::Input::Type::Wheel;
+        wheel.eventType = QEvent::Wheel;
+        rig.broker.write(Wire::frame(wheel));
+        QTest::qWait(200);
+        QCOMPARE(cursorShapes(rig).size(), before);
+        Wire::Input move = press;
+        move.eventType = QEvent::MouseMove;
+        rig.broker.write(Wire::frame(move));
+        QTRY_COMPARE(cursorShapes(rig).last().type, Wire::CursorShape::Type::Image);
     }
 
     void theClientIsToldToShowNoPointerOfItsOwn()

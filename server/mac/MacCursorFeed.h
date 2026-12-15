@@ -180,8 +180,11 @@ public:
     /** The same hide delay as CursorTracker::HideDelayMs: a pointer that is hidden for a moment does not blink. */
     static constexpr qint64 HideDelayMs = 100;
     static constexpr qint64 GiveUpAfterMs = 2000;
-    /** A "hidden" report that lasts this long while the client moved the pointer is taken as wrong. */
-    static constexpr qint64 HiddenWithInputMs = 10000;
+    /**
+     * macOS hides the cursor while the user types and keeps saying so while the worker posts pointer moves. "Hidden" is honoured only
+     * while the remote user is not moving the pointer: a move shows the shape at once, and this long after the last move it is hidden again.
+     */
+    static constexpr qint64 IdleHideMs = 3000;
 
     struct Start {
         bool clientDrawn = false;
@@ -223,11 +226,8 @@ public:
         return m_sent;
     }
 
-    /** The client moved the pointer (the worker posted pointer input) at \a nowMs: a long "hidden" report with this is not believed. */
-    void notePointerInput(qint64 nowMs) { m_lastInputMs = nowMs; }
-
-    /** A one-time Info line when a hidden report was ignored, else nothing. */
-    std::optional<QString> takeNote() { return std::exchange(m_note, std::nullopt); }
+    /** The client moved the pointer (the worker posted a pointer move at \a nowMs). Button presses, wheel and keys are not moves. */
+    void notePointerMove(qint64 nowMs) { m_lastMoveMs = nowMs; }
 
     /** True once, when reads have failed for GiveUpAfterMs: the worker sends Hidden and shows the pointer in the picture again. */
     bool takeGiveUp()
@@ -259,33 +259,31 @@ private:
 
     void refresh(qint64 nowMs)
     {
-        // Visibility is believed only after it was seen true once, and a hidden report that outlasts HiddenWithInputMs while the client
-        // moved the pointer is dropped: a wrong "hidden" must never leave the session with no pointer anywhere.
+        // Visibility is believed only after it was seen true once. A reported hide is then honoured in desired() only while the client
+        // is not moving the pointer.
         const auto visible = m_reader.visible();
-        if (visible.value_or(false)) {
-            m_visibleSeen = true;
-            m_hiddenIgnored = false;
-        }
-        bool shown = visible.value_or(true) || !m_visibleSeen || m_hiddenIgnored;
+        if (visible.value_or(false)) m_visibleSeen = true;
+        const bool shown = visible.value_or(true) || !m_visibleSeen;
         if (shown) {
             m_hiddenSinceMs = -1;
-        } else {
-            if (m_hiddenSinceMs < 0) m_hiddenSinceMs = nowMs;
-            if (nowMs - m_hiddenSinceMs > HiddenWithInputMs && m_lastInputMs >= m_hiddenSinceMs) {
-                m_hiddenIgnored = true;
-                m_hiddenSinceMs = -1;
-                shown = true;
-                if (!std::exchange(m_noteLogged, true)) m_note = QStringLiteral("Cursor: hidden state ignored (pointer input while hidden)");
-            }
+        } else if (m_hiddenSinceMs < 0) {
+            m_hiddenSinceMs = nowMs;
         }
         const auto counter = m_reader.changeCounter();
         const bool changed = !counter || !m_counter || *counter != *m_counter || m_retry;
-        if (!shown || !changed) {
+        if (!changed) {
             m_failingSinceMs = -1; // nothing was asked of the reader, so nothing failed
             return;
         }
         const auto raw = m_reader.read();
         const auto shape = raw ? toShape(*raw) : std::nullopt;
+        if (!shape && !shown) {
+            // The window server may give no image while the cursor is hidden: keep the last known shape and do not count it as a failure.
+            m_counter = counter;
+            m_retry = false;
+            m_failingSinceMs = -1;
+            return;
+        }
         if (!shape) {
             m_retry = true;
             if (m_failingSinceMs < 0) m_failingSinceMs = nowMs;
@@ -306,6 +304,7 @@ private:
 
     std::optional<Shape> desired(qint64 nowMs) const
     {
+        if (m_hiddenSinceMs >= 0 && m_lastMoveMs && nowMs - *m_lastMoveMs < IdleHideMs) return m_image; // moving: the pointer is shown
         if (m_hiddenSinceMs >= 0 && nowMs - m_hiddenSinceMs >= HideDelayMs) {
             Shape hidden;
             hidden.type = Shape::Type::Hidden;
@@ -326,10 +325,7 @@ private:
     qint64 m_failingSinceMs = -1;
     bool m_retry = false;
     bool m_visibleSeen = false;
-    bool m_hiddenIgnored = false;
-    bool m_noteLogged = false;
-    std::optional<QString> m_note;
-    qint64 m_lastInputMs = std::numeric_limits<qint64>::min();
+    std::optional<qint64> m_lastMoveMs;
     bool m_giveUpPending = false;
 };
 }

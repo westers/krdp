@@ -134,7 +134,6 @@ void MacWorker::cursorTick()
 {
     if (m_finished || !m_cursorFeed) return;
     if (const auto shape = m_cursorFeed->poll(m_clock.elapsed())) m_outbox.cursor(*shape);
-    if (const auto note = m_cursorFeed->takeNote()) qInfo().noquote() << *note;
     if (m_cursorFeed->takeGiveUp()) {
         qWarning().noquote() << m_cursorFeed->giveUpLine();
         m_cursorTimer.stop();
@@ -456,7 +455,9 @@ void MacWorker::inject(const ConsoleWorkerWire::Input &input)
         if (!std::exchange(m_pointerRefusalLogged, true)) qWarning() << "Pointer input dropped: no screen yet, or a position that is not a number";
         return;
     }
-    if (m_cursorFeed && input.type != Type::Key) m_cursorFeed->notePointerInput(m_clock.elapsed()); // only the fact that the client moved the pointer
+    // Only pointer moves count (a press, a wheel turn or a key does not): macOS keeps a typing-hidden cursor hidden otherwise.
+    if (m_cursorFeed && (input.type == Type::RelativePointer || (input.type == Type::Mouse && input.eventType == QEvent::MouseMove)))
+        m_cursorFeed->notePointerMove(m_clock.elapsed());
     m_input->inject(input, *where);
 }
 
