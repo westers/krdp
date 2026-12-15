@@ -14,6 +14,7 @@
 #include "CaptureSettle.h"
 #include "LoginWindowGate.h"
 #include "MacConsoleSeat.h"
+#include "MacCursorFeed.h"
 #include "MacWorkerGate.h"
 #include "MacWorker.h"
 #include <functional>
@@ -93,6 +94,13 @@ public:
     }
     void stop() override { stopped = true; }
     void resend() override { ++resends; }
+    void setShowsCursor(bool shows) override
+    {
+        showsCursor.append(shows);
+        startsWhenSet.append(starts);
+    }
+    QList<bool> showsCursor; ///< every setShowsCursor() call
+    QList<int> startsWhenSet; ///< how many times start() had run at each of those calls
     void deliver(int width = 640, int height = 480, QRect points = QRect(100, 50, 320, 240))
     {
         const void *keys[] = {kCVPixelBufferIOSurfacePropertiesKey};
@@ -171,6 +179,28 @@ private:
     bool m_opened = false;
 };
 
+/** A cursor reader the test drives. */
+class FakeCursorReader : public MacCursor::CursorReader
+{
+public:
+    QString name() const override { return QStringLiteral("fake"); }
+    std::optional<quint64> changeCounter() override { return counter; }
+    std::optional<bool> visible() override { return true; }
+    std::optional<MacCursor::RawCursor> read() override
+    {
+        if (!works) return std::nullopt;
+        MacCursor::RawCursor cursor;
+        cursor.size = QSize(4, 4);
+        cursor.rowBytes = 16;
+        cursor.bytes = QByteArray(64, '\x40');
+        cursor.hotspot = QPoint(1, 1);
+        cursor.format = {MacCursor::PixelFormat::Order::Rgba, false};
+        return cursor;
+    }
+    bool works = true;
+    quint64 counter = 1;
+};
+
 struct Rig {
     QTemporaryDir directory;
     InputLog input;
@@ -217,6 +247,16 @@ struct Rig {
         return std::nullopt;
     }
 };
+
+QList<Wire::CursorShape> cursorShapes(Rig &rig)
+{
+    rig.pump();
+    QList<Wire::CursorShape> shapes;
+    for (const auto &record : rig.records) {
+        if (const auto cursor = Wire::cursorShape(record)) shapes.append(*cursor);
+    }
+    return shapes;
+}
 }
 
 class MacWorkerTest : public QObject
@@ -1001,6 +1041,78 @@ private Q_SLOTS:
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(finished.first().first().toInt(), 1);
         QVERIFY(!rig.errorPayload()); // not a permission problem: the broker is told nothing special
+    }
+
+    void withoutACursorReaderThePointerStaysInThePicture()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        Rig rig({}, std::move(source));
+        controlled->deliver();
+        QTRY_VERIFY(rig.saw(Wire::Kind::Cursor));
+        QVERIFY(controlled->showsCursor.isEmpty()); // the source keeps its default: the pointer is drawn into the picture
+        const auto shapes = cursorShapes(rig);
+        QCOMPARE(shapes.size(), 1);
+        QCOMPARE(shapes.first().type, Wire::CursorShape::Type::Hidden);
+    }
+
+    void anUnreadableCursorKeepsThePointerInThePicture()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        auto reader = std::make_unique<FakeCursorReader>();
+        reader->works = false;
+        Rig rig({}, std::move(source), {}, [&](MacWorker &worker) { worker.setCursorReader(std::move(reader)); });
+        controlled->deliver();
+        QTRY_VERIFY(rig.saw(Wire::Kind::Cursor));
+        QTest::qWait(150);
+        QVERIFY(controlled->showsCursor.isEmpty()); // exactly today's behaviour
+        const auto shapes = cursorShapes(rig);
+        QCOMPARE(shapes.size(), 1);
+        QCOMPARE(shapes.first().type, Wire::CursorShape::Type::Hidden);
+    }
+
+    void aReadableCursorIsSentAndLeftOutOfThePicture()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        auto reader = std::make_unique<FakeCursorReader>();
+        FakeCursorReader *fake = reader.get();
+        Rig rig({}, std::move(source), {}, [&](MacWorker &worker) { worker.setCursorReader(std::move(reader)); });
+        QCOMPARE(controlled->showsCursor, QList<bool>{false});
+        QCOMPARE(controlled->startsWhenSet, QList<int>{0}); // decided before the capture opens
+        controlled->deliver();
+        QTRY_VERIFY(rig.saw(Wire::Kind::Cursor));
+        auto shapes = cursorShapes(rig);
+        QCOMPARE(shapes.size(), 1);
+        QCOMPARE(shapes.first().type, Wire::CursorShape::Type::Image);
+        QCOMPARE(shapes.first().size, QSize(4, 4));
+        fake->counter = 2; // the same image set again: nothing new goes out
+        QTest::qWait(200);
+        QCOMPARE(cursorShapes(rig).size(), 1);
+        QCOMPARE(controlled->showsCursor, QList<bool>{false});
+    }
+
+    void aCursorThatCannotBeReadForTwoSecondsGoesBackIntoThePictureOnce()
+    {
+        auto source = std::make_unique<ControlledSource>();
+        ControlledSource *controlled = source.get();
+        auto reader = std::make_unique<FakeCursorReader>();
+        FakeCursorReader *fake = reader.get();
+        Rig rig({}, std::move(source), {}, [&](MacWorker &worker) { worker.setCursorReader(std::move(reader)); });
+        controlled->deliver();
+        QTRY_VERIFY(rig.saw(Wire::Kind::Cursor));
+        fake->works = false;
+        fake->counter = 2;
+        QTRY_COMPARE_WITH_TIMEOUT(controlled->showsCursor, (QList<bool>{false, true}), 4000);
+        QVERIFY(controlled->resends >= 1);
+        QTRY_COMPARE(cursorShapes(rig).last().type, Wire::CursorShape::Type::Hidden);
+        const int sent = cursorShapes(rig).size();
+        fake->works = true; // no flapping: it stays in the picture
+        fake->counter = 3;
+        QTest::qWait(300);
+        QCOMPARE(controlled->showsCursor, (QList<bool>{false, true}));
+        QCOMPARE(cursorShapes(rig).size(), sent);
     }
 
     void theClientIsToldToShowNoPointerOfItsOwn()

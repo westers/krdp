@@ -34,6 +34,8 @@ MacWorker::MacWorker(std::unique_ptr<FrameSource> source, std::unique_ptr<InputS
     connect(&m_heartbeat, &QTimer::timeout, this, [this] { m_outbox.heartbeat(); });
     m_permissionTimer.setInterval(PermissionRecheckMs);
     connect(&m_permissionTimer, &QTimer::timeout, this, [this] { recheckPermissions(); });
+    m_cursorTimer.setInterval(int(MacCursor::CursorFeed::PollMs));
+    connect(&m_cursorTimer, &QTimer::timeout, this, [this] { cursorTick(); });
     m_consoleWatch.setInterval(500);
     connect(&m_consoleWatch, &QTimer::timeout, this, [this] { watchConsole(); });
     m_idleRetry.setSingleShot(true);
@@ -99,10 +101,7 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
             return true; // the connection is still ours to close
         }
     }
-    // The Mac's own pointer is part of the picture (the capture draws it): the client shows none of its own.
-    ConsoleWorkerWire::CursorShape hidden;
-    hidden.type = ConsoleWorkerWire::CursorShape::Type::Hidden;
-    m_outbox.cursor(hidden);
+    startCursor();
     if (m_permissions) m_permissionTimer.start(); // a permission switched off later ends the session (Task 16b)
     if (m_brokerGraceMs > 0 && !m_brokerSpoke) {
         m_graceTimer.start(m_brokerGraceMs); // L5: a refused try must not start a capture
@@ -110,6 +109,40 @@ bool MacWorker::start(qintptr socketDescriptor, quint32 uid)
     }
     startSource();
     return true;
+}
+
+void MacWorker::startCursor()
+{
+    if (m_cursorReader) {
+        m_cursorFeed = std::make_unique<MacCursor::CursorFeed>(*m_cursorReader);
+        const auto start = m_cursorFeed->start();
+        qInfo().noquote() << start.logLine;
+        if (start.clientDrawn) {
+            m_source->setShowsCursor(false); // before the capture opens: the client draws the pointer
+            m_cursorTimer.start();
+            cursorTick();
+            return;
+        }
+    }
+    // The Mac's own pointer is part of the picture (the capture draws it): the client shows none of its own.
+    ConsoleWorkerWire::CursorShape hidden;
+    hidden.type = ConsoleWorkerWire::CursorShape::Type::Hidden;
+    m_outbox.cursor(hidden);
+}
+
+void MacWorker::cursorTick()
+{
+    if (m_finished || !m_cursorFeed) return;
+    if (const auto shape = m_cursorFeed->poll(m_clock.elapsed())) m_outbox.cursor(*shape);
+    if (m_cursorFeed->takeGiveUp()) {
+        qWarning().noquote() << m_cursorFeed->giveUpLine();
+        m_cursorTimer.stop();
+        ConsoleWorkerWire::CursorShape hidden;
+        hidden.type = ConsoleWorkerWire::CursorShape::Type::Hidden;
+        m_outbox.cursor(hidden);
+        m_source->setShowsCursor(true);
+        m_source->resend(); // the kept picture has no pointer in it
+    }
 }
 
 bool MacWorker::gateAllows(bool atCapture)
@@ -510,6 +543,7 @@ void MacWorker::finish(int exitCode, FinishReason reason)
     m_consoleWatch.stop();
     m_heartbeat.stop();
     m_permissionTimer.stop();
+    m_cursorTimer.stop();
     m_idleRetry.stop();
     m_settleTimer.stop();
     m_source->stop();

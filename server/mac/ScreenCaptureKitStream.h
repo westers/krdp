@@ -9,5 +9,5 @@
 namespace KRdp
 {
 /** A ScreenCaptureKit stream of the main display (the only file that talks to ScreenCaptureKit). */
-std::unique_ptr<ScreenStream> makeScreenCaptureKitStream();
+std::unique_ptr<ScreenStream> makeScreenCaptureKitStream(bool showsCursor = true);
 }

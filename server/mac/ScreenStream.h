@@ -40,6 +40,8 @@ public:
     virtual void stop() = 0;
     /** One picture of the display right now, whatever the stream is doing (the stream must have been started). */
     virtual void snapshot(Snapshot done) = 0;
+    /** Draw the Mac's pointer into the pictures or not, now and for the pictures that follow. Default: nothing. */
+    virtual void setShowsCursor(bool) {}
 };
 
 /**

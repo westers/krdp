@@ -48,5 +48,10 @@ public:
      * Default: nothing, for sources that always keep moving.
      */
     virtual void resend() {}
+    /**
+     * Whether the Mac's own pointer is drawn into the pictures (true, the default and today's behaviour) or left out because the
+     * client draws it (false). Takes effect at once on a running capture. Default: nothing, for sources with no pointer.
+     */
+    virtual void setShowsCursor(bool) {}
 };
 }

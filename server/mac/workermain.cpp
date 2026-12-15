@@ -36,6 +36,7 @@
 #include "MacSystem.h"
 #include "NullSessionMarker.h"
 #include "SessionGuard.h"
+#include "MacCursorSource.h"
 #include "ScreenCaptureKitSource.h"
 #include "TestPatternSource.h"
 
@@ -248,6 +249,7 @@ int main(int argc, char **argv)
         worker->setRecoverFromCrash(std::exchange(recoverFromCrash, false));
         worker->setLoginWindow(loginWindow);
         worker->setFirstPictureSettleMs(loginWindow ? 1500 : 0);
+        if (useCapture) worker->setCursorReader(KRdp::MacCursor::makeMacCursorReader()); // only the real screen has a cursor to read
         if (loginWindow && realInput) {
             worker->setLoginWindowConsoleWatch([] { return KRdp::loginWindowOnConsole(); }, KRdp::LoginWindowWatchMs);
             worker->setInputFactory(makeInput);

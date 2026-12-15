@@ -21,8 +21,10 @@ public:
     void start(int frameRate, Frame frame, Failed failed) override;
     void stop() override;
     void resend() override;
+    void setShowsCursor(bool shows) override;
 
 private:
+    bool m_showsCursor = true; ///< read when a stream is made, so a later stream follows a change too
     CaptureSupervisor m_supervisor;
 };
 }
