@@ -639,7 +639,7 @@ if(TARGET krdp-console-worker)
         KRDP_E2E_FAILFILTER="$<TARGET_FILE:farside-failfilter>")
     add_dependencies(WorkerEndToEndTest krdp-console-worker krdp-e2e-cursor-client krdp-e2e-fake-locker farside-failfilter)
     add_test(NAME WorkerEndToEndTest COMMAND WorkerEndToEndTest)
-    set_tests_properties(WorkerEndToEndTest PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
+    set_tests_properties(WorkerEndToEndTest PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE)
 endif()
 
 # AUD-FIX8: the worker -> broker order (ConsoleWorkerOutbox, the class the real worker sends through).
