@@ -101,6 +101,8 @@ krdp_mac_test(MacSessionGuardTest SOURCES ${CMAKE_SOURCE_DIR}/server/mac/Session
 krdp_mac_test(MacSessionLockStateTest)
 krdp_mac_test(MacCursorConvertTest LINK Qt6::Gui)
 krdp_mac_test(MacCursorFeedTest LINK Qt6::Gui)
+# Calls the real window-server and AppKit cursor readers once; moves nothing.
+krdp_mac_test(MacCursorReaderTest LINK KRdpMacCursor Qt6::Gui)
 krdp_mac_test(MacConsoleSessionEntryTest)
 krdp_mac_test(MacLoginWindowInputTest LINK Qt6::Gui)
 krdp_mac_test(MacLoginWindowInputLoopTest LINK Qt6::Gui)

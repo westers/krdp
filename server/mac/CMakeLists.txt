@@ -53,6 +53,10 @@ set_source_files_properties(ScreenCaptureKitStream.mm PROPERTIES COMPILE_OPTIONS
 target_link_libraries(KRdpMacCapture PUBLIC KRdpMacWorker Qt6::Core Qt6::Gui
     "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation" "-framework ApplicationServices")
 
+krdp_server_library(KRdpMacCursor MacCursorSource.mm)
+set_source_files_properties(MacCursorSource.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+target_link_libraries(KRdpMacCursor PUBLIC Qt6::Core Qt6::Gui "-framework AppKit" "-framework CoreGraphics" "-framework Foundation")
+
 krdp_server_library(KRdpMacInput CGEventPoster.mm MacInputEnvironment.mm)
 set_source_files_properties(CGEventPoster.mm MacInputEnvironment.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 target_link_libraries(KRdpMacInput PUBLIC KRdpMacWorker Qt6::Core
@@ -67,7 +71,7 @@ krdp_server_library(KRdpMacLoginWindowInput ConsoleSessionUid.cpp LoginWindowInp
 target_link_libraries(KRdpMacLoginWindowInput PUBLIC KRdpMacWorker Qt6::Core "-framework ApplicationServices" "-framework IOKit" "-framework CoreFoundation" "-framework SystemConfiguration")
 add_executable(farside-worker MACOSX_BUNDLE workermain.cpp)
 
-target_link_libraries(farside-worker PRIVATE KRdpMacLoginWindowInput KRdpMacCapture KRdpMacInput KRdpMacSystem KRdpMacWorker KRdp Qt6::Core Qt6::Gui "-framework SystemConfiguration" "-framework ScreenCaptureKit" "-framework Carbon" pam)
+target_link_libraries(farside-worker PRIVATE KRdpMacLoginWindowInput KRdpMacCapture KRdpMacCursor KRdpMacInput KRdpMacSystem KRdpMacWorker KRdp Qt6::Core Qt6::Gui "-framework SystemConfiguration" "-framework ScreenCaptureKit" "-framework Carbon" pam)
 set_target_properties(farside-worker PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/worker-Info.plist.in)
 # Self-contained build (plan B task 10, Amendment 1): the root login-window worker and the broker load no library from a folder a
 # normal user can write. The libraries are copied into the bundle (Contents/Frameworks) and beside the broker (bin/Frameworks)
