@@ -67,6 +67,7 @@ void CaptureSupervisor::open()
     m_opening.start();
     m_silence.restart();
     m_stream = m_factory();
+    if (!m_showsCursor) m_stream->setShowsCursor(false); // the supervisor is the one place that knows the mode; a new stream is told before it opens
     const quint64 generation = m_generation;
     ScreenStream::Events events;
     events.frame = [this, generation](CVPixelBufferRef image, const FrameSource::Geometry &geometry) {

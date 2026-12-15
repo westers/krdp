@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <QTest>
 
+#include <cmath>
+#include <limits>
+
 #include "MacCursorFeed.h"
 
 using namespace KRdp::MacCursor;
@@ -122,6 +125,17 @@ private Q_SLOTS:
         const auto shape = toShape(cursor);
         QVERIFY(shape);
         QCOMPARE(shape->hotspot, QPoint(0, 3));
+    }
+    void checkedIntRefusesWhatCannotBeAPixelCount()
+    {
+        QCOMPARE(detail::checkedInt(28.0), std::optional<int>(28));
+        QCOMPARE(detail::checkedInt(0.0), std::optional<int>(0));
+        QCOMPARE(detail::checkedInt(4096.0), std::optional<int>(4096));
+        QVERIFY(!detail::checkedInt(std::nan("")));
+        QVERIFY(!detail::checkedInt(std::numeric_limits<double>::infinity()));
+        QVERIFY(!detail::checkedInt(-1.0));
+        QVERIFY(!detail::checkedInt(4097.0));
+        QVERIFY(!detail::checkedInt(1e300));
     }
     void shapeSurvivesTheWire()
     {

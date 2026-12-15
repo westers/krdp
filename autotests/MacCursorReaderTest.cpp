@@ -108,8 +108,15 @@ private Q_SLOTS:
     void manyAppKitReadsDoNotGrowWithoutBound()
     {
         const auto reader = makeAppKitCursorReader();
-        for (int i = 0; i < 300; ++i) reader->read();
-        QVERIFY(true); // the autorelease pool per read is what keeps this loop flat; memory is checked by hand (RSS before and after)
+        // The autorelease pool per read keeps this loop flat; memory itself is checked by hand (RSS before and after).
+        int good = 0;
+        for (int i = 0; i < 300; ++i) {
+            if (const auto raw = reader->read()) {
+                QVERIFY(toShape(*raw));
+                ++good;
+            }
+        }
+        QVERIFY2(good == 0 || good == 300, "AppKit reads must not flip between working and failing without a cursor change");
     }
 };
 

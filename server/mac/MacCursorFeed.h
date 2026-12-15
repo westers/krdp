@@ -10,6 +10,7 @@
 #include <QString>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -44,6 +45,13 @@ struct RawCursor {
 
 namespace detail
 {
+/** \a value as an int when it is a finite number from 0 to 4096 (the guessed private signature may hand out anything), else nothing. */
+inline std::optional<int> checkedInt(double value)
+{
+    if (!std::isfinite(value) || value < 0 || value > 4096) return std::nullopt;
+    return int(value);
+}
+
 inline quint8 straight(quint8 colour, quint8 alpha)
 {
     if (alpha == 0 || alpha == 255) return alpha == 0 ? 0 : colour;
@@ -172,6 +180,8 @@ public:
     /** The same hide delay as CursorTracker::HideDelayMs: a pointer that is hidden for a moment does not blink. */
     static constexpr qint64 HideDelayMs = 100;
     static constexpr qint64 GiveUpAfterMs = 2000;
+    /** A "hidden" report that lasts this long while the client moved the pointer is taken as wrong. */
+    static constexpr qint64 HiddenWithInputMs = 10000;
 
     struct Start {
         bool clientDrawn = false;
@@ -195,6 +205,7 @@ public:
         m_hash = hashOf(*raw);
         m_counter = counter;
         m_state = State::Drawn;
+        if (m_reader.visible().value_or(false)) m_visibleSeen = true; // a hidden answer at start is never believed
         return {true, QStringLiteral("Cursor: drawn by the client (source: %1)").arg(m_reader.name())};
     }
 
@@ -211,6 +222,12 @@ public:
         m_lastSentMs = nowMs;
         return m_sent;
     }
+
+    /** The client moved the pointer (the worker posted pointer input) at \a nowMs: a long "hidden" report with this is not believed. */
+    void notePointerInput(qint64 nowMs) { m_lastInputMs = nowMs; }
+
+    /** A one-time Info line when a hidden report was ignored, else nothing. */
+    std::optional<QString> takeNote() { return std::exchange(m_note, std::nullopt); }
 
     /** True once, when reads have failed for GiveUpAfterMs: the worker sends Hidden and shows the pointer in the picture again. */
     bool takeGiveUp()
@@ -242,12 +259,24 @@ private:
 
     void refresh(qint64 nowMs)
     {
+        // Visibility is believed only after it was seen true once, and a hidden report that outlasts HiddenWithInputMs while the client
+        // moved the pointer is dropped: a wrong "hidden" must never leave the session with no pointer anywhere.
         const auto visible = m_reader.visible();
-        const bool shown = visible.value_or(true);
+        if (visible.value_or(false)) {
+            m_visibleSeen = true;
+            m_hiddenIgnored = false;
+        }
+        bool shown = visible.value_or(true) || !m_visibleSeen || m_hiddenIgnored;
         if (shown) {
             m_hiddenSinceMs = -1;
-        } else if (m_hiddenSinceMs < 0) {
-            m_hiddenSinceMs = nowMs;
+        } else {
+            if (m_hiddenSinceMs < 0) m_hiddenSinceMs = nowMs;
+            if (nowMs - m_hiddenSinceMs > HiddenWithInputMs && m_lastInputMs >= m_hiddenSinceMs) {
+                m_hiddenIgnored = true;
+                m_hiddenSinceMs = -1;
+                shown = true;
+                if (!std::exchange(m_noteLogged, true)) m_note = QStringLiteral("Cursor: hidden state ignored (pointer input while hidden)");
+            }
         }
         const auto counter = m_reader.changeCounter();
         const bool changed = !counter || !m_counter || *counter != *m_counter || m_retry;
@@ -296,6 +325,11 @@ private:
     qint64 m_hiddenSinceMs = -1;
     qint64 m_failingSinceMs = -1;
     bool m_retry = false;
+    bool m_visibleSeen = false;
+    bool m_hiddenIgnored = false;
+    bool m_noteLogged = false;
+    std::optional<QString> m_note;
+    qint64 m_lastInputMs = std::numeric_limits<qint64>::min();
     bool m_giveUpPending = false;
 };
 }

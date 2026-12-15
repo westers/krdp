@@ -255,6 +255,97 @@ private Q_SLOTS:
             QVERIFY(!feed.takeGiveUp());
         }
     }
+    void hiddenAtStartIsNotTrusted()
+    {
+        FakeReader reader;
+        reader.isVisible = false; // wrong, or true: the feed cannot tell
+        CursorFeed feed(reader);
+        QVERIFY(feed.start().clientDrawn);
+        QVERIFY(feed.poll(0)); // the shape is sent
+        for (qint64 now = 33; now < 3000; now += 33) QVERIFY(!feed.poll(now)); // and never replaced by Hidden
+    }
+    void hiddenNeverSeenVisibleIsNotTrusted()
+    {
+        FakeReader reader;
+        reader.isVisible.reset(); // unknown first
+        CursorFeed feed(reader);
+        feed.start();
+        QVERIFY(feed.poll(0));
+        reader.isVisible = false;
+        for (qint64 now = 33; now < 3000; now += 33) QVERIFY(!feed.poll(now));
+    }
+    void hiddenIsTrustedOnceVisibleWasSeen()
+    {
+        FakeReader reader;
+        CursorFeed feed(reader);
+        feed.start();
+        QVERIFY(feed.poll(0));
+        QVERIFY(!feed.poll(33)); // visible seen here
+        reader.isVisible = false;
+        qint64 now = 66;
+        std::optional<Shape> sent;
+        for (; now < 400 && !sent; now += 33) sent = feed.poll(now);
+        QVERIFY(sent);
+        QCOMPARE(sent->type, Shape::Type::Hidden);
+    }
+    void hiddenWithPointerInputForTenSecondsIsIgnoredOnce()
+    {
+        FakeReader reader;
+        CursorFeed feed(reader);
+        feed.start();
+        feed.poll(0);
+        feed.poll(33);
+        reader.isVisible = false;
+        qint64 now = 66;
+        std::optional<Shape> sent;
+        for (; now < 400 && !sent; now += 33) sent = feed.poll(now);
+        QCOMPARE(sent->type, Shape::Type::Hidden);
+        const qint64 hiddenAt = 66; // the first poll that saw the hide
+        feed.notePointerInput(hiddenAt + 500);
+        for (; now < hiddenAt + 10000; now += 33) {
+            QVERIFY(!feed.poll(now));
+            QVERIFY(!feed.takeNote());
+        }
+        std::optional<Shape> again;
+        for (; now < hiddenAt + 10200 && !again; now += 33) again = feed.poll(now);
+        QVERIFY(again);
+        QCOMPARE(again->type, Shape::Type::Image); // the last shape again
+        const auto note = feed.takeNote();
+        QVERIFY(note);
+        QCOMPARE(*note, QStringLiteral("Cursor: hidden state ignored (pointer input while hidden)"));
+        QVERIFY(!feed.takeNote()); // once
+        for (; now < hiddenAt + 30000; now += 33) QVERIFY(!feed.poll(now)); // stays ignored while the report stays hidden
+    }
+    void hiddenForTenSecondsWithoutPointerInputStaysHidden()
+    {
+        FakeReader reader;
+        CursorFeed feed(reader);
+        feed.start();
+        feed.poll(0);
+        feed.poll(33);
+        reader.isVisible = false;
+        qint64 now = 66;
+        std::optional<Shape> sent;
+        for (; now < 400 && !sent; now += 33) sent = feed.poll(now);
+        for (; now < 30000; now += 33) {
+            QVERIFY(!feed.poll(now));
+            QVERIFY(!feed.takeNote());
+        }
+    }
+    void pointerInputBeforeTheHideDoesNotCount()
+    {
+        FakeReader reader;
+        CursorFeed feed(reader);
+        feed.start();
+        feed.poll(0);
+        feed.poll(33);
+        feed.notePointerInput(50);
+        reader.isVisible = false;
+        for (qint64 now = 66; now < 30000; now += 33) {
+            feed.poll(now);
+            QVERIFY(!feed.takeNote());
+        }
+    }
     void firstWorkingReaderFallsBackToThePublicOne()
     {
         auto privateReader = std::make_unique<FakeReader>();

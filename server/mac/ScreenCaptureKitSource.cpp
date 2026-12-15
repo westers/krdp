@@ -21,7 +21,7 @@ void displayReconfigured(CGDirectDisplayID, CGDisplayChangeSummaryFlags flags, v
 
 ScreenCaptureKitSource::ScreenCaptureKitSource(QObject *parent)
     : QObject(parent)
-    , m_supervisor([this] { return makeScreenCaptureKitStream(m_showsCursor); })
+    , m_supervisor([] { return makeScreenCaptureKitStream(); })
 {
     CGDisplayRegisterReconfigurationCallback(displayReconfigured, &m_supervisor);
 }
@@ -48,7 +48,6 @@ void ScreenCaptureKitSource::resend()
 
 void ScreenCaptureKitSource::setShowsCursor(bool shows)
 {
-    m_showsCursor = shows;
     m_supervisor.setShowsCursor(shows);
 }
 }

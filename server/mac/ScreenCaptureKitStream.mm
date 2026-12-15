@@ -165,8 +165,16 @@ public:
         if (!m_configuration) return; // not open yet: open() reads the flag
         m_configuration.showsCursor = shows ? YES : NO;
         if (!m_stream) return;
+        const auto alive = m_alive;
+        const auto gate = m_gate;
         [m_stream updateConfiguration:m_configuration completionHandler:^(NSError *error) {
-            if (error) qWarning().noquote() << "Screen capture: the cursor setting could not be changed:" << describe(error);
+            if (!error) return;
+            // The stream may now disagree with what the client was told: end it, and the supervisor opens a new one with the current mode.
+            gate->post([this, alive, reason = describe(error)] {
+                if (!*alive) return;
+                qWarning().noquote() << "Screen capture: the cursor setting could not be changed, restarting the stream:" << reason;
+                fail(QStringLiteral("the cursor setting could not be changed"), false);
+            });
         }];
     }
 

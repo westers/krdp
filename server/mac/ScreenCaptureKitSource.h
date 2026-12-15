@@ -24,7 +24,6 @@ public:
     void setShowsCursor(bool shows) override;
 
 private:
-    bool m_showsCursor = true; ///< read when a stream is made, so a later stream follows a change too
     CaptureSupervisor m_supervisor;
 };
 }

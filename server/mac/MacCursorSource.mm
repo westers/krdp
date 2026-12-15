@@ -66,15 +66,21 @@ public:
         CGPoint hotspot = CGPointZero;
         if (m_dataFn(connection, buffer.data(), &bytes, &rowBytes, &rect, &hotspot, &depth, &components, &bitsPerComponent) != 0) return std::nullopt;
         if (components != 4 || bitsPerComponent != 8 || rowBytes < 4 || rowBytes % 4 != 0 || bytes < rowBytes || bytes > size) return std::nullopt;
-        int width = int(rect.size.width);
-        int height = int(rect.size.height);
+        // The signature is a guess: numbers that cannot be sizes or positions make this read a failure, never an undefined cast.
+        const auto checkedWidth = detail::checkedInt(rect.size.width);
+        const auto checkedHeight = detail::checkedInt(rect.size.height);
+        const auto hotX = detail::checkedInt(hotspot.x);
+        const auto hotY = detail::checkedInt(hotspot.y);
+        if (!checkedWidth || !checkedHeight || !hotX || !hotY) return std::nullopt;
+        int width = *checkedWidth;
+        int height = *checkedHeight;
         if (width <= 0 || width > rowBytes / 4) width = rowBytes / 4;
         if (height <= 0 || height > bytes / rowBytes) height = bytes / rowBytes;
         RawCursor cursor;
         cursor.size = QSize(width, height);
         cursor.rowBytes = rowBytes;
         cursor.bytes = QByteArray(reinterpret_cast<const char *>(buffer.data()), qsizetype(rowBytes) * height);
-        cursor.hotspot = QPoint(int(hotspot.x), int(hotspot.y));
+        cursor.hotspot = QPoint(*hotX, *hotY);
         cursor.format = PrivatePixelFormat;
         return cursor;
     }
@@ -116,7 +122,10 @@ public:
             if (!context) return std::nullopt;
             CGContextDrawImage(context, CGRectMake(0, 0, width, height), cg);
             CGContextRelease(context);
-            out.hotspot = QPoint(int(cursor.hotSpot.x), int(cursor.hotSpot.y));
+            const auto hotX = detail::checkedInt(cursor.hotSpot.x);
+            const auto hotY = detail::checkedInt(cursor.hotSpot.y);
+            if (!hotX || !hotY) return std::nullopt;
+            out.hotspot = QPoint(*hotX, *hotY);
             out.format = {PixelFormat::Order::Rgba, true};
             return out;
         }
