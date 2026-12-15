@@ -50,6 +50,11 @@ public:
     void start(int frameRate, FrameSource::Frame frame, FrameSource::Failed failed);
     void stop();
     void resend();
+    /**
+     * The pointer is in the pictures (true) or the client draws it (false). Applies to the running stream and to every later one. A
+     * change drops the kept picture: it was taken with the other setting, so the next resend() takes a snapshot.
+     */
+    void setShowsCursor(bool shows);
     /** A display was added, removed or reconfigured. */
     void displayChanged();
     /** Streams opened so far (tests). */
@@ -78,6 +83,7 @@ private:
     FrameSource::Failed m_failed;
     int m_frameRate = 60;
     bool m_running = false;
+    bool m_showsCursor = true;
     quint64 m_generation = 0; ///< events of an older stream are ignored
     int m_opened = 0;
     int m_failures = 0; ///< restarts in a row without a sign of life

@@ -67,6 +67,7 @@ void CaptureSupervisor::open()
     m_opening.start();
     m_silence.restart();
     m_stream = m_factory();
+    if (!m_showsCursor) m_stream->setShowsCursor(false); // the supervisor is the one place that knows the mode; a new stream is told before it opens
     const quint64 generation = m_generation;
     ScreenStream::Events events;
     events.frame = [this, generation](CVPixelBufferRef image, const FrameSource::Geometry &geometry) {
@@ -132,7 +133,8 @@ void CaptureSupervisor::gotFrame(CVPixelBufferRef image, const FrameSource::Geom
         alive(m_generation);
     }
     if (fromSnapshot && m_streamFrame && m_last) {
-        // The stream's own pictures carry the cursor and the snapshot's may not: once the stream has delivered one, the
+        // The stream's own pictures carry the cursor and the snapshot's may not (when the client draws the pointer, neither has
+        // one and this only saves a second picture): once the stream has delivered one, the
         // snapshot is only the proof of life and the newest stream picture goes out again.
         armQuiet();
         resend();
@@ -168,6 +170,14 @@ void CaptureSupervisor::takeSnapshot(quint64 generation)
         }
         gotFrame(image, geometry, true);
     });
+}
+
+void CaptureSupervisor::setShowsCursor(bool shows)
+{
+    if (m_showsCursor == shows) return;
+    m_showsCursor = shows;
+    if (m_stream) m_stream->setShowsCursor(shows);
+    forgetPicture();
 }
 
 void CaptureSupervisor::resend()

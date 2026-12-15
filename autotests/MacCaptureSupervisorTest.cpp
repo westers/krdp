@@ -39,6 +39,7 @@ struct StreamRecord {
     bool stopped = false;
     int snapshots = 0;
     bool snapshotWorks = true;
+    QList<bool> showsCursor; ///< every setShowsCursor() call, in order
     ScreenStream::Events events;
 };
 
@@ -56,6 +57,7 @@ public:
         m_record->events = std::move(events);
     }
     void stop() override { m_record->stopped = true; }
+    void setShowsCursor(bool shows) override { m_record->showsCursor.append(shows); }
     void snapshot(Snapshot done) override
     {
         ++m_record->snapshots;
@@ -268,6 +270,57 @@ private Q_SLOTS:
         rig.last().snapshotWorks = false;
         QTRY_COMPARE_WITH_TIMEOUT(rig.streams.size(), 2, 2000);
         QVERIFY(rig.streams.first()->stopped);
+    }
+
+    void showsCursorReachesTheStreamAndDropsTheKeptPicture()
+    {
+        CaptureSupervisor::Timing timing = fast();
+        timing.stallMs = 6000;
+        Rig rig(timing);
+        rig.start();
+        rig.sendFrame(rig.last(), 7);
+        QCOMPARE(rig.frames, 1);
+        rig.supervisor.setShowsCursor(true); // already so: nothing happens
+        QVERIFY(rig.last().showsCursor.isEmpty());
+        rig.supervisor.setShowsCursor(false);
+        QCOMPARE(rig.last().showsCursor, QList<bool>{false});
+        rig.supervisor.setShowsCursor(false); // no change, no second call
+        QCOMPARE(rig.last().showsCursor.size(), 1);
+        const int before = rig.last().snapshots;
+        rig.supervisor.resend(); // the kept picture was taken with the pointer: a fresh snapshot is taken instead
+        QCOMPARE(rig.last().snapshots, before + 1);
+    }
+
+    void aRestartedStreamKeepsTheCursorMode()
+    {
+        CaptureSupervisor::Timing timing = fast();
+        timing.stallMs = 6000;
+        Rig rig(timing);
+        rig.start();
+        QVERIFY(rig.last().showsCursor.isEmpty()); // default mode: the new stream is not told anything
+        rig.supervisor.setShowsCursor(false);
+        rig.last().events.stopped(QStringLiteral("test restart"), false);
+        QTRY_COMPARE_WITH_TIMEOUT(rig.streams.size(), 2, 3000);
+        QCOMPARE(rig.last().showsCursor, QList<bool>{false}); // told before it opens
+        rig.supervisor.setShowsCursor(true);
+        QCOMPARE(rig.last().showsCursor, (QList<bool>{false, true}));
+        rig.last().events.stopped(QStringLiteral("test restart"), false);
+        QTRY_COMPARE_WITH_TIMEOUT(rig.streams.size(), 3, 3000);
+        QVERIFY(rig.last().showsCursor.isEmpty());
+    }
+
+    void aFailedFlagChangeRestartsTheStream()
+    {
+        CaptureSupervisor::Timing timing = fast();
+        timing.stallMs = 6000;
+        Rig rig(timing);
+        rig.start();
+        rig.supervisor.setShowsCursor(false);
+        rig.supervisor.setShowsCursor(true);
+        // The real stream reports a failed updateConfiguration as a stop: the new stream must come up with the pointer drawn.
+        rig.streams.first()->events.stopped(QStringLiteral("the cursor setting could not be changed"), false);
+        QTRY_COMPARE_WITH_TIMEOUT(rig.streams.size(), 2, 3000);
+        QVERIFY(rig.last().showsCursor.isEmpty());
     }
 
     void aFailedSnapshotIsTriedAgain()

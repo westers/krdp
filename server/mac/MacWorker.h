@@ -22,6 +22,7 @@
 #include "InputSink.h"
 #include "InputSourceChoice.h"
 #include "LoginWindowGate.h"
+#include "MacCursorFeed.h"
 #include "Permissions.h"
 #include "SessionGuard.h"
 #include "VtEncoder.h"
@@ -60,6 +61,13 @@ public:
      * fatal capture error, as before. Before start().
      */
     void setSessionGuard(std::shared_ptr<SessionGuard> guard) { m_guard = std::move(guard); }
+
+    /**
+     * The Mac's cursor reader. With one, start() reads the cursor once: when that works the capture leaves the pointer out and the worker
+     * sends the cursor's shape for the client to draw; when it fails, or fails later for 2 s in a row, the pointer stays (or goes back) in
+     * the picture and the client is sent one Hidden shape. Without one: the pointer is in the picture. Before start().
+     */
+    void setCursorReader(std::unique_ptr<MacCursor::CursorReader> reader) { m_cursorReader = std::move(reader); }
 
     /** The login window's worker: the Hello carries LoginWindowSeat::sessionId() and uid 0. Before start(). */
     void setLoginWindow(bool loginWindow) { m_loginWindow = loginWindow; }
@@ -152,6 +160,9 @@ private:
     /** False (and the worker is ending) when the gate says anything but Go. */
     bool gateAllows(bool atCapture);
     void pictureLost(const char *what);
+    /** Decides the cursor mode (one test read) and sends the first cursor record. */
+    void startCursor();
+    void cursorTick();
 
     std::unique_ptr<FrameSource> m_source;
     std::unique_ptr<InputSink> m_input;
@@ -161,6 +172,9 @@ private:
     ConsoleWorkerOutbox m_outbox;
     QTimer m_heartbeat;
     QTimer m_permissionTimer;
+    std::unique_ptr<MacCursor::CursorReader> m_cursorReader;
+    std::unique_ptr<MacCursor::CursorFeed> m_cursorFeed;
+    QTimer m_cursorTimer;
     QElapsedTimer m_clock;
     std::unique_ptr<VtEncoder> m_encoder;
     quint64 m_encoderEpoch = 0; // frames of a closed encoder are dropped

@@ -45,4 +45,9 @@ void ScreenCaptureKitSource::resend()
 {
     m_supervisor.resend();
 }
+
+void ScreenCaptureKitSource::setShowsCursor(bool shows)
+{
+    m_supervisor.setShowsCursor(shows);
+}
 }

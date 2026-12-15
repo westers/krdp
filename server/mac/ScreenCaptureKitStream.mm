@@ -112,8 +112,9 @@ Picture retained(CVPixelBufferRef image)
 class SckStream final : public QObject, public ScreenStream
 {
 public:
-    SckStream()
+    explicit SckStream(bool showsCursor)
         : m_gate(std::make_shared<OwnerGate>(this))
+        , m_showsCursor(showsCursor)
     {
     }
     ~SckStream() override { stop(); }
@@ -156,6 +157,25 @@ public:
         m_stream = nil;
         m_output = nil;
         m_queue = nil;
+    }
+
+    void setShowsCursor(bool shows) override
+    {
+        m_showsCursor = shows;
+        if (!m_configuration) return; // not open yet: open() reads the flag
+        m_configuration.showsCursor = shows ? YES : NO;
+        if (!m_stream) return;
+        const auto alive = m_alive;
+        const auto gate = m_gate;
+        [m_stream updateConfiguration:m_configuration completionHandler:^(NSError *error) {
+            if (!error) return;
+            // The stream may now disagree with what the client was told: end it, and the supervisor opens a new one with the current mode.
+            gate->post([this, alive, reason = describe(error)] {
+                if (!*alive) return;
+                qWarning().noquote() << "Screen capture: the cursor setting could not be changed, restarting the stream:" << reason;
+                fail(QStringLiteral("the cursor setting could not be changed"), false);
+            });
+        }];
     }
 
     void snapshot(Snapshot done) override
@@ -202,7 +222,9 @@ private:
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
         configuration.minimumFrameInterval = CMTimeMake(1, qBound(1, frameRate, 60));
         configuration.queueDepth = 5;
-        configuration.showsCursor = YES; // the Mac's pointer is part of the picture (plan 2b decision: cursor)
+        // Today's default: the Mac's pointer is part of the picture (plan 2b decision). NO only when the worker's cursor reader works
+        // and the client draws the pointer (MacWorker, MacCursorFeed).
+        configuration.showsCursor = m_showsCursor ? YES : NO;
         m_configuration = configuration;
         m_filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
 
@@ -271,11 +293,12 @@ private:
     dispatch_queue_t m_queue = nil;
     SCContentFilter *m_filter = nil;
     SCStreamConfiguration *m_configuration = nil;
+    bool m_showsCursor = true;
 };
 }
 
-std::unique_ptr<ScreenStream> makeScreenCaptureKitStream()
+std::unique_ptr<ScreenStream> makeScreenCaptureKitStream(bool showsCursor)
 {
-    return std::make_unique<SckStream>();
+    return std::make_unique<SckStream>(showsCursor);
 }
 }

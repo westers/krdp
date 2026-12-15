@@ -21,6 +21,7 @@ public:
     void start(int frameRate, Frame frame, Failed failed) override;
     void stop() override;
     void resend() override;
+    void setShowsCursor(bool shows) override;
 
 private:
     CaptureSupervisor m_supervisor;
