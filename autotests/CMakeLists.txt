@@ -493,6 +493,15 @@ target_link_libraries(MacSessionGuardTest PRIVATE Qt6::Test Qt6::Core)
 add_test(NAME MacSessionGuardTest COMMAND MacSessionGuardTest)
 set_tests_properties(MacSessionGuardTest PROPERTIES TIMEOUT 120)
 
+# macOS client-drawn cursor: the conversion and the change/hide/fallback logic are plain C++, so they also run here.
+foreach(name MacCursorConvertTest MacCursorFeedTest)
+    add_executable(${name} ${name}.cpp)
+    target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/server ${CMAKE_SOURCE_DIR}/server/mac)
+    target_link_libraries(${name} PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 60)
+endforeach()
+
 add_executable(MacSessionLockStateTest MacSessionLockStateTest.cpp)
 target_include_directories(MacSessionLockStateTest PRIVATE ${CMAKE_SOURCE_DIR}/server/mac)
 target_link_libraries(MacSessionLockStateTest PRIVATE Qt6::Test Qt6::Core)
