@@ -8,7 +8,7 @@ Farside constraint override. A controlling client explicitly opts into a renewab
 six-second lease; owner loss, bus peer death, timeout or worker shutdown restores
 ordinary local behavior. The bridge never injects input or unlocks a desktop.
 
-This plugin uses **KWin 6.6.6 private ABI**, not a stable extension API. Packaging
+This plugin uses **KWin 6.6.6 or 6.6.7 private ABI (built against the exact SDK; tabbox copies verified identical in 6.6.7)**, not a stable extension API. Packaging
 extracts the matching `kwin-dev`, checks the supported version, and pins `libkwin6`
 and `kwin-wayland` to that exact Debian version. A KWin upgrade requires rebuilding
 and revalidating this bridge. A missing/incompatible bridge reports unavailable;

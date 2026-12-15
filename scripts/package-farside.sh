@@ -11,6 +11,11 @@
 #   KRDP_PKG_BUILD_DIR  build directory (default: <checkout>/build-pkg)
 #   KPIPEWIRE_SRC       KPipeWire git repository (default: ~/dev/kpipewire)
 #   KPIPEWIRE_REF       KPipeWire commit to bundle (default: the pinned one below)
+#   FARSIDE_KWIN_VERSION   KWin version to build against and pin (default: the installed libkwin6). Set it
+#                       with FARSIDE_KWIN_DEV_DEB_DIR (+ FARSIDE_KWIN_LIB_DEB_DIR) to build a variant for a KWin
+#                       that is not installed on the build host.
+#   FARSIDE_KWIN_LIB_DEB_DIR  optional directory holding the libkwin6 deb of that version (link target)
+#   FARSIDE_PKG_REVISION  Debian revision (default 1): a KWin-variant build for the same project version uses 2
 #   JOBS                parallel jobs (default: nproc / 3)
 #   KRDP_PKG_ALLOW_DIRTY=1  build HEAD even with uncommitted changes (they are
 #                       NOT included; only HEAD is exported)
@@ -80,7 +85,7 @@ export SOURCE_DATE_EPOCH=$(git -C "$root" log -1 --format=%ct "$commit")
 project_version=$(sed -n 's/^set(PROJECT_VERSION "\([0-9.]*\)")/\1/p' "$root/CMakeLists.txt")
 # Real versions (OPT-068): epoch 1 sorts above the old "6.6.80+git<stamp>.<sha>-1" versions. The
 # git revision is build information (changelog, candidate folder), not the version.
-version="1:$project_version-1"
+version="1:$project_version-${FARSIDE_PKG_REVISION:-1}"
 export TZ=UTC LC_ALL=C.UTF-8
 
 # Distro hardening/reproducibility flags (-ffile-prefix-map, relro, ...).
@@ -132,10 +137,22 @@ DESTDIR="$pkgroot" cmake --install "$build/farside-build"
 
 # The pointer observer uses KWin's private plugin ABI: compile its exact SDK and
 # pin the installed compositor/library together. Never silently omit it.
-kwin_version=$(dpkg-query -W -f='${Version}' libkwin6)
-[[ $(dpkg-query -W -f='${Version}' kwin-wayland) == "$kwin_version" ]] || {
-    echo 'KWin executable and library versions differ' >&2; exit 1;
-}
+if [[ -n ${FARSIDE_KWIN_VERSION:-} ]]; then
+    kwin_version=$FARSIDE_KWIN_VERSION
+else
+    kwin_version=$(dpkg-query -W -f='${Version}' libkwin6)
+    [[ $(dpkg-query -W -f='${Version}' kwin-wayland) == "$kwin_version" ]] || {
+        echo 'KWin executable and library versions differ' >&2; exit 1;
+    }
+fi
+kwin_lib_args=()
+if [[ -n ${FARSIDE_KWIN_LIB_DEB_DIR:-} ]]; then
+    rm -rf "${build:?}/kwin-lib"; mkdir -p "$build/kwin-lib"
+    cp -- "$FARSIDE_KWIN_LIB_DEB_DIR"/libkwin6_*"${kwin_version#*:}"_*.deb "$build/kwin-lib/"
+    [[ $(dpkg-deb -f "$build"/kwin-lib/libkwin6_*.deb Version) == "$kwin_version" ]]
+    dpkg-deb -x "$build"/kwin-lib/libkwin6_*.deb "$build/kwin-lib/root"
+    kwin_lib_args=(-DCMAKE_LIBRARY_PATH="$build/kwin-lib/root/usr/lib/$multiarch")
+fi
 rm -rf "${build:?}/kwin-sdk" "${build:?}/kwin-capture-build"
 mkdir -p "$build/kwin-sdk"
 # FARSIDE_KWIN_DEV_DEB_DIR: optional directory holding the exact kwin-dev deb for
@@ -151,7 +168,7 @@ dpkg-deb -x "${kwin_sdks[0]}" "$build/kwin-sdk/root"
 cmake -S "$build/src/server/kwin" -B "$build/kwin-capture-build" -G Ninja \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_INSTALL_LIBDIR="lib/$multiarch" \
-    -DFARSIDE_KWIN_INCLUDE_DIR="$build/kwin-sdk/root/usr/include/kwin"
+    -DFARSIDE_KWIN_INCLUDE_DIR="$build/kwin-sdk/root/usr/include/kwin" "${kwin_lib_args[@]}"
 cmake --build "$build/kwin-capture-build" -j"$jobs"
 DESTDIR="$pkgroot" cmake --install "$build/kwin-capture-build"
 
