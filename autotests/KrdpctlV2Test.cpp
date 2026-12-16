@@ -94,6 +94,14 @@ private Q_SLOTS:
         QVERIFY(!record.contains(u"video"_s)); // optional group, brokers leave it out
     }
 
+    void capabilitiesPlatformIsOptional()
+    {
+        LayoutControl::ChannelCapabilities caps;
+        QVERIFY(!LayoutControl::capabilitiesRecord(caps).contains(u"platform"_s));
+        caps.platform = u"macos"_s;
+        QCOMPARE(LayoutControl::capabilitiesRecord(caps).value(u"platform"_s).toString(), u"macos"_s);
+    }
+
     // AUD-FIX2 F1: krdpserver advertises the codecs it can really encode, per backend.
     void capabilitiesVideoGroup()
     {

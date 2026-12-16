@@ -299,6 +299,7 @@ struct DeskActivityCapabilities {
 struct ChannelCapabilities {
     bool pointerCaptureSync = false;
     QString host; ///< "console" | "virtual"
+    QString platform; ///< optional: "linux" | "macos"; empty (absent on the wire) = unknown to the client
     bool layoutQuery = false;
     bool layoutApply = false;
     bool virtualList = false;
