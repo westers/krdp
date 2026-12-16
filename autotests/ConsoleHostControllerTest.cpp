@@ -4682,6 +4682,28 @@ private Q_SLOTS:
         }
     }
 
+    void pushedLayoutAdvertisesConsoleResizeOnlyWhereTopologyIsAvailable()
+    {
+        // The sendLayouts() path (layout pushed to an admitted client), as opposed to the query reply above.
+        const auto pushed = [](bool topology) {
+            QueryRig h(true, true);
+            h.base.host.setHostFeatures({true, true, true, true, topology});
+            h.base.client->wantsLayout = true;
+            h.base.client->layoutRequestId = u"s1"_s;
+            h.base.sent.clear();
+            h.base.host.sendLayouts();
+            for (qsizetype i = h.base.sent.size() - 1; i >= 0; --i)
+                if (h.base.sent.at(i).value(u"type"_s).toString() == u"layout"_s) return h.base.sent.at(i);
+            return QJsonObject{};
+        };
+        const auto withTopology = pushed(true);
+        QCOMPARE(withTopology.value(u"type"_s).toString(), u"layout"_s);
+        QVERIFY(withTopology.value(u"consoleResize"_s).toBool());
+        const auto without = pushed(false);
+        QCOMPARE(without.value(u"type"_s).toString(), u"layout"_s);
+        QVERIFY(!without.value(u"consoleResize"_s).toBool());
+    }
+
     void unadmittedQueryGetsTheLayoutAsAViewer()
     {
         QueryRig h;
