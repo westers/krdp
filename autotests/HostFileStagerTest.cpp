@@ -195,8 +195,9 @@ private Q_SLOTS:
     void aFinishedCopyOlderThanADayIsRemovedAndWithdrawnFromTheClipboard()
     {
         Rig rig(true, false);
+        const qint64 base = ::time(nullptr); // read once; the test clock then moves only by hand
         qint64 offset = 0;
-        rig.tuning.nowSeconds = [&offset] { return qint64(::time(nullptr)) + offset; };
+        rig.tuning.nowSeconds = [base, &offset] { return base + offset; };
         rig.tuning.expiryCheckIntervalMs = 0; // by hand here
         rig.start();
         rig.offer(1, descriptorOf({{u"a.txt"_s, false, 5, std::nullopt}}));
@@ -227,8 +228,9 @@ private Q_SLOTS:
     void theExpiryRunsOnItsOwnTimerNotOnlyAtANewOffer()
     {
         Rig rig(true, false);
+        const qint64 base = ::time(nullptr); // read once; the test clock then moves only by hand
         qint64 offset = 0;
-        rig.tuning.nowSeconds = [&offset] { return qint64(::time(nullptr)) + offset; };
+        rig.tuning.nowSeconds = [base, &offset] { return base + offset; };
         rig.tuning.expiryCheckIntervalMs = 40;
         rig.start();
         rig.offer(1, descriptorOf({{u"a.txt"_s, false, 5, std::nullopt}}));
@@ -245,8 +247,9 @@ private Q_SLOTS:
     void aTransferStillReceivingAfterADayIsEndedAsCancelled()
     {
         Rig rig(true, false);
+        const qint64 base = ::time(nullptr); // read once; the test clock then moves only by hand
         qint64 offset = 0;
-        rig.tuning.nowSeconds = [&offset] { return qint64(::time(nullptr)) + offset; };
+        rig.tuning.nowSeconds = [base, &offset] { return base + offset; };
         rig.tuning.expiryCheckIntervalMs = 0;
         rig.start();
         rig.offer(1, descriptorOf({{u"a.txt"_s, false, 4, std::nullopt}, {u"b.txt"_s, false, 4, std::nullopt}}));
@@ -271,8 +274,9 @@ private Q_SLOTS:
     void aNewOfferExpiresWhatIsOldAndSweepsOrphans()
     {
         Rig rig(true, false);
+        const qint64 base = ::time(nullptr); // read once; the test clock then moves only by hand
         qint64 offset = 0;
-        rig.tuning.nowSeconds = [&offset] { return qint64(::time(nullptr)) + offset; };
+        rig.tuning.nowSeconds = [base, &offset] { return base + offset; };
         rig.tuning.expiryCheckIntervalMs = 0;
         rig.start();
         rig.offer(1, descriptorOf({{u"a.txt"_s, false, 1, std::nullopt}}));
