@@ -360,6 +360,22 @@ private Q_SLOTS:
         QCOMPARE(errors.first().value(u"message"_s).toString(), u"this host cannot switch devices during a session"_s);
     }
 
+    void capabilityRecordNamesThePlatform()
+    {
+        DeskHarness h;
+        h.base.client->capabilitiesSent = false;
+        h.base.host.sendCapabilities(*h.base.client);
+        QCOMPARE(h.of(&h.base.connection, u"capabilities"_s).last().value(u"platform"_s).toString(), u"linux"_s);
+
+        ConsoleHostController::HostFeatures mac{false, false, false, false, false};
+        mac.platform = u"macos"_s;
+        h.base.host.setHostFeatures(mac);
+        h.base.client->capabilitiesSent = false;
+        h.base.client->screensAdvertised = false;
+        h.base.host.sendCapabilities(*h.base.client);
+        QCOMPARE(h.of(&h.base.connection, u"capabilities"_s).last().value(u"platform"_s).toString(), u"macos"_s);
+    }
+
     void switchedOffFeaturesLeaveTheCapabilityRecord()
     {
         DeskHarness h;
@@ -4648,6 +4664,22 @@ private Q_SLOTS:
         QTest::qWait(200);
         QVERIFY(!rig.host.m_inputEnabled); QVERIFY(rig.host.m_physicalLeaseActive);
         Q_UNUSED(a);
+    }
+
+    void layoutAdvertisesConsoleResizeOnlyWhereTopologyIsAvailable()
+    {
+        {
+            QueryRig h; // Linux defaults: topology on
+            const auto reply = h.send(u"query"_s, u"q1"_s);
+            QVERIFY(reply.value(u"consoleResize"_s).toBool());
+        }
+        {
+            QueryRig h;
+            h.base.host.setHostFeatures({false, false, false, false, false}); // the Mac console host's set
+            const auto reply = h.send(u"query"_s, u"q2"_s);
+            QCOMPARE(reply.value(u"type"_s).toString(), u"layout"_s);
+            QVERIFY(!reply.value(u"consoleResize"_s).toBool());
+        }
     }
 
     void unadmittedQueryGetsTheLayoutAsAViewer()

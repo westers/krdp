@@ -128,7 +128,7 @@ int main(int argc, char **argv)
     host.setOwnerOnly(true);
     host.setWorkerReadyLimit(15000);
     host.setHandOverReadyLimit(45000);
-    host.setHostFeatures({false, false, false, false, false});
+    host.setHostFeatures({false, false, false, false, false, QStringLiteral("macos")});
     host.setClipboardDirection(KRdp::ConsoleClipboardPolicy::Direction::Off);
     host.setClipboardFiles(KRdp::ConsoleClipboardPolicy::Direction::Off);
     host.setVideoQualityPolicy(quint8(common->quality), common->adaptiveQuality);
