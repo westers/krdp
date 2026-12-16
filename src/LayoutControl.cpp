@@ -274,6 +274,7 @@ QJsonObject capabilitiesRecord(const ChannelCapabilities &capabilities)
                      {QStringLiteral("apply"), capabilities.topologyApply}}},
     };
     if (capabilities.pointerCaptureSync) record.insert(QStringLiteral("pointerCaptureSync"), true);
+    if (!capabilities.platform.isEmpty()) record.insert(QStringLiteral("platform"), capabilities.platform);
     if (const auto &devices = capabilities.devices) {
         QJsonObject camera{{QStringLiteral("toggle"), devices->cameraToggle}, {QStringLiteral("reselect"), devices->cameraReselect}};
         if (!devices->cameraUnavailableReason.isEmpty())

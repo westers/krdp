@@ -79,6 +79,7 @@ public:
         bool replaceScreens = true; ///< temporary virtual outputs in place of the host's screens
         bool deskActivity = true;
         bool topology = true; ///< monitor arrangement queries and changes
+        QString platform = QStringLiteral("linux"); ///< reported as `platform` in the capabilities record
     };
     /** PAM uid of an authenticated connection; injectable for tests. */
     using UidResolver = std::function<std::optional<quint32>(RdpConnection *)>;

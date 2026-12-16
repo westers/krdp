@@ -2489,6 +2489,7 @@ void ConsoleHostController::sendCapabilities(Client &client)
     client.capabilitiesSent = true;
     LayoutControl::ChannelCapabilities capabilities;
     capabilities.host = u"console"_s;
+    capabilities.platform = m_features.platform;
     capabilities.pointerCaptureSync = m_features.pointerCapture;
     capabilities.layoutQuery = true; // `query`/`attach` describe the physical desktop; `apply` is refused
     capabilities.topologyQuery = m_features.topology;
@@ -2565,7 +2566,7 @@ void ConsoleHostController::answerUnadmittedQuery(Client &client)
     }
     layout->you = u"viewer"_s;
     auto record = LayoutControl::layoutRecord(*layout);
-    record.insert(u"consoleResize"_s, !m_configuredConsoleOutputs); // as for admitted clients; resizing itself needs the owner role
+    record.insert(u"consoleResize"_s, m_features.topology && !m_configuredConsoleOutputs); // as for admitted clients; resizing itself needs the owner role
     replyTo(client.connection, record);
 }
 
@@ -2582,7 +2583,7 @@ void ConsoleHostController::sendLayouts()
         if (client->connection && client->wantsLayout && m_control.admitted(client->id)) {
             layout.you = m_control.ownsControl(client->id) ? u"owner"_s : u"viewer"_s;
             auto record = LayoutControl::layoutRecord(layout);
-            record.insert(u"consoleResize"_s, !m_configuredConsoleOutputs);
+            record.insert(u"consoleResize"_s, m_features.topology && !m_configuredConsoleOutputs);
             sendRecord(client->connection, LayoutControl::withRequestId(record, std::exchange(client->layoutRequestId, {})));
             if (m_control.ownsControl(client->id) && !m_endpoint.pointerState().isEmpty()) {
                 auto state = m_endpoint.pointerState(); state.remove(u"id"_s); replyTo(client->connection, state);

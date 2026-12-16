@@ -1184,6 +1184,7 @@ void VirtualSessionTransport::sendCapabilities()
     m_capabilitiesSent = true;
     LayoutControl::ChannelCapabilities capabilities;
     capabilities.host = u"virtual"_s;
+    capabilities.platform = u"linux"_s; // the Virtual route is Linux-only
     capabilities.pointerCaptureSync = true;
     capabilities.virtualList = true;
     capabilities.virtualCreate = true;

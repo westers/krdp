@@ -360,6 +360,22 @@ private Q_SLOTS:
         QCOMPARE(errors.first().value(u"message"_s).toString(), u"this host cannot switch devices during a session"_s);
     }
 
+    void capabilityRecordNamesThePlatform()
+    {
+        DeskHarness h;
+        h.base.client->capabilitiesSent = false;
+        h.base.host.sendCapabilities(*h.base.client);
+        QCOMPARE(h.of(&h.base.connection, u"capabilities"_s).last().value(u"platform"_s).toString(), u"linux"_s);
+
+        ConsoleHostController::HostFeatures mac{false, false, false, false, false};
+        mac.platform = u"macos"_s;
+        h.base.host.setHostFeatures(mac);
+        h.base.client->capabilitiesSent = false;
+        h.base.client->screensAdvertised = false;
+        h.base.host.sendCapabilities(*h.base.client);
+        QCOMPARE(h.of(&h.base.connection, u"capabilities"_s).last().value(u"platform"_s).toString(), u"macos"_s);
+    }
+
     void switchedOffFeaturesLeaveTheCapabilityRecord()
     {
         DeskHarness h;
@@ -4648,6 +4664,44 @@ private Q_SLOTS:
         QTest::qWait(200);
         QVERIFY(!rig.host.m_inputEnabled); QVERIFY(rig.host.m_physicalLeaseActive);
         Q_UNUSED(a);
+    }
+
+    void layoutAdvertisesConsoleResizeOnlyWhereTopologyIsAvailable()
+    {
+        {
+            QueryRig h; // Linux defaults: topology on
+            const auto reply = h.send(u"query"_s, u"q1"_s);
+            QVERIFY(reply.value(u"consoleResize"_s).toBool());
+        }
+        {
+            QueryRig h;
+            h.base.host.setHostFeatures({false, false, false, false, false}); // the Mac console host's set
+            const auto reply = h.send(u"query"_s, u"q2"_s);
+            QCOMPARE(reply.value(u"type"_s).toString(), u"layout"_s);
+            QVERIFY(!reply.value(u"consoleResize"_s).toBool());
+        }
+    }
+
+    void pushedLayoutAdvertisesConsoleResizeOnlyWhereTopologyIsAvailable()
+    {
+        // The sendLayouts() path (layout pushed to an admitted client), as opposed to the query reply above.
+        const auto pushed = [](bool topology) {
+            QueryRig h(true, true);
+            h.base.host.setHostFeatures({true, true, true, true, topology});
+            h.base.client->wantsLayout = true;
+            h.base.client->layoutRequestId = u"s1"_s;
+            h.base.sent.clear();
+            h.base.host.sendLayouts();
+            for (qsizetype i = h.base.sent.size() - 1; i >= 0; --i)
+                if (h.base.sent.at(i).value(u"type"_s).toString() == u"layout"_s) return h.base.sent.at(i);
+            return QJsonObject{};
+        };
+        const auto withTopology = pushed(true);
+        QCOMPARE(withTopology.value(u"type"_s).toString(), u"layout"_s);
+        QVERIFY(withTopology.value(u"consoleResize"_s).toBool());
+        const auto without = pushed(false);
+        QCOMPARE(without.value(u"type"_s).toString(), u"layout"_s);
+        QVERIFY(!without.value(u"consoleResize"_s).toBool());
     }
 
     void unadmittedQueryGetsTheLayoutAsAViewer()
